@@ -10,7 +10,18 @@ export function acpSurface(init, session, updates) {
   if (!session) return { ...surface, sessionOptions: 'unprobed (requires sign-in)' };
   return { ...surface, configOptions: Object.fromEntries(session.configOptions.map(({ id, type, category, options }) =>
     [id, { type, category, ...(id !== 'model' && options && { values: sorted(options.flatMap(o => o.options || [o]).map(o => o.value)) }) }])),
-    modes: sorted(session.modes.availableModes.map(m => m.id)), updates: sorted(updates) };
+    ...(session.modes && { modes: sorted(session.modes.availableModes.map(m => m.id)) }), updates: sorted(updates) };
+}
+
+export function grokSurface(init, session, argv) {
+  const { protocolVersion, authMethods, agentCapabilities, configOptions } = acpSurface(init, session, []);
+  const { loadSession, ...otherCapabilities } = agentCapabilities;
+  const used = {}, other = {};
+  for (const [id, option] of Object.entries(configOptions)) {
+    (id === 'model' || option.category === 'thought_level' ? used : other)[id] = option;
+  }
+  return { used: { argv, protocolVersion, authMethods, agentCapabilities: { loadSession }, configOptions: used },
+    other: { agentCapabilities: otherCapabilities, configOptions: other } };
 }
 
 export function claudeSurface(frames, paths) {

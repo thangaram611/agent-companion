@@ -1,5 +1,16 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
+
+export function configureGrokFixture(env, url, customModel = true) {
+  Object.assign(env, { GROK_HOME: join(env.HOME, '.grok'), GROK_XAI_API_BASE_URL: url,
+    GROK_CLI_CHAT_PROXY_BASE_URL: url, GROK_TELEMETRY_ENABLED: '0', GROK_TELEMETRY_TRACE_UPLOAD: '0' });
+  mkdirSync(env.GROK_HOME, { recursive: true, mode: 0o700 });
+  if (customModel) writeFileSync(join(env.GROK_HOME, 'config.toml'),
+    `[models]\ndefault = "fixture"\n[model.fixture]\nmodel = "fixture"\nname = "Fixture"\nbase_url = "${url}/v1"\n` +
+    'api_key = "fixture"\napi_backend = "chat_completions"\ncontext_window = 32768\nsupports_reasoning_effort = true\n', { mode: 0o600 });
+}
 
 const sse = (res, events, hold = false) => {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
@@ -73,6 +84,7 @@ function replayed(input) {
 
 export function scriptedProvider(paths, observe = () => {}) {
   const issued = new Set();
+  let backgroundCall;
   const server = http.createServer({ requestTimeout: 10_000, headersTimeout: 10_000 }, async (req, res) => {
     const chunks = [];
     let body;
@@ -97,12 +109,15 @@ export function scriptedProvider(paths, observe = () => {}) {
       .some(text => /^\s*fixture-ok\s*$/m.test(text)));
     let call = shell && !result ? { name: shell, id: (path === '/v1/messages' ? 'toolu_' : 'call_') + randomUUID(),
       args: shell === 'exec_command' ? { cmd: command } : { command, description: 'fixture' } } : null;
-    const mode = observe({ path, model: body.model, tools, call: call?.name, output, replayed: replayed(input) });
+    const mode = observe({ path, model: body.model, tools, call: call?.name, output, backgroundResult: Boolean(result && resultId === backgroundCall), replayed: replayed(input) });
     let chatText = finalText;
     if (shell === 'run_terminal_command') {
       if (mode === 'background') {
-        if (issued.size) call = null; // The autonomous wake is a user reminder, not another tool result.
-        if (call) Object.assign(call.args, { command: 'sleep 2; echo fixture-ok', block_until_ms: 0 });
+        if (backgroundCall) call = null; // The autonomous wake is a user reminder, not another tool result.
+        if (call) {
+          backgroundCall = call.id;
+          Object.assign(call.args, { command: 'sleep 2; echo fixture-ok', block_until_ms: 0 });
+        }
         if (result) chatText = 'interim-answer';
       }
       if (mode === 'effort') call = null;

@@ -9,8 +9,8 @@ import { COMPANIONS } from '../../lib/companion-registry.mjs';
 import { ACP_PROTOCOL_VERSION } from '../../bridge-server/adapters/acp-protocol.mjs';
 import { claudeArgs, claudeEnv } from '../../bridge-server/adapters/claude-protocol.mjs';
 import { SCHEMA_GENERATOR_ARGS, distillAppServerSchema, parseCodexVersion } from '../../lib/codex-app-server-contract.mjs';
-import { acpSurface, claudeSurface, openapiSurface } from './surface.mjs';
-import { scriptedProvider } from './provider.mjs';
+import { acpSurface, grokSurface, claudeSurface, openapiSurface } from './surface.mjs';
+import { configureGrokFixture, scriptedProvider } from './provider.mjs';
 import { usedEvents, usedOperations } from './used.mjs';
 
 const [tool, bin] = process.argv.slice(2);
@@ -25,7 +25,14 @@ function start(args, childEnv = env) {
 }
 async function acp() {
   const descriptor = COMPANIONS[tool].acp;
-  const child = start(descriptor.args({ env }));
+  if (tool === 'grok') {
+    const server = scriptedProvider([]);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    configureGrokFixture(env, 'http://127.0.0.1:' + server.address().port);
+  }
+  const argv = descriptor.args({ env });
+  const child = start(argv);
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const updates = [];
   async function request(id, method, params) {
@@ -43,7 +50,8 @@ async function acp() {
   const init = await request(1, 'initialize', { protocolVersion: ACP_PROTOCOL_VERSION,
     clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     clientInfo: { name: descriptor.clientName, version: '1.0.0' } });
-  const session = tool === 'copilot' && await request(2, 'session/new', { cwd, mcpServers: [] });
+  const session = tool !== 'antigravity' && await request(2, 'session/new', { cwd, mcpServers: [] });
+  if (tool === 'grok') return { version: init._meta.agentVersion, surface: grokSurface(init, session, argv) };
   return { version: init.agentInfo.version, surface: acpSurface(init, session, updates) };
 }
 
@@ -113,7 +121,7 @@ async function codex() {
 }
 
 try {
-  const result = await ({ copilot: acp, antigravity: acp, claude, opencode, codex })[tool]();
+  const result = await ({ grok: acp, copilot: acp, antigravity: acp, claude, opencode, codex })[tool]();
   if (!result.version) throw new Error('Missing CLI version');
   process.send(result);
 } catch (error) { process.send({ error: error.message }); }

@@ -1,0 +1,85 @@
+{
+  "surface": {
+    "other": {
+      "agentCapabilities": {
+        "_meta": {
+          "x.ai/capabilities": {
+            "toolOverrides": {
+              "x_keyword_search": true,
+              "x_semantic_search": true,
+              "x_thread_fetch": false,
+              "x_user_search": false
+            }
+          },
+          "x.ai/fs_notify": true,
+          "x.ai/hooks": {
+            "blockingEvents": [
+              "pre_tool_use",
+              "stop",
+              "subagent_stop"
+            ],
+            "decisions": [
+              "deny",
+              "block"
+            ],
+            "stopSignals": [
+              "continue",
+              "stopReason",
+              "additionalContext"
+            ]
+          }
+        },
+        "auth": {},
+        "mcpCapabilities": {
+          "http": true,
+          "sse": true
+        },
+        "promptCapabilities": {
+          "audio": false,
+          "embeddedContext": true,
+          "image": true
+        },
+        "sessionCapabilities": {
+          "close": {},
+          "list": {},
+          "resume": {}
+        }
+      },
+      "configOptions": {}
+    },
+    "used": {
+      "agentCapabilities": {
+        "loadSession": true
+      },
+      "argv": [
+        "agent",
+        "--always-approve",
+        "stdio"
+      ],
+      "authMethods": [
+        "grok.com",
+        "xai.api_key"
+      ],
+      "configOptions": {
+        "model": {
+          "category": "model",
+          "type": "select"
+        },
+        "reasoning_effort": {
+          "category": "thought_level",
+          "type": "select",
+          "values": [
+            "high",
+            "low",
+            "medium",
+            "minimal",
+            "xhigh"
+          ]
+        }
+      },
+      "protocolVersion": 1
+    }
+  },
+  "tool": "grok",
+  "version": "1.0.98"
+}

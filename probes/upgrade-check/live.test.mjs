@@ -128,11 +128,22 @@ async function simulate(tool, fault) {
           this.stream.write(frame.slice(0, 12));
           this.stream.end(frame.slice(12) + (mode === 'error' ? 'data: {"type":"session.retry.scheduled","data":{"sessionID":"session"}}\n\n' : ''));
         }
+        if (tool === 'grok' && n === 3) {
+          assert.equal(mode, 'cancel', 'Grok must issue the cancellable shell call');
+          this.activeCommand = 'sleep 15';
+        }
+        if (mode === 'background') {
+          wire.observe({ backgroundResult: fault !== 'background-call' });
+          done.resolve({ outcome: 'completed', text: fault === 'wake' ? finalText : 'interim-answer\n\n' + finalText,
+            usage: { total_tokens: 18, partial: fault !== 'partial' } });
+          return;
+        }
         if (mode) return;
         wire.observe({ output: fault !== 'output' });
         done.resolve({ outcome: 'completed', text: fault === 'answer' ? '' : finalText, usage: { total_tokens: fault === 'usage' ? 0 : 18 } });
       },
-      async observe() {
+      async observe({ onProgress }) {
+        if (this.activeCommand) onProgress({ activeCommand: this.activeCommand });
         if (this.stream) for await (const chunk of this.stream) assert.ok(chunk);
         return done.promise;
       },
@@ -140,7 +151,11 @@ async function simulate(tool, fault) {
       close() {},
     };
   };
-  const supervise = () => ({ terminate() { stopped.push(job); return { gone: fault !== 'cleanup' || job !== 3 }; } });
+  const supervise = () => ({ terminate() {
+    stopped.push(job);
+    const cleanupFault = (fault === 'cleanup' && job === 3) || (fault === 'background-cleanup' && job === 4);
+    return { gone: !cleanupFault };
+  } });
   const code = await runScenarios({ tool, create, supervise, wire, signal: new AbortController().signal, print: line => lines.push(line) });
   return { lines, code, starts, stopped };
 }
@@ -181,4 +196,32 @@ test('live CLI reports each scenario and cleans its home when the selected execu
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stdout, /^claude command fail \d+ms Executable unavailable\nclaude cold-follow-up fail \d+ms Executable unavailable\nclaude interrupt fail \d+ms Executable unavailable\n$/);
   assert.deepEqual(readdirSync(tmp), []);
+});
+
+test('Grok background requires a correlated shell result, extended usage, wake paragraph and cleanup', async () => {
+  const ok = await simulate('grok');
+  assert.equal(ok.code, 0, ok.lines.join('\n'));
+  assert.deepEqual(ok.stopped, [1, 2, 3, 4]);
+  assert.match(ok.lines[3], /^grok background pass /);
+  for (const fault of ['background-call', 'wake', 'partial', 'background-cleanup']) {
+    const bad = await simulate('grok', fault);
+    assert.equal(bad.code, 1, fault);
+    assert.match(bad.lines[3], /^grok background fail /);
+  }
+});
+
+test('Grok provider issues a background call even after an earlier foreground scenario', async t => {
+  let mode;
+  const seen = [];
+  const post = await fixture(t, req => { seen.push(req); return mode; });
+  const send = messages => post('/v1/chat/completions', { tools: [{ function: { name: 'run_terminal_command' } }], messages }).then(events);
+  await send([user(firstPrompt)]);
+  mode = 'background';
+  const call = (await send([user(firstPrompt)]))[1].choices[0].delta.tool_calls?.[0];
+  assert.equal(call?.function.name, 'run_terminal_command');
+  assert.equal(JSON.parse(call.function.arguments).block_until_ms, 0);
+  const interim = await send([{ role: 'tool', tool_call_id: call.id, content: 'started' }]);
+  assert.equal(seen.at(-1).backgroundResult, true);
+  assert.equal(interim[1].choices[0].delta.content, 'interim-answer');
+  assert.equal((await send([user('wake')]))[1].choices[0].delta.content, finalText);
 });

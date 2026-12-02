@@ -5,7 +5,7 @@ import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir, userInfo } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { scriptedProvider } from '../upgrade-check/provider.mjs';
+import { configureGrokFixture, scriptedProvider } from '../upgrade-check/provider.mjs';
 import { createScrubber } from './scrub.mjs';
 
 export const SCENARIOS = ['turn-command', 'effort', 'cancel', 'signed-out'];
@@ -161,12 +161,7 @@ export async function recordAcp({ companion = 'copilot', selected = companion ==
         provider.listen(0, '127.0.0.1');
         await once(provider, 'listening');
         const url = 'http://127.0.0.1:' + provider.address().port;
-        Object.assign(env, { GROK_HOME: join(env.HOME, '.grok'), GROK_XAI_API_BASE_URL: url,
-          GROK_CLI_CHAT_PROXY_BASE_URL: url, GROK_TELEMETRY_ENABLED: '0', GROK_TELEMETRY_TRACE_UPLOAD: '0' });
-        mkdirSync(env.GROK_HOME, { recursive: true, mode: 0o700 });
-        if (scenario !== 'signed-out') writeFileSync(join(env.GROK_HOME, 'config.toml'),
-          `[models]\ndefault = "fixture"\n[model.fixture]\nmodel = "fixture"\nname = "Fixture"\nbase_url = "${url}/v1"\n` +
-          'api_key = "fixture"\napi_backend = "chat_completions"\ncontext_window = 32768\nsupports_reasoning_effort = true\n', { mode: 0o600 });
+        configureGrokFixture(env, url, scenario !== 'signed-out');
       }
       if (scenario === 'signed-out') for (const key of byokKeys) delete env[key];
       const cwd = join(scenarioRoot, 'work');

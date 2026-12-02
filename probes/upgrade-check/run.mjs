@@ -5,10 +5,10 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { COMPANIONS } from '../../lib/companion-registry.mjs';
 import { codexAppServerContract, compareContracts, REGENERATE_COMMAND } from '../../lib/codex-app-server-contract.mjs';
-import { companionEnv } from '../free-backends/run.mjs';
+import { companionEnv, isolatedEnv } from '../free-backends/run.mjs';
 import { canonical, compare } from './surface.mjs';
 
-const tools = ['codex', 'claude', 'opencode', 'copilot', 'antigravity'];
+const tools = ['codex', 'claude', 'opencode', 'copilot', 'antigravity', 'grok'];
 const groups = new Set();
 function kill(pid) {
   try { process.kill(-pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
@@ -18,7 +18,7 @@ async function inHome(tool, proxyUrl, exercise) {
   try {
     const env = tool === 'antigravity'
       ? { PATH: process.env.PATH, HOME: join(root, 'home'), TMPDIR: join(root, 'tmp'), LANG: 'en_US.UTF-8' }
-      : companionEnv({ root, companion: tool, proxyUrl });
+      : tool === 'grok' ? isolatedEnv({ root, companion: tool }) : companionEnv({ root, companion: tool, proxyUrl });
     const cwd = join(root, 'work');
     for (const dir of [cwd, env.HOME, env.TMPDIR]) mkdirSync(dir, { recursive: true });
     const { binaryEnv, binaryNames } = COMPANIONS[tool];
@@ -32,7 +32,7 @@ async function inHome(tool, proxyUrl, exercise) {
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-function probe(tool) {
+export function probe(tool) {
   return inHome(tool, 'http://127.0.0.1:9', async ({ bin, env, cwd }) => {
     const worker = fork(new URL('./worker.mjs', import.meta.url), [tool, bin], { env: { ...env, PWD: cwd }, cwd,
       detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'], execArgv: [] });
@@ -96,7 +96,7 @@ export async function run(selected, accept, live = probe, pins = join(import.met
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   const live = args.includes('--live');
-  const available = live ? ['claude', 'codex', 'copilot', 'opencode'] : tools;
+  const available = live ? ['claude', 'codex', 'copilot', 'opencode', 'grok'] : tools;
   const selected = [...new Set(args.filter(x => x !== (live ? '--live' : '--accept')))];
   if (selected.some(x => !available.includes(x))) throw new Error('Expected ' + available.join('|') + (live ? ' after --live' : ' [--accept]'));
   const stop = new AbortController();

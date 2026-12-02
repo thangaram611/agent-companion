@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { run } from './run.mjs';
+import { probe, run } from './run.mjs';
 import { acpSurface, claudeSurface, compare, openapiSurface } from './surface.mjs';
 import { usedEvents, usedOperations } from './used.mjs';
 
@@ -118,4 +118,44 @@ test('used events are exactly the pinned events the adapter matches by name, fam
   assert.deepEqual(names.filter(name => !name.endsWith('.') && !pinned.has(name)), []);
   assert.deepEqual(Object.keys(other.events).filter(matched), []);
   assert.deepEqual(Object.keys(used.events).filter(type => !matched(type)), []);
+});
+
+test('Grok static probe opens the recorded session with only a throwaway loopback model', async t => {
+  const frames = read('../../test/fixtures/acp/grok/effort.jsonl').trim().split('\n').map(JSON.parse).map(r => r.frame);
+  const [init, session] = frames.filter(f => f?.result).map(f => f.result);
+  const dir = mkdtempSync(join(tmpdir(), 'grok-static-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, 'fake.mjs');
+  writeFileSync(bin, `#!${process.execPath}
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+assert.deepEqual(process.argv.slice(2), ['agent', '--always-approve', 'stdio']);
+assert.ok(process.env.GROK_HOME.startsWith(process.env.HOME + '/'));
+assert.equal(process.env.XAI_API_KEY, undefined);
+const config = readFileSync(process.env.GROK_HOME + '/config.toml', 'utf8');
+assert.match(config, /supports_reasoning_effort = true/);
+const url = config.match(/base_url = "(http:\\/\\/127\\.0\\.0\\.1:\\d+)\\/v1"/)[1];
+await fetch(url);
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line);
+  const result = method === 'initialize' ? ${JSON.stringify(init)} : method === 'session/new' ? ${JSON.stringify(session)} : null;
+  console.log(JSON.stringify({ id, result }));
+}
+`, { mode: 0o700 });
+  const env = process.env;
+  process.env = { ...env, GROK_BIN: bin, GROK_HOME: '/unused', XAI_API_KEY: 'fixture-only' };
+  try {
+    const { version, surface } = await probe('grok');
+    assert.equal(version, init._meta.agentVersion);
+    assert.deepEqual(surface.used.argv, ['agent', '--always-approve', 'stdio']);
+    assert.equal(surface.used.protocolVersion, 1);
+    assert.equal(surface.used.agentCapabilities.loadSession, true);
+    assert.equal(surface.used.configOptions.model.category, 'model');
+    assert.equal(surface.used.configOptions.reasoning_effort.category, 'thought_level');
+    assert.equal(surface.used.configOptions.model.values, undefined);
+    assert.deepEqual(surface.used.authMethods, init.authMethods.map(m => m.id).sort());
+    assert.deepEqual(surface.other.agentCapabilities.promptCapabilities, init.agentCapabilities.promptCapabilities);
+    assert.doesNotMatch(JSON.stringify(surface), /fixture|hostname/);
+  } finally { process.env = env; }
 });

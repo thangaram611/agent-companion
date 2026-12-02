@@ -4,10 +4,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ProcessSupervisor, readProcessTable } from '../../bridge-server/controller/process-supervisor.mjs';
 import { bounded, systemClock } from '../../bridge-server/controller/clock.mjs';
-import { finalText, firstPrompt, followUp, scriptedProvider } from './provider.mjs';
+import { configureGrokFixture, finalText, firstPrompt, followUp, scriptedProvider } from './provider.mjs';
 
 const check = (ok, message) => { if (!ok) throw new Error(message); };
-const scenarios = tool => ['command', 'cold-follow-up', 'interrupt', ...(tool === 'opencode' ? ['http-500'] : [])];
+const scenarios = tool => ['command', 'cold-follow-up', 'interrupt', ...(tool === 'opencode' ? ['http-500'] : tool === 'grok' ? ['background'] : [])];
 
 async function adapterFactory(tool, env, url) {
   if (tool === 'codex') {
@@ -17,7 +17,8 @@ async function adapterFactory(tool, env, url) {
     const { CodexAdapter } = await import('../../bridge-server/adapters/codex.mjs');
     return () => new CodexAdapter({ env });
   }
-  if (tool === 'copilot') {
+  if (tool === 'grok' || tool === 'copilot') {
+    if (tool === 'grok') configureGrokFixture(env, url);
     const { acpProvider } = await import('../../bridge-server/adapters/acp.mjs');
     return acpProvider(tool, { env }).create;
   }
@@ -72,14 +73,20 @@ export async function runScenarios({ tool, env, cwd, create, supervise = () => n
     }
     const seen = new Set();
     const adapter = create(), supervisor = supervise();
+    const shellInterrupt = tool === 'grok' && name === 'interrupt';
     const held = Promise.withResolvers(), retry = Promise.withResolvers();
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
-    let called = false, output = false, replayed = false, failure, lastRequest;
+    let backgroundResult = false, called = false, output = false, replayed = false, failure, lastRequest;
     wire.observe = request => {
       lastRequest = { path: request.path, model: request.model, tools: request.tools };
       if (request.call && !called) replayed = request.replayed;
       called ||= Boolean(request.call);
       output ||= request.output;
+      if (name === 'background') {
+        backgroundResult ||= request.backgroundResult;
+        return 'background';
+      }
+      if (shellInterrupt) return 'cancel';
       if (request.call && (name === 'interrupt' || name === 'http-500')) {
         held.resolve();
         return name === 'interrupt' ? 'hold' : 'error';
@@ -101,7 +108,9 @@ export async function runScenarios({ tool, env, cwd, create, supervise = () => n
       await adapter.deliver({ text: resume ? followUp : firstPrompt });
       deadline.throwIfAborted();
       if (tool === 'opencode') tapEvents(adapter, seen, retry);
-      const terminal = adapter.observe({ onProgress() {} });
+      const terminal = adapter.observe({ onProgress(progress) {
+        if (shellInterrupt && progress.activeCommand === 'sleep 15') held.resolve();
+      } });
       if (name === 'interrupt' || name === 'http-500') {
         const first = await Promise.race([held.promise.then(() => 'requested'), terminal]);
         check(first === 'requested', 'turn ended before provider request');
@@ -117,6 +126,13 @@ export async function runScenarios({ tool, env, cwd, create, supervise = () => n
         return;
       }
       const result = await terminal;
+      if (name === 'background') {
+        check(backgroundResult, 'missing background shell tool result');
+        check(result.outcome === 'completed' && result.text === 'interim-answer\n\n' + finalText, 'missing parent wake answer');
+        // The ACP adapter marks prompt usage partial only when end_turn opens its follow-on wait.
+        check(result.usage?.partial && result.usage.total_tokens > 0, 'missing extended prompt usage');
+        return;
+      }
       check(result.outcome === 'completed' && result.text?.trim() === finalText, 'missing completed final answer');
       check(called && output, 'missing shell call or fixture-ok in its tool result');
       check(!resume || replayed, 'first resumed request lacks the earlier user turn and answer');
