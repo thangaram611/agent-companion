@@ -125,8 +125,8 @@ Configured MCP servers can delay startup. Rollouts stay under `$CODEX_HOME/sessi
 until you remove them.
 
 **Google Antigravity.** Install with `brew install --cask antigravity-cli`, then run
-`agy acp --login` or sign in through `agy`. Use the model ids and thought levels your session offers. The bridge reapplies both on follow-up. Google's FAQ names Claude
-Code in its consumer-login restrictions. The account holder risks suspension or termination. [Account terms, item 8](docs/MVP_TRACKER.md)
+`agy acp --login` or sign in through `agy`. Use the model ids and thought levels your session offers. The bridge reapplies both on follow-up. The companion runs your own
+unmodified `agy acp` with your Google login, which Google's terms permit from another harness. The bridge never holds that token or calls Google. [Account terms, item 8](docs/MVP_TRACKER.md)
 
 **Claude Code.** The companion runs your own unmodified `claude -p` with your login
 or `ANTHROPIC_API_KEY`. Billing follows your plan or API setup. Inherit your model

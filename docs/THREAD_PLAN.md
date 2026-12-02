@@ -616,8 +616,10 @@ Each is its own milestone with its own install surface and the same tools.
 | Copilot CLI | Plugin with the MCP server and an extension that registers per session and sends notices; wake only with experimental mode on | Idle wake; `/clear` sends nothing to the new session |
 | Antigravity | Plugin with `mcp_config.json`, an allow rule for the wake command, and the send response asking the lead to run it | Idle wake after the command; without it, the result arrives through wait |
 
-The tracker's terms note still applies to Antigravity: the bridge must not wrap
-`agy -p`, and this design does not.
+Tracker decision 8 applies to Antigravity. Google's terms now permit headless
+`agy -p` from another harness, but it is no wake: the open session does not
+show its turn. No Google documentation for `agentapi` was found on 2026-12-02,
+so confirm it is a supported interface before shipping this wake.
 
 ## After merge
 

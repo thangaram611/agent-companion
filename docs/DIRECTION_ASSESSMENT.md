@@ -14,7 +14,7 @@ state, limitations and next steps.
 
 Keep companion credentials in the vendor runtime. A working protocol does
 not establish permission to use an account through it; the Antigravity
-integration boundary and unresolved terms question are tracker item 8.
+integration boundary and the terms that permit it are tracker item 8.
 
 ## 2. Usage evidence
 

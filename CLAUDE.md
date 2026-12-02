@@ -253,8 +253,10 @@ sender, mode, state and first line, including `not_delivered` messages.
 - **Antigravity runs one `agy acp` per job.** Cold `session/load` must replay
   history. Reapply requested model and thought level after each load. At
   `end_turn`, keep the turn open while a non-daemon command is running or a
-  subagent has yet to report. Re-read `docs/MVP_TRACKER.md` item 8's
-  account/terms assessment before widening what the bridge does with that login.
+  subagent has yet to report. Google's terms permit calling the unmodified CLI
+  from another harness. The bridge never reads the login's token, calls
+  Google's backend or drives `agy` as a bare model endpoint. Re-read
+  `docs/MVP_TRACKER.md` item 8 before widening what it does with that login.
 
 ## Docs
 

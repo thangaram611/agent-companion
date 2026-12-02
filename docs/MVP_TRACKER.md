@@ -150,43 +150,47 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
    protocol v1 and refuses a different answer; protocol changes need explicit
    adapter qualification.
 
-8. **Original decision (registry server).** Antigravity used Google's
-   `agy_acp_server.par`, which held the credentials. The integration was
-   limited to its stdio protocol.
-   The [registry entry](https://github.com/agentclientprotocol/registry/blob/main/antigravity-acp/agent.json)
-   named Google as the publisher, and Google's
-   [Zed instructions](https://antigravity.google/docs/ide/extensions/zed)
-   documented registry installation with personal OAuth. This was the basis
-   for the original integration decision.
+8. **Antigravity terms boundary (2026-12-02).** The companion launches the
+   unmodified Homebrew `agy acp` over stdio as `agent-companion`, never as an
+   editor, on the user's personal Google login and default `agy` profile.
    Google's [terms §6](https://antigravity.google/terms) and
-   [FAQ](https://antigravity.google/docs/faq) restrict third-party access;
-   the FAQ also excludes wrapping `agy -p` in third-party agents on consumer
-   plans. Whether a custom ACP orchestrator is permitted remains unconfirmed.
-   Account risk stays with the operator; recheck this boundary before widening
-   the integration.
+   [FAQ](https://antigravity.google/docs/faq), read on 2026-12-02, permit
+   "running the unmodified Antigravity harness through its supported
+   interfaces", "wrapping it with a third-party UI (e.g., via agent client
+   protocol)", "calling it as a tool or subagent from another harness" and
+   headless mode. Its [ACP page](https://antigravity.google/docs/ide/extensions/acp/)
+   still says "Any ACP client can launch Antigravity CLI". A violation suspends
+   Antigravity access with an appeal path and "no impact on your broader
+   Google account".
 
-   **2026-11-17, switch decided and work paused.** On re-read, the
-   [FAQ](https://antigravity.google/docs/faq) named this host directly:
-   "Why can't I use third-party software (such as Claude Code, OpenClaw, or
-   OpenCode) with my Antigravity login? … a violation of our Terms of Service
-   … can result in suspension or termination", and "Wrapping `agy` inside
-   third-party coding agents or applications … is not supported under consumer
-   plans". For third-party agents it recommends a Gemini Enterprise or AI Studio
-   API key. Google's [ACP page](https://antigravity.google/docs/ide/extensions/acp/)
-   said "Any ACP client can launch Antigravity CLI", listed only editors,
-   registered `agy acp` for every client except Android Studio, and no longer
-   mentioned `agy_acp_server.par`. The user chose Homebrew `agy acp` and the
-   personal Google login, accepted the account risk and paused changes and live runs.
+   Still prohibited: using the login's entitlements or OAuth token directly in
+   third-party software, modifying or bypassing the runtime, using the harness
+   as "a raw model proxy for an external agent loop or inference backend", and
+   sharing or pooling entitlements. So the bridge never reads the token, never
+   calls Google's backend and never drives `agy` as a bare model endpoint.
+   Usage comes from ACP prompt responses. The sign-in probe checks that the
+   macOS keychain item exists and does not read it. t3code
+   [removed](https://github.com/pingdotgg/t3code/issues/43730) its direct calls
+   to Google's quota API by 2026-11-26 as an account risk; add none here.
 
-   **2026-11-22, user resumed work and the switch was completed.** The
-   companion launches Homebrew `agy acp`. The user keeps
-   their personal Google login on the default `agy` profile and accepts the
-   account risk. On re-read, Google's ACP page still said "Any ACP client can
-   launch Antigravity CLI" and registered `agy acp` for other clients. The FAQ
-   wording against third-party software on a consumer login was unchanged.
-   The bridge identifies itself as `agent-companion`, never as an editor. It
-   never holds the OAuth token or calls Google's backend. Re-read this decision
+   Neither page carries a date or defines "supported interfaces", and Google's
+   account-security checks act apart from these terms. Re-read both pages
    before widening what the bridge does with that login.
+
+   **Historical, superseded 2026-12-02.** The first integration used Google's
+   `agy_acp_server.par` from the
+   [registry entry](https://github.com/agentclientprotocol/registry/blob/main/antigravity-acp/agent.json),
+   which named Google as the publisher; Google's
+   [Zed instructions](https://antigravity.google/docs/ide/extensions/zed)
+   documented that install with personal OAuth. Until Google rewrote its terms
+   and FAQ around 2026-11-30, the FAQ read: "Why can't I use third-party
+   software (such as Claude Code, OpenClaw, or OpenCode) with my Antigravity
+   login? … a violation of our Terms of Service … can result in suspension or
+   termination", and "Wrapping `agy` inside third-party coding agents or
+   applications … is not supported under consumer plans". On 2026-11-17 the
+   user chose Homebrew `agy acp` and the personal login, accepted the account
+   risk and paused work. They resumed on 2026-11-22 and the switch was
+   completed with that wording unchanged.
 
 9. Additional companions or transports require recurring use and an adoption
    check; the available paired-review evidence is insufficient to justify expansion.
@@ -228,7 +232,8 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   notice extension to send the wake. [OpenCode host](OPENCODE_HOST_PLAN.md) · [Copilot host](COPILOT_HOST_PLAN.md)
 - **Antigravity host.** Check adoption under decision 9, then qualify the plugin
   MCP entry, idle wake with an allowed waiter command and delivery through
-  wait without it. Decision 8 still applies.
+  wait without it. Decision 8's boundary applies: confirm `agentapi` is a
+  supported interface before shipping the wake.
 - Walk-away reliability (decision 11):
   1. Outage through the bridge, 8 and 50 min, Codex companion first (`codex exec`
      waited for the network; app-server through the adapter is unmeasured).
