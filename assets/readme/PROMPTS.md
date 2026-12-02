@@ -1,7 +1,8 @@
 # README image specifications
 
-The PNGs in this directory are generated bitmaps, produced on 2026-11-23 with
-Codex's built-in image tool for the 1.0.0 thread design. There is no vector
+The PNGs in this directory are generated bitmaps, first produced on 2026-11-23 with
+Codex's built-in image tool for the 1.0.0 thread design and redrawn on 2026-12-02
+for four hosts and six companions. There is no vector
 source. To regenerate, give an image model the shared style and one
 specification below, then check every label against the text here before
 committing; CI only checks that the files exist.
@@ -17,8 +18,8 @@ labels, spelled exactly as given. Landscape, 16:9 or 2:1.
 ## hero.png
 
 Concept: "Your own conversation talks to any companion."
-One terminal window on the left labelled `Claude Code · Codex CLI` (the only
-text inside it), a rounded node in the middle labelled `agent-bridge`, six
+One terminal window on the left holding two centred lines, `Claude Code · Codex CLI`
+and `OpenCode · Copilot CLI` (the only text inside it), a rounded node in the middle labelled `agent-bridge`, six
 identical companion nodes fanned out on the right labelled `Codex`,
 `OpenCode`, `Copilot`, `Antigravity`, `Grok Build`, `Claude Code`. One line from the
 terminal to agent-bridge, six lines from there to the companions. Title
@@ -30,7 +31,7 @@ outlined companion nodes.
 
 Left-to-right diagram of the shipped design, four boxes in this order:
 
-1. `Lead` with the subtitle `your Claude Code or Codex CLI conversation`
+1. `Lead` with the subtitle `your Claude Code, Codex CLI, OpenCode or Copilot CLI conversation`
 2. `agent-bridge` with the subtitle `MCP, one per session`, containing
    `companion_* tools` and `threads th-…`
 3. `Controller: one per job`, containing `process group` and
