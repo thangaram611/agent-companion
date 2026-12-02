@@ -56,12 +56,18 @@ export function discardInterventions(job) {
 
 // Record mutations take a per-thread exclusive lock. No await occurs under
 // it, so a generation check and rename cannot interleave with another writer.
-// A lock left by a crash fails closed (RECORD_BUSY); never guess its ownership
-// from a PID and steal it. Normal reads require neither a lock nor directory creation.
+// A live holder therefore frees it within milliseconds, and a second writer
+// waits that out. A lock left by a crash fails closed (RECORD_BUSY) after the
+// wait; never guess its ownership from a PID and steal it. Normal reads require
+// neither a lock nor directory creation.
+const LOCK_WAIT_MS = 200;
+const LOCK_RETRY_MS = 5;
+const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 export class Records {
-  constructor({ dir = BASE_DIR, log = (event) => console.error(JSON.stringify(event)) } = {}) {
+  constructor({ dir = BASE_DIR, log = (event) => console.error(JSON.stringify(event)), wait = pause } = {}) {
     this.dir = refuseRealHomeUnderTest(dir, 'controller state dir');
     this.log = log;
+    this.wait = wait;
   }
   path(kind, id) { return join(this.dir, kind, `${segment(id)}.json`); }
   read(kind, id) {
@@ -150,8 +156,14 @@ export class Records {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const path = join(dir, segment(thread) + '.lock');
     let fd;
-    try { fd = openSync(path, 'wx', 0o600); }
-    catch (err) { if (err.code === 'EEXIST') throw error('RECORD_BUSY'); throw err; }
+    for (let waited = 0; fd === undefined; waited += LOCK_RETRY_MS) {
+      try { fd = openSync(path, 'wx', 0o600); }
+      catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+        if (waited >= LOCK_WAIT_MS) throw error('RECORD_BUSY');
+        this.wait(LOCK_RETRY_MS);
+      }
+    }
     try { return fn(); }
     finally { closeSync(fd); unlinkSync(path); }
   }

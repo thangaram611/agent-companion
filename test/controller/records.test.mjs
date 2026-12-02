@@ -1,7 +1,7 @@
 import '../sandbox-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SANDBOX_HOME } from '../sandbox-home.mjs';
 import { Records } from '../../bridge-server/controller/records.mjs';
@@ -99,4 +99,23 @@ test('effort is recorded on job and deferred on thread until accepted', () => {
   assert.equal(fresh.readThread('child').effortOverride, 'low');
   assert.equal(fresh.readJob('e2').effortOverride, 'invalid');
   assert.deepEqual(readdirSync(records.dir).sort(), ['jobs', 'locks', 'threads']);
+});
+
+test('a lock another writer holds is waited out, and one nobody releases still fails closed', () => {
+  const dir = mkdtempSync(join(SANDBOX_HOME, 'records-'));
+  const lock = join(dir, 'locks', 'child.lock');
+  const hold = () => { mkdirSync(join(dir, 'locks'), { recursive: true }); writeFileSync(lock, ''); };
+  // A live holder never awaits under the lock, so it is gone by the first retry.
+  hold();
+  let pauses = 0;
+  const patient = new Records({ dir, wait: () => { if (++pauses === 1) rmSync(lock); } });
+  assert.equal(patient.begin(input(), 0).generation, 1);
+  assert.equal(pauses, 1);
+  // A lock left by a crash is waited on for the whole bound, then refused and never stolen.
+  hold();
+  let waited = 0;
+  const stuck = new Records({ dir, wait: (ms) => { waited += ms; } });
+  assert.throws(() => stuck.writeThread(stuck.readThread('child')), { code: 'RECORD_BUSY' });
+  assert.equal(waited, 200);
+  assert.equal(existsSync(lock), true);
 });
