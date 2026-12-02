@@ -44,13 +44,13 @@ function responses(res, model, call, hold) {
   ].map((event, sequence_number) => ({ ...event, sequence_number })), hold);
 }
 
-function chat(res, model, call, hold) {
+function chat(res, model, call, hold, text = finalText) {
   const base = { id: 'chatcmpl-' + randomUUID(), object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model };
   const chunk = (delta, finish_reason = null) => ({ ...base, choices: [{ index: 0, delta, finish_reason }] });
   sse(res, [
     chunk({ role: 'assistant' }),
     chunk(call ? { tool_calls: [{ index: 0, id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }] }
-      : { content: finalText }),
+      : { content: text }),
     chunk({}, call ? 'tool_calls' : 'stop'),
     { ...base, choices: [], usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 } },
     '[DONE]',
@@ -87,7 +87,7 @@ export function scriptedProvider(paths, observe = () => {}) {
       return res.end('{"type":"error","error":{"type":"not_found_error","message":"scripted stub"}}');
     }
     const tools = (body.tools || []).map(tool => tool.name || tool.function?.name).filter(Boolean);
-    const shell = tools.find(name => ['exec_command', 'Bash', 'bash', 'shell'].includes(name));
+    const shell = tools.find(name => ['exec_command', 'Bash', 'bash', 'shell', 'run_terminal_command'].includes(name));
     const input = [body.input, body.messages].find(Array.isArray) ?? [];
     const last = input.at(-1);
     const block = Array.isArray(last?.content) && last.content.find(part => part.type === 'tool_result');
@@ -95,16 +95,27 @@ export function scriptedProvider(paths, observe = () => {}) {
     const result = issued.has(resultId) && (block || last.role === 'tool' || last.type === 'function_call_output');
     const output = Boolean(result && !block?.is_error && texts(block?.content ?? last.output ?? last.content)
       .some(text => /^\s*fixture-ok\s*$/m.test(text)));
-    const call = shell && !result ? { name: shell, id: (path === '/v1/messages' ? 'toolu_' : 'call_') + randomUUID(),
+    let call = shell && !result ? { name: shell, id: (path === '/v1/messages' ? 'toolu_' : 'call_') + randomUUID(),
       args: shell === 'exec_command' ? { cmd: command } : { command, description: 'fixture' } } : null;
     const mode = observe({ path, model: body.model, tools, call: call?.name, output, replayed: replayed(input) });
+    let chatText = finalText;
+    if (shell === 'run_terminal_command') {
+      if (mode === 'background') {
+        if (issued.size) call = null; // The autonomous wake is a user reminder, not another tool result.
+        if (call) Object.assign(call.args, { command: 'sleep 2; echo fixture-ok', block_until_ms: 0 });
+        if (result) chatText = 'interim-answer';
+      }
+      if (mode === 'effort') call = null;
+      if (mode === 'turn-command' && result) chatText = 'fixture-ok';
+      if (mode === 'cancel' && call) call.args.command = 'sleep 15';
+    }
     const hold = shell && mode === 'hold';
     if (shell && mode === 'error') {
       res.writeHead(500, { 'content-type': 'application/json', 'x-should-retry': 'false' });
       return res.end('{"error":{"message":"fixture failure"}}');
     }
     if (call) issued.add(call.id);
-    if (path === '/v1/chat/completions') return chat(res, body.model, call, hold);
+    if (path === '/v1/chat/completions') return chat(res, body.model, call, hold, chatText);
     if (path === '/v1/responses') return responses(res, body.model, call, hold);
     if (call) return sse(res, reply(body.model, { type: 'tool_use', id: call.id, name: call.name, input: {} },
       [{ type: 'input_json_delta', partial_json: JSON.stringify(call.args) }], 'tool_use'), hold);

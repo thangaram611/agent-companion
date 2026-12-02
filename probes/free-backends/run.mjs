@@ -16,8 +16,7 @@ const context = 32768;
 const setContext = `ollama create ${localModel} -f <(printf 'FROM ${localModel}\\nPARAMETER num_ctx ${context}\\n')`;
 const instructions = `brew install ollama\nbrew services start ollama\nollama pull ${localModel}\n${setContext}`;
 
-export function companionEnv({ root, companion, proxyUrl, source = process.env }) {
-  if (!companions.includes(companion)) throw new Error(`Unsupported free-backend companion: ${companion}`);
+export function isolatedEnv({ root, companion, source = process.env }) {
   const home = join(root, companion, 'home');
   // Allowlist, never inherit provider credentials, instruction/config overrides,
   // proxy variables, NODE_OPTIONS or the operator's installed plugin settings.
@@ -30,6 +29,12 @@ export function companionEnv({ root, companion, proxyUrl, source = process.env }
   if (source.NODE_TEST_CONTEXT) env.NODE_TEST_CONTEXT = source.NODE_TEST_CONTEXT;
   const binary = `${companion.toUpperCase()}_BIN`;
   if (source[binary]) env[binary] = source[binary].includes('/') ? resolve(source[binary]) : source[binary];
+  return env;
+}
+
+export function companionEnv({ root, companion, proxyUrl, source = process.env }) {
+  if (!companions.includes(companion)) throw new Error(`Unsupported free-backend companion: ${companion}`);
+  const env = isolatedEnv({ root, companion, source });
   if (companion === 'claude') Object.assign(env, { ANTHROPIC_BASE_URL: proxyUrl, ANTHROPIC_AUTH_TOKEN: 'ollama' });
   if (companion === 'copilot') Object.assign(env, { COPILOT_PROVIDER_BASE_URL: `${proxyUrl}/v1`, COPILOT_PROVIDER_TYPE: 'openai',
     COPILOT_MODEL: localModel, COPILOT_OFFLINE: 'true' });

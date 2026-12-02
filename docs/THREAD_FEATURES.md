@@ -205,7 +205,7 @@ The Copilot CLI 1.0.114 and Claude Code 2.1.330 history and message rows reflect
 | `.host` install markers are diagnostic only; `AGENT_COMPANION_HOST` decides the host. | setup.sh:425,559; lib/host.mjs | setup-codex-install.test.mjs; host.test.mjs:30 | no | holds: test/hosts.test.mjs:34 |
 | One advisory Codex schema dump runs per bridge. Catalog and status show `contractStatus` match/drift/unverified, and service is never refused. | codex.mjs:16-49 | codex-contract.test.mjs:12 | no | holds: bridge-server/adapters/codex-contract.test.mjs:12 |
 | The contract generator classifies changes (routing moves first). The drift test compares the live schema; a version change alone is not drift. | scripts/gen-codex-app-server-contract.mjs; lib/codex-app-server-contract.mjs | codex-app-server-contract.test.mjs:758-883 | no | holds: lib/codex-app-server-contract.test.mjs:816 |
-| Copilot ACP fixtures are recorded with scrubbing and replayed through the real adapter. | probes/acp-record/record-copilot.mjs; test/fixtures/acp/copilot/ | acp-replay.test.mjs:108-303 | no | holds: bridge-server/adapters/acp-replay.test.mjs:157 |
+| Copilot ACP fixtures are recorded with scrubbing and replayed through the real adapter. | probes/acp-record/record.mjs; test/fixtures/acp/copilot/ | acp-replay.test.mjs:108-303 | no | holds: bridge-server/adapters/acp-replay.test.mjs:157 |
 | Transcript readers report a format fingerprint and count unrecognised records without blocking. | lib/transcripts.mjs:28-193 | transcripts.test.mjs:72, :231 | no | holds: test/transcripts.test.mjs:231 |
 
 ### Doc says, code does not

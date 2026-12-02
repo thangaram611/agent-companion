@@ -138,7 +138,7 @@ test('CLI --list-companions --json exits 0 with companion readiness', () => {
   assert.ok(out.companions.codex);
   assert.ok(out.companions.claude);
   assert.deepEqual(out.companions.antigravity.nextSteps, ['brew install --cask antigravity-cli']);
-  assert.equal(Object.keys(out.companions).length, 5);
+  assert.equal(Object.keys(out.companions).length, 6);
   assert.equal(out.defaultCompanion.companion, null);
 });
 

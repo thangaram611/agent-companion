@@ -36,7 +36,7 @@ function binaryFor(descriptor, env) {
 // The prompt has ended with open work. Poll native-only state even on a silent
 // wire. Silence alone never ends the turn: the agent may be retrying upstream
 // before its reply. The turn ends on evidence that the reply is over.
-function waitForFollowOn(clock, hasOpenWork) {
+function waitForFollowOn(clock, hasOpenWork, settleMs) {
   const done = deferred();
   let emptySince, lastUpdate, lastKind, receivedUsage = false;
   let timer = clock.setTimeout(check, 2000);
@@ -56,12 +56,14 @@ function waitForFollowOn(clock, hasOpenWork) {
       else if (kind === 'tool_call') receivedUsage = false;
       // A reply that failed upstream ends as text with no usage update.
       const quiet = receivedUsage ? 3000 : lastKind === 'agent_message_chunk' && lastUpdate >= emptySince ? 120_000 : null;
-      if (quiet !== null) wait = Math.min(wait, lastUpdate + quiet - now);
+      if (settleMs !== undefined) wait = Math.min(wait, emptySince + settleMs - now);
+      else if (quiet !== null) wait = Math.min(wait, lastUpdate + quiet - now);
       if (wait <= 0) { done.resolve('completed'); return; }
     }
     clock.clearTimeout(timer);
     timer = clock.setTimeout(check, wait);
   }
+  if (settleMs !== undefined) check();
   return { ...done, check, promise: done.promise.finally(() => clock.clearTimeout(timer)) };
 }
 
@@ -71,10 +73,12 @@ class ProtocolConnection extends AcpConnection {
     super({ ...descriptor, acp: { ...descriptor.acp, permission: () => descriptor.acp.permission(env) } });
     this.log = log;
     this.activity = activity;
+    this.work = descriptor.acp.backgroundWork?.();
   }
   _sendRequest(method, params) {
     if (!this.isAlive()) return Promise.reject(failure('ProviderLost'));
     const id = ++this.requestId;
+    if (method === 'session/load') this.parentId = params.sessionId;
     if (method === 'session/load' && this.descriptor.acp.loadRequiresReplay) this.awaitingReplayFor = params.sessionId;
     return new Promise((resolve, reject) => {
       this.pendingRequests.set(id, { receiptOnly: method === this.descriptor.acp.receiptMethod, reject, resolve: (result) => {
@@ -83,6 +87,7 @@ class ProtocolConnection extends AcpConnection {
           return reject(new Error('The companion replayed no history for the requested session.'));
         }
         if (['session/new', 'session/load'].includes(method)) {
+          if (method === 'session/new') this.parentId = result?.sessionId;
           this.configOptions = result?.configOptions;
           this.effectiveModel = reportedModel(result);
           this.effectiveEffort = thoughtLevel(this.configOptions)?.currentValue;
@@ -101,6 +106,12 @@ class ProtocolConnection extends AcpConnection {
     if (msg.method === 'session/update') {
       if (msg.params?.sessionId === this.awaitingReplayFor) this.awaitingReplayFor = null;
       this.activity(msg.params);
+    } else if (this.work && msg.params?.sessionId === this.parentId && this.work.notify(msg, () => {
+      // A wake answers in the same job. Keep it apart from the answer before it.
+      const collector = this.sessionCollectors.get(this.parentId);
+      if (collector?.events.messageChunks.length) collector._messageNeedsBreak = true;
+    })) {
+      this.activity(msg.params, false);
     }
   }
   _onAgentRequest(msg) {
@@ -178,7 +189,7 @@ export class AcpAdapter {
     this.cwd = cwd;
     this.env = env;
     const acp = this.descriptor.acp;
-    this.connection = new ProtocolConnection(this.descriptor, env, this.log, (params) => this._activity(params));
+    this.connection = new ProtocolConnection(this.descriptor, env, this.log, (params, acknowledge) => this._activity(params, acknowledge));
     const conn = this.connection;
     conn.model = model;
     conn.effort = effort;
@@ -242,17 +253,17 @@ export class AcpAdapter {
     const conn = this.connection;
     this.progress = null;
     const events = { messageChunks: [], thoughtChunks: [], toolCalls: [], plans: [] };
-    const turn = this.turn = { done: deferred(), events, sinceMs: Date.now(), finished: false, pending: 0 };
+    const turn = this.turn = { done: deferred(), events, sinceMs: Date.now(), finished: false, pending: 0, sawBackground: conn.work?.background };
     const acp = this.descriptor.acp;
     conn.sessionCollectors.set(this.sessionId, {
       events,
       reject: err => turn.followOn?.reject(failure('ProviderLost', err)),
       onPromptResponse: (id, result) => {
-        if (id !== turn.promptId || result?.stopReason !== 'end_turn' || !acp.hasOpenWork) return;
-        const hasOpenWork = () => acp.hasOpenWork({ toolCalls: events.toolCalls, sessionId: this.sessionId, env: this.env });
-        if (hasOpenWork()) {
+        if (id !== turn.promptId || result?.stopReason !== 'end_turn') return;
+        const hasOpenWork = () => conn.work?.open || acp.hasOpenWork?.({ toolCalls: events.toolCalls, sessionId: this.sessionId, env: this.env });
+        if (hasOpenWork() || turn.sawBackground) {
           turn.extended = true;
-          turn.followOn = waitForFollowOn(this.clock, hasOpenWork);
+          turn.followOn = waitForFollowOn(this.clock, hasOpenWork, acp.settleMs);
           if (turn.cancelRequested) turn.followOn.resolve('interrupted');
         }
       },
@@ -307,13 +318,14 @@ export class AcpAdapter {
     }, turn.done.reject);
     return accepted.promise;
   }
-  _activity(params) {
+  _activity(params, acknowledge = true) {
     const turn = this.turn;
     if (!turn || turn.finished || params?.sessionId !== this.sessionId) return;
-    turn.acknowledge();
+    if (acknowledge) turn.acknowledge();
+    if (this.connection.work?.background) turn.sawBackground = true;
     turn.followOn?.check(params);
     const active = turn.events.toolCalls.findLast((tool) => !['completed', 'failed', 'cancelled'].includes(tool.status));
-    this.progress = { lastActivityAt: Date.now(), activeCommand: active ? active.input?.command || active.name : null,
+    this.progress = { lastActivityAt: Date.now(), activeCommand: active ? active.input?.command || active.name : this.connection.work?.activeCommand ?? null,
       retry: params.update?.retry ?? null, partialText: turn.events.messageChunks.join('') };
     this.onProgress?.(this.progress);
   }

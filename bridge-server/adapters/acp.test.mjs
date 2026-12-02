@@ -50,7 +50,7 @@ for (const historyId of [null, 'saved-history']) for (const selection of ['sessi
   });
 }
 
-for (const companion of ['copilot', 'antigravity']) test(`ACP AUTH_REQUIRED controller send relays ${companion} sign-in steps without retry`, async t => {
+for (const companion of ['copilot', 'antigravity', 'grok']) test(`ACP AUTH_REQUIRED controller send relays ${companion} sign-in steps without retry`, async t => {
   const descriptor = getCompanionById(companion);
   const h = setup(t, { descriptor, env: { ACP_FAKE_AUTH_REQUIRED: '1' } });
   h.controller.providers[companion] = h.controller.providers.fake;
@@ -590,9 +590,11 @@ const command = (id, rawInput = {}) => ({ sessionUpdate: 'tool_call', kind: 'exe
 const completed = id => ({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed' });
 const background = [command('one'), message('Waiting.'), usageUpdate, endTurn];
 
-async function scriptedAgy(t, batches, env = {}) {
+const scriptedAgy = (t, batches, env) => scriptedAcp(t, 'antigravity', batches, env);
+
+async function scriptedAcp(t, companion, batches, env = {}) {
   const clock = new ManualClock();
-  const h = setup(t, { descriptor: getCompanionById('antigravity'), clock,
+  const h = setup(t, { descriptor: getCompanionById(companion), clock,
     env: { ACP_FAKE_BATCHES: JSON.stringify([[], ...batches]), ...env } });
   const adapter = h.controller.providers.fake.create();
   await adapter.start({ cwd: h.dir, env: h.childEnv, supervisor: h.controller.createSupervisor({}) });
@@ -957,4 +959,153 @@ test('Antigravity loses the steered turn when the connection dies', async t => {
   h.adapter.connection.child.stdin.end();
   await lost;
   assert.equal(h.clock.timers.size, 0);
+});
+
+// Grok Build 1.0.98 captures. Only the fields used by the parent are retained.
+const grokNotice = (sessionUpdate, fields) => ({ method: '_x.ai/session_notification', params: { update: { sessionUpdate, ...fields } } });
+const tasks = (...statuses) => grokNotice('background_tasks', { tasks: statuses.map((status, i) =>
+  ({ task_id: String(i), kind: 'bash', command: 'sleep ' + (i + 2), status })) });
+const queue = runningPromptId => ({ method: '_x.ai/queue/changed', params: { entries: [], runningPromptId } });
+const wakeEnd = prompt_id => grokNotice('turn_completed', { prompt_id, stop_reason: 'end_turn' });
+const grokEnd = { ...endTurn, _meta: { modelId: 'fixture', usage: { inputTokens: 22, outputTokens: 14 } } };
+const launch = [tasks('running'), message('interim')];
+const wake = 'task-completed-0';
+async function scriptedGrok(t, batches) {
+  const h = await scriptedAcp(t, 'grok', batches);
+  return { ...h, async begin() {
+    await h.begin();
+    h.adapter.observe({ onProgress() {} });
+  } };
+}
+
+for (const midturn of [false, true]) test('Grok waits through ' + (midturn ? 'a task finished mid-turn' : 'an explicit background command'), async t => {
+  const switching = [queue(wake), tasks('completed')];
+  const h = await scriptedGrok(t, midturn
+    ? [[tasks('running'), tasks('completed'), message('interim'), queue(wake), grokEnd], [message('woke'), message(' up'), wakeEnd(wake)]]
+    : [[...launch, grokEnd], switching, [message('woke'), message(' up'), wakeEnd(wake)]]);
+  await h.begin();
+  if (!midturn) {
+    assert.equal(h.progress.at(-1).activeCommand, 'sleep 2');
+    await h.clock.advance(3600000);
+    assert.equal(h.adapter.turn.finished, false);
+    await h.next();
+  }
+  await h.clock.advance(3600000);
+  assert.equal(h.adapter.turn.finished, false, 'running wake has no silence deadline');
+  await h.next();
+  await h.clock.advance(3000);
+  const result = await h.adapter.turn.terminal;
+  assert.equal(result.outcome, 'completed');
+  assert.equal(result.text, 'interim\n\nwoke up');
+  assert.equal(result.usage.partial, true);
+});
+
+test('Grok keeps two background commands and their wake answers distinct', async t => {
+  const second = 'task-completed-1';
+  const h = await scriptedGrok(t, [[tasks('running', 'running'), message('interim'), grokEnd],
+    [queue(wake), tasks('completed', 'running'), message('one'), wakeEnd(wake)],
+    [queue(second), tasks('completed', 'completed'), message('two'), wakeEnd(second)]]);
+  await h.begin();
+  await h.next();
+  await h.clock.advance(60_000);
+  assert.equal(h.adapter.turn.finished, false);
+  assert.equal(h.progress.at(-1).activeCommand, 'sleep 3');
+  await h.next();
+  await h.clock.advance(3000);
+  assert.equal((await h.adapter.turn.terminal).text, 'interim\n\none\n\ntwo');
+});
+
+// Measured on 1.0.98: a monitor's events wake the parent as `notifications-<id>`
+// prompts, and one can wait unseen behind the wake for the monitor's own end.
+test('Grok holds the job through monitor event wakes, including one queued unseen', async t => {
+  const event = 'notifications-1', late = 'notifications-2';
+  const h = await scriptedGrok(t, [[tasks('running'), queue('own'), message('interim'), queue(null), wakeEnd('own'), grokEnd],
+    [queue(event), message('one'), wakeEnd(event)],
+    [queue(null), queue(wake), tasks('completed'), message('done'), wakeEnd(wake), queue(late)],
+    [message('two'), wakeEnd(late)]]);
+  await h.begin();
+  await h.next();
+  await h.clock.advance(60_000);
+  assert.equal(h.adapter.turn.finished, false, 'the monitor is still running');
+  await h.next();
+  await h.clock.advance(60_000);
+  assert.equal(h.adapter.turn.finished, false, 'an event wake is running');
+  await h.next();
+  await h.clock.advance(3000);
+  assert.equal((await h.adapter.turn.terminal).text, 'interim\n\none\n\ndone\n\ntwo');
+});
+
+test('Grok ends an ordinary prompt at once and allows a wake that starts just after the response', async t => {
+  const h = await scriptedGrok(t, [[queue('own'), message('plain'), queue(null), wakeEnd('own'), grokEnd],
+    [tasks('running'), tasks('completed'), queue('next'), message('interim'), queue(null), wakeEnd('next'), grokEnd],
+    [queue(wake), message('woke'), wakeEnd(wake)]]);
+  await h.begin();
+  const plain = await h.adapter.turn.terminal;
+  assert.equal(plain.text, 'plain');
+  assert.equal(plain.usage.partial, undefined, 'its own running prompt is not background work');
+  const accepted = h.adapter.deliver({ text: 'again' });
+  await h.next();
+  await accepted;
+  await h.clock.advance(1000);
+  assert.equal(h.adapter.turn.finished, false);
+  await h.next();
+  await h.clock.advance(3000);
+  assert.equal((await h.adapter.turn.terminal).text, 'interim\n\nwoke');
+});
+
+test('Grok isolates child sessions and holds the parent for a subagent wake', async t => {
+  const sub = 'subagent-completed-sub';
+  const child = (method, params) => ({ method, params: { ...params, sessionId: 'child' } });
+  const h = await scriptedGrok(t, [[message('interim'), grokNotice('subagent_spawned', { subagent_id: 'sub', child_session_id: 'child' }), grokEnd],
+    [child('_x.ai/queue/changed', { entries: [], runningPromptId: 'child-prompt' }),
+      child('session/update', { update: { sessionUpdate: 'tool_call', toolCallId: 'child-tool', title: 'run_terminal_command',
+        rawInput: { command: 'sleep 2', description: 'fixture' } } }), child('session/update', { update: message('private child') }),
+      child('_x.ai/session_notification', wakeEnd('child-prompt').params)],
+    [grokNotice('subagent_finished', { subagent_id: 'sub', status: 'completed', will_wake: true })],
+    [queue(sub), message('parent'), wakeEnd(sub)]]);
+  await h.begin();
+  await h.next();
+  await h.clock.advance(60_000);
+  assert.equal(h.adapter.turn.finished, false);
+  assert.deepEqual(h.adapter.turn.events.toolCalls, []);
+  await h.next(); await h.clock.advance(1000);
+  assert.equal(h.adapter.turn.finished, false, 'allow an invisible queued wake to start');
+  await h.next(); await h.clock.advance(3000);
+  assert.equal((await h.adapter.turn.terminal).text, 'interim\n\nparent');
+});
+
+test('Grok settles a finished task without a wake and finishes ordinary prompts immediately', async t => {
+  const h = await scriptedGrok(t, [[...launch, grokEnd], [tasks('completed')], [message('ordinary'), grokEnd]]);
+  await h.begin();
+  await h.clock.advance(60_000);
+  assert.equal(h.adapter.turn.finished, false);
+  await h.next();
+  await h.clock.advance(3000);
+  assert.equal(h.adapter.turn.finished, true);
+  await h.adapter.deliver({ text: 'again' });
+  await h.clock.flush();
+  assert.equal(h.adapter.turn.finished, true, 'ordinary prompt needs no clock advance');
+  const result = await h.adapter.turn.terminal;
+  assert.equal(result.text, 'ordinary');
+  assert.equal(result.usage.partial, undefined);
+  assert.equal(h.clock.timers.size, 0);
+});
+
+test('Grok interrupt resolves the wait and the connection keeps its background state', async t => {
+  const h = await scriptedGrok(t, [[...launch, grokEnd], [message('next'), grokEnd], [tasks('completed')]]);
+  await h.begin();
+  await h.adapter.interrupt();
+  assert.equal((await h.adapter.turn.terminal).outcome, 'interrupted');
+  await h.adapter.deliver({ text: 'again' });
+  await h.clock.advance(60_000);
+  assert.equal(h.adapter.turn.finished, false);
+  await h.next(); await h.clock.advance(3000);
+  assert.equal((await h.adapter.turn.terminal).text, 'next');
+});
+
+test('Grok ask-user gets method-not-found and the parent completes', async t => {
+  const h = setup(t, { descriptor: getCompanionById('grok'), env: { ACP_FAKE_ASK_USER: '1' } });
+  const result = await h.finish(await h.send());
+  assert.equal(result.outcome, 'completed');
+  assert.equal(lines(h.trace).find(r => r.askUserAnswer)?.askUserAnswer.code, -32601);
 });

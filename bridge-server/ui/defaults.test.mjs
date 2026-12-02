@@ -73,7 +73,7 @@ test('listing reads shared settings, resolves both native defaults and shows env
   const result = await h.run({});
   assert.equal(h.settings().companions.codex.model, 'saved-model');
   assert.deepEqual(result.companion, { saved: 'copilot', value: 'claude', source: 'env', inherit: 'claude' });
-  assert.deepEqual(Object.keys(result.companions).sort(), ['antigravity', 'claude', 'codex', 'copilot', 'opencode']);
+  assert.deepEqual(Object.keys(result.companions).sort(), ['antigravity', 'claude', 'codex', 'copilot', 'grok', 'opencode']);
   assert.deepEqual(result.companions.codex.model, { saved: 'saved-model', value: 'env-model', source: 'env' });
   assert.deepEqual(result.companions.codex.inherit, { model: 'configured-model', effort: 'xhigh', source: 'config/read' });
   assert.deepEqual(result.companions.opencode.inherit, { model: 'fixture/first', effort: 'default', source: '/model/default' });
@@ -191,7 +191,7 @@ registerHooks({ resolve(id, ctx, next) {
     assert.equal(r.stderr, '');
     const result = JSON.parse(r.stdout);
     assert.equal(result.companion.source, 'unset');
-    assert.equal(Object.keys(result.companions).length, 5);
+    assert.equal(Object.keys(result.companions).length, 6);
     assert.match(result.companions.codex.inherit.reason, /executable/);
     assert.match(result.companions.opencode.inherit.reason, /ENOENT/);
   }

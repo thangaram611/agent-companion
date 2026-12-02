@@ -33,7 +33,7 @@ test('catalog is ownerless, spawns no process and leaves cold and populated stat
   const cold = [snapshot(BASE_DIR), snapshot(process.env.AGENT_RUNTIME_DIR)];
   const first = JSON.parse((await call('catalog-owner-a')).content[0].text);
   assert.deepEqual([snapshot(BASE_DIR), snapshot(process.env.AGENT_RUNTIME_DIR)], cold);
-  assert.equal(first.companions.length, 5);
+  assert.equal(first.companions.length, 6);
   assert.match(first.readiness_check, /node scripts\/onboard.mjs --list-companions/);
   assert.match(first.inheritance, /follow-up keeps the last accepted selections/i);
   assert.equal(first.companions.find((t) => t.id === 'antigravity').model.enumeration, 'not enumerable without a session');
@@ -89,13 +89,14 @@ test('catalog reports effort levels and permissions from the execution environme
   assert.equal(catalog.default_companion.companion, 'claude');
   for (const companion of catalog.companions) {
     assert.equal(companion.effort.selection, true);
-    if (['codex', 'opencode', 'antigravity', 'copilot'].includes(companion.id)) assert.match(companion.effort.description, /[Ll]evels depend on the model and are checked at send/);
+    if (['codex', 'opencode', 'antigravity', 'copilot', 'grok'].includes(companion.id)) assert.match(companion.effort.description, /[Ll]evels depend on the model and are checked at send/);
     const native = {
       codex: /~\/\.codex\/config\.toml.*trusted project.*\.codex\/config\.toml/i,
       opencode: /configured default model/i,
       claude: /Claude Code account default/i,
       copilot: /account's default/i,
       antigravity: /account's default/i,
+      grok: /configured default model/i,
     }[companion.id];
     assert.match(companion.model.native_default, native);
     assert.match(catalog.inheritance, /omitted model.*saved model/);
@@ -116,7 +117,7 @@ test('catalog reads saved defaults and each last reported field across hosts, sk
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, companion + '-' + age + '.json'), JSON.stringify({ companion, startedAt: now - age, ...values }));
   }
-  for (const id of ['codex', 'opencode', 'copilot', 'antigravity', 'claude']) {
+  for (const id of ['codex', 'opencode', 'copilot', 'antigravity', 'claude', 'grok']) {
     record('codex', id, 3000, { effectiveModel: 'old', progress: { effectiveEffort: id === 'claude' ? null : 'high' } });
     // OpenCode reports its model as an object, named as every view names it.
     record('claude', id, 2000, { effectiveModel: 'initial', progress: { effectiveModel: 'working' },
@@ -133,7 +134,7 @@ test('catalog reads saved defaults and each last reported field across hosts, sk
   });
   const before = snapshot(BASE_DIR);
   const catalog = JSON.parse((await dispatch({ name: 'companion_catalog' }, { controller: { env } })).content[0].text);
-  assert.equal(catalog.companions.length, 5);
+  assert.equal(catalog.companions.length, 6);
   for (const { id, model, effort } of catalog.companions) {
     assert.deepEqual(model.last_run, { value: (id === 'opencode' ? 'opencode/' : '') + id + '-reported', at: new Date(now - 2000).toISOString(), age_ms: 2000, host: 'claude' });
     assert.deepEqual(effort.last_run, id === 'claude' ? null

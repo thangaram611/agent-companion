@@ -1,10 +1,26 @@
 // Capture-only transformations. Never feed these values back to the live agent.
 // Semantic ids (model, config, mode, permission option) are protocol vocabulary.
-const opaqueId = /^(session|tool_?call|thread|turn|message|request|terminal|trace|span)_?id$/i;
+const opaqueId = /^(agent(?:Instance)?|subagent|session|tool_?call|thread|turn|message|request|terminal|trace|span)_?id$/i;
 const secret = /gh[pousr]_|github_pat_|\bsk-|Bearer\s+/i;
 
-export function createScrubber({ paths = [], forbidden = [] } = {}) {
-  const replacements = paths.filter(([path]) => path).sort((a, b) => b[0].length - a[0].length);
+// Grok embeds a child session UUID in prose before it sends subagent_spawned,
+// and embeds the same UUID in its wake prompt id.
+const uuid = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi;
+
+export function createScrubber({ companion, paths = [], forbidden = [] } = {}) {
+  const replacements = new Map();
+  for (const [from, to] of paths) {
+    if (!from) continue;
+    // Grok reports both macOS aliases, including inside encoded session paths.
+    const aliases = [from];
+    if (/^\/private\/(?:var|tmp)(?:\/|$)/.test(from)) aliases.push(from.slice('/private'.length));
+    for (const path of aliases) {
+      replacements.set(path, to);
+      replacements.set(encodeURIComponent(path), encodeURIComponent(to));
+    }
+  }
+  const pathPattern = replacements.size && new RegExp([...replacements.keys()]
+    .sort((a, b) => b.length - a.length).map(RegExp.escape).join('|'), 'g');
   const ids = new Map();
   const renumber = (kind, value) => {
     if (value == null) return value;
@@ -13,17 +29,20 @@ export function createScrubber({ paths = [], forbidden = [] } = {}) {
     if (!values.has(value)) values.set(value, typeof value === 'number' ? values.size + 1 : `${kind}-${values.size + 1}`);
     return values.get(value);
   };
-  const replacePaths = value => {
-    for (const [from, to] of replacements) value = value.replaceAll(from, to);
-    return value;
+  const replaceText = value => {
+    if (pathPattern) value = value.replace(pathPattern, path => replacements.get(path));
+    return companion === 'grok' ? value.replace(uuid, id => renumber('uuid', id)) : value;
   };
   const walk = value => {
-    if (typeof value === 'string') return replacePaths(value);
+    if (typeof value === 'string') return replaceText(value);
     if (Array.isArray(value)) return value.map(walk);
     if (!value || typeof value !== 'object') return value;
     return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+      if (key === 'hostname') return [key, 'fixture-host'];
+      if (key === 'workflowPath' && typeof item === 'string') return [key, '/fixture/workflows/' + renumber('workflow', item)];
       const kind = opaqueId.exec(key)?.[1].toLowerCase().replaceAll('_', '');
-      return [replacePaths(key), kind && ['string', 'number'].includes(typeof item) ? renumber(kind, item) : walk(item)];
+      const clean = walk(item);
+      return [replaceText(key), kind && clean === item && ['string', 'number'].includes(typeof item) ? renumber(kind, item) : clean];
     }));
   };
   return value => {

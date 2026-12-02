@@ -8,9 +8,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SANDBOX_HOME } from '../../test/sandbox-home.mjs';
 import { FAKE_ACP_AGENT, fakeAcpAgentBin } from '../../test/fake-acp-agent.mjs';
-import { companionEnv } from '../../probes/free-backends/run.mjs';
+import { isolatedEnv } from '../../probes/free-backends/run.mjs';
+import { scriptedProvider } from '../../probes/upgrade-check/provider.mjs';
 import { createScrubber } from '../../probes/acp-record/scrub.mjs';
-import { exerciseScenario, recordCopilot, SCENARIOS } from '../../probes/acp-record/record-copilot.mjs';
+import { exerciseScenario, recordAcp, SCENARIOS } from '../../probes/acp-record/record.mjs';
 import { ProcessSupervisor, pidAlive } from '../controller/process-supervisor.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
 import { AcpAdapter } from './acp.mjs';
@@ -44,13 +45,34 @@ function recording(t, selected = SCENARIOS, extraEnv = {}, options = {}) {
     + `await import(${JSON.stringify(new URL('../../test/adapters/acp-fixture.mjs', import.meta.url).href)});\n${FAKE_ACP_AGENT}`, { mode: 0o700 });
   const stderr = [], environments = [];
   let checked = false;
-  const run = () => recordCopilot({ selected, outputDir, source: { PATH: process.env.PATH, COPILOT_BIN: binary,
+  const grok = options.companion === 'grok';
+  const run = () => recordAcp({ selected, outputDir, source: { PATH: process.env.PATH, COPILOT_BIN: binary, GROK_BIN: binary, XAI_API_KEY: 'must-not-inherit',
     NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT, HOME: '/unused-operator-home', GITHUB_TOKEN: 'must-not-inherit' }, report() {}, ...options }, {
     check: async () => { checked = true; },
     createSupervisor: ({ scenario, env }) => {
-      assert.ok(checked, 'Ollama prerequisite must run before a scenario');
+      assert.equal(checked, !grok, 'only Copilot requires Ollama');
+      if (grok) {
+        assert.equal(env.XAI_API_KEY, undefined);
+        assert.ok(env.GROK_HOME.startsWith(env.HOME + '/'));
+        const config = join(env.GROK_HOME, 'config.toml');
+        assert.equal(existsSync(config), scenario !== 'signed-out');
+        if (scenario !== 'signed-out') assert.match(readFileSync(config, 'utf8'), /base_url = "http:\/\/127\.0\.0\.1:\d+\/v1"/);
+      }
       environments.push({ scenario, env: { ...env } });
-      return supervisorFor(t, { ACP_FIXTURE_USAGE: 'copilot', ACP_FAKE_THOUGHT_LEVELS: '["low","medium"]',
+      return supervisorFor(t, { ACP_FIXTURE_USAGE: grok ? '' : 'copilot', ACP_FAKE_THOUGHT_LEVELS: '["low","medium"]',
+        ...(grok ? { ACP_FAKE_MODELS: '["fixture"]' } : {}),
+        ...(grok && scenario === 'background' ? { ACP_FAKE_BATCHES: JSON.stringify([[
+          { method: '_x.ai/session_notification', params: { update: { sessionUpdate: 'background_tasks',
+            tasks: [{ kind: 'bash', command: 'sleep 2; echo fixture-ok', status: 'running', task_id: 'task' }] } } },
+          { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'interim-answer' } },
+          { stopReason: 'end_turn', _meta: { usage: { inputTokens: 11, outputTokens: 7 } } },
+          { method: '_x.ai/queue/changed', params: { runningPromptId: 'task-completed-task', entries: [] } },
+          { method: '_x.ai/session_notification', params: { update: { sessionUpdate: 'background_tasks',
+            tasks: [{ kind: 'bash', command: 'sleep 2; echo fixture-ok', status: 'completed', task_id: 'task' }] } } },
+          { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'fixture-done' } },
+          { method: '_x.ai/session_notification', params: { update: { sessionUpdate: 'turn_completed',
+            stop_reason: 'end_turn', prompt_id: 'task-completed-task' } } },
+        ]]) } : {}),
         ...(scenario === 'turn-command' ? { ACP_FAKE_TEXT: 'fixture-ok\nΩ' } : {}),
         ...(scenario === 'cancel' ? { ACP_FAKE_TURN_MS: '30000' } : {}),
         ...(scenario === 'signed-out' ? { ACP_FAKE_AUTH_REQUIRED: '1' } : {}), ...extraEnv }, stderr);
@@ -62,19 +84,18 @@ function recording(t, selected = SCENARIOS, extraEnv = {}, options = {}) {
 function replay(t, fixture, { shiftIds = false, stderr = [] } = {}) {
   const dir = scratch();
   const [header] = lines(fixture);
-  const env = companionEnv({ root: dir, companion: 'copilot', proxyUrl: 'http://127.0.0.1:11434', source: { PATH: process.env.PATH } });
-  env.COPILOT_BIN = fakeAcpAgentBin(dir);
+  const descriptor = getCompanionById(header.companion ?? 'copilot');
+  const env = isolatedEnv({ root: dir, companion: descriptor.id, source: { PATH: process.env.PATH } });
+  env[descriptor.binaryEnv] = fakeAcpAgentBin(dir);
   env.ACP_FAKE_REPLAY = fixture;
-  if (header.model === null) delete env.COPILOT_MODEL;
-  else env.COPILOT_MODEL = header.model;
   const supervisor = supervisorFor(t, {}, stderr);
-  const adapter = new AcpAdapter(getCompanionById('copilot'), { env, log() {} });
+  const adapter = new AcpAdapter(descriptor, { env, log() {} });
   if (shiftIds) {
     const start = adapter.start.bind(adapter);
     adapter.start = async options => { const result = await start(options); adapter.connection.requestId += 100; return result; };
   }
   t.after(() => adapter.close());
-  return { adapter, run: () => exerciseScenario(adapter, { scenario: header.scenario, cwd: dir, env, supervisor }), env, supervisor, dir };
+  return { adapter, run: () => exerciseScenario(adapter, { scenario: header.scenario, cwd: dir, env, supervisor, model: header.model ?? undefined }), env, supervisor, dir };
 }
 
 test('Antigravity inherits the native model on new and loaded sessions when routing omits it', async t => {
@@ -332,3 +353,94 @@ for (const scenario of SCENARIOS) {
     }
   });
 }
+
+test('Grok capture removes host and agent identities and encoded cwd paths', () => {
+  const alias = createScrubber({ paths: [['/private/tmp', '/fixture/tmp'], ['/tmp', '/fixture/tmp']] });
+  assert.equal(alias('/private/tmp/file'), '/fixture/tmp/file');
+  const cwd = '/private/tmp/disposable/work';
+  const scrub = createScrubber({ paths: [[cwd, '/fixture/cwd'], ['/private/tmp/disposable/home', '/fixture/home']] });
+  const result = scrub({ dir: 'agent', frame: { id: 1, result: { _meta: { hostname: 'private-host',
+    agentId: 'agent-private', agentInstanceId: 'instance-private', currentWorkingDirectory: cwd } } } });
+  const row = scrub({ dir: 'agent', frame: { params: { update: { output_file: '/private/tmp/disposable/home/.grok/sessions/' +
+    encodeURIComponent(cwd) + '/saved/output', current_dir: cwd.slice('/private'.length), workflowPath: '/Users/private-operator/workflows/default.md' } } } });
+  assert.doesNotMatch(JSON.stringify([result, row]), /private-host|agent-private|instance-private|disposable|private-operator/);
+});
+
+test('Grok scripted provider calls one background shell and answers its wake without another command', async t => {
+  const server = scriptedProvider([], () => 'background');
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const send = async messages => {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/chat/completions', { method: 'POST',
+      body: JSON.stringify({ model: 'fixture', tools: [{ function: { name: 'run_terminal_command' } }], messages }) });
+    const frame = (await res.text()).split('\n').filter(s => s.startsWith('data: '))[1];
+    return JSON.parse(frame.slice(6)).choices[0].delta;
+  };
+  const first = await send([{ role: 'user', content: 'start' }]);
+  assert.equal(first.tool_calls?.[0]?.function.name, 'run_terminal_command');
+  const call = first.tool_calls[0];
+  assert.deepEqual(JSON.parse(call.function.arguments), { command: 'sleep 2; echo fixture-ok', description: 'fixture', block_until_ms: 0 });
+  assert.equal((await send([{ role: 'tool', tool_call_id: call.id, content: 'started' }])).content, 'interim-answer');
+  assert.equal((await send([{ role: 'user', content: '<system-reminder>background task finished</system-reminder>' }])).content, 'fixture-done');
+});
+
+const grokScenarios = [...SCENARIOS, 'background'];
+test('Grok recorder and replay drive all five scenarios in disposable homes without Ollama', { timeout: 30000 }, async t => {
+  const h = recording(t, grokScenarios, {}, { companion: 'grok' });
+  const entries = await h.run();
+  for (const entry of entries) {
+    const [header] = lines(entry.path);
+    assert.equal(header.companion, 'grok');
+    const played = await replay(t, entry.path).run();
+    assert.equal(played.result?.text, entry.result?.text);
+    assert.equal(played.error, entry.error);
+    if (['turn-command', 'effort'].includes(header.scenario)) assert.equal(played.result.usage?.model, 'fixture');
+    if (header.scenario === 'background') {
+      assert.equal(played.result.text, 'interim-answer\n\nfixture-done');
+      assert.equal(played.result.usage.partial, true);
+    }
+  }
+  assert.equal(entries.length, 5);
+  assert.ok(h.environments.every(({ env }) => !existsSync(env.HOME)));
+});
+
+for (const scenario of grokScenarios) {
+  const path = fileURLToPath(new URL(`../../test/fixtures/acp/grok/${scenario}.jsonl`, import.meta.url));
+  test('recorded Grok wire: ' + scenario, { timeout: 15000, skip: !existsSync(path) && 'Human Grok recording not present' }, async t => {
+    const [header, ...rows] = lines(path);
+    assert.equal(header.companion, 'grok');
+    assert.equal(header.scenario, scenario);
+    const observed = await replay(t, path, { shiftIds: true }).run();
+    if (scenario === 'signed-out') return assert.equal(observed.error, 'AUTH_REQUIRED');
+    const request = rows.find(r => r.frame.method === 'session/prompt').frame;
+    const meta = rows.find(r => r.dir === 'agent' && r.frame.id === request.id && r.frame.result).frame.result._meta;
+    if (scenario === 'cancel' && !meta?.usage) assert.equal(observed.result.usage, null);
+    else {
+      assert.ok(meta.usage.inputTokens > 0);
+      assert.equal(observed.result.usage.input_tokens, meta.usage.inputTokens);
+      assert.equal(observed.result.usage.output_tokens, meta.usage.outputTokens);
+      assert.equal(observed.result.usage.model, meta.modelId);
+    }
+    assert.equal(observed.result.outcome, scenario === 'cancel' ? 'interrupted' : 'completed');
+    if (scenario === 'effort') assert.equal(observed.history.effectiveEffort, 'low');
+    if (scenario === 'turn-command') assert.match(observed.result.text, /fixture-ok/);
+    if (scenario === 'background') {
+      assert.equal(observed.result.usage.partial, true);
+      assert.equal(observed.result.text, 'interim-answer\n\nfixture-done');
+    } else if (observed.result.usage) assert.equal(observed.result.usage.partial, undefined, 'an ordinary turn is not held open');
+  });
+}
+
+test('Grok capture removes subagent IDs embedded in early tool output and wake references', () => {
+  const scrub = createScrubber({ companion: 'grok' });
+  const id = '019ab123-0000-7000-a000-000000000001';
+  const apply = params => scrub({ dir: 'agent', frame: { params } }).frame.params;
+  const early = apply({ update: { rawOutput: { type: 'Text', text: 'Started ' + id } } });
+  const spawn = apply({ update: { sessionUpdate: 'subagent_spawned', subagent_id: id, child_session_id: id } });
+  const child = apply({ sessionId: id });
+  const wake = apply({ runningPromptId: 'subagent-completed-' + id });
+  assert.doesNotMatch(JSON.stringify([early, spawn, child, wake]), new RegExp(id));
+  assert.equal(spawn.update.child_session_id, child.sessionId);
+  assert.equal(wake.runningPromptId, 'subagent-completed-' + child.sessionId);
+});

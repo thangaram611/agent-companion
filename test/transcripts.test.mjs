@@ -681,3 +681,74 @@ test('opencode: 2.4.0 synthetic shell output updates the running command across 
   db.exec("UPDATE session_message SET data=json_set(data,'$.metadata.source','other') WHERE type='synthetic'");
   assert.equal(readTranscript(loc).counts.unrecognized, 1);
 });
+
+test('Grok locates a resumed session and projects timed command, wake and unknown rows', async t => {
+  const home = temp(t), env = { HOME: home, GROK_HOME: join(home, 'custom') };
+  const folder = join(env.GROK_HOME, 'sessions', encodeURIComponent('/work/example'), 'saved');
+  mkdirSync(folder, { recursive: true });
+  const path = join(folder, 'updates.jsonl');
+  let us = 1796209037000000;
+  function row(method, update) {
+    us += 10000;
+    return { timestamp: Math.floor(us / 1e6), timestamp_us: us, method, params: { sessionId: 'saved', update, _meta: {} } };
+  }
+  const text = (sessionUpdate, text) => row('session/update', { sessionUpdate, content: { type: 'text', text } });
+  const tool = (sessionUpdate, toolCallId, fields) => row('session/update', { sessionUpdate, toolCallId, ...fields });
+  const event = (sessionUpdate, fields) => row('_x.ai/session/update', { sessionUpdate, ...fields });
+  const rows = [
+    text('user_message_chunk', 'old turn'), text('user_message_chunk', 'new turn'),
+    tool('tool_call', 'a', { title: 'run_terminal_command', rawInput: { command: 'echo ok', description: 'fixture' } }),
+    tool('tool_call_update', 'a', { status: 'completed', rawOutput: { type: 'Bash', output: [111, 107, 10], exit_code: 0 } }),
+    tool('tool_call', 'b', { title: 'ask_user_question', rawInput: { questions: [] } }),
+    tool('tool_call_update', 'b', { status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'Method not found' } }] }),
+    tool('tool_call', 'c', { title: 'run_terminal_command', rawInput: { command: 'sleep 2' } }),
+    event('task_backgrounded', { tool_call_id: 'c', task_id: 'task', command: 'sleep 2', cwd: '/work/example' }),
+    tool('tool_call_update', 'c', { status: 'completed', rawOutput: { type: 'BackgroundTaskStarted', task_id: 'task', status: 'running' } }),
+    event('background_tasks', { tasks: [{ task_id: 'task', status: 'running', command: 'sleep 2', kind: 'bash' }] }),
+    text('agent_message_chunk', 'interim'), event('turn_completed', { prompt_id: 'prompt', stop_reason: 'end_turn' }),
+    event('task_completed', { task_snapshot: { task_id: 'task', completed: true, exit_code: 0, output: 'done' }, will_wake: true }),
+    event('subagent_spawned', { subagent_id: 'sub', description: 'review' }),
+    event('subagent_finished', { subagent_id: 'sub', status: 'completed', output: 'reviewed', will_wake: true }),
+    // Measured on 1.0.98: Grok saves its own wake prompt as a user chunk marked synthetic.
+    row('session/update', { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '<system-reminder>task finished</system-reminder>' },
+      _meta: { syntheticPrompt: true, hideFromScrollback: true } }),
+    event('scheduled_task_created', { task_id: 'loop', prompt: 'check', human_schedule: 'every 1 minute' }),
+    text('agent_message_chunk', 'wake'), event('turn_completed', { prompt_id: 'task-completed-task', stop_reason: 'end_turn' }),
+  ];
+  writeFileSync(path, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+  const { locateTranscript, readTranscript } = await api();
+  const locator = locateTranscript({ companion: 'grok', historyId: 'saved', env });
+  assert.equal(locator?.path, path);
+  const { items, format } = readTranscript(locator);
+  assert.equal(format.recognized, true, format.detail);
+  const { selectTurnItems } = await import('../lib/work-summary.mjs');
+  const current = selectTurnItems(items, { companion: 'grok', startedAt: rows[1].timestamp_us / 1000 });
+  assert.deepEqual(current.filter(i => i.kind === 'user').map(i => i.text), ['new turn']);
+  assert.deepEqual(current.filter(i => i.kind === 'preamble').map(i => i.text), ['<system-reminder>task finished</system-reminder>']);
+  assert.deepEqual(current.filter(i => i.kind === 'assistant').map(i => i.text), ['interim', 'wake']);
+  assert.deepEqual(current.filter(i => i.kind === 'command').map(i => [i.command, i.status, i.exitCode, i.output]),
+    [['echo ok', 'completed', 0, 'ok\n'], ['sleep 2', 'completed', 0, 'done']]);
+  assert.deepEqual(current.filter(i => i.kind === 'tool').map(i => [i.status, i.output]), [['failed', 'Method not found'], ['completed', 'reviewed']]);
+  assert.equal(current.filter(i => i.kind === 'turn_end').length, 2);
+  appendFileSync(path, JSON.stringify(event('future_event', {})) + '\n');
+  assert.equal(readTranscript(locator).counts.unrecognized, 1);
+});
+
+test('Grok follow keeps prior command snapshots stable and emits native turn usage', async t => {
+  const path = join(temp(t), 'updates.jsonl');
+  const write = (method, update) => appendFileSync(path, JSON.stringify({ timestamp: 1796209037, timestamp_us: 1796209037123456,
+    method, params: { sessionId: 'saved', update, _meta: {} } }) + '\n');
+  write('session/update', { sessionUpdate: 'tool_call', toolCallId: 'one', title: 'run_terminal_command', rawInput: { command: 'pwd' } });
+  const follow = (await api()).followTranscript({ path, sessionId: 'saved', companion: 'grok', kind: 'jsonl' });
+  const [started] = follow.read().items;
+  write('session/update', { sessionUpdate: 'tool_call_update', toolCallId: 'one', status: 'completed',
+    rawOutput: { type: 'Bash', exit_code: 0, output: [47, 10] } });
+  write('_x.ai/session/update', { sessionUpdate: 'turn_completed', prompt_id: 'one', stop_reason: 'end_turn',
+    usage: { inputTokens: 22, outputTokens: 14, reasoningTokens: 2, cachedReadTokens: 4, cacheCreationTokens: 1, totalTokens: 36 } });
+  const result = follow.read().items;
+  assert.equal(started.status, 'running');
+  assert.equal(result[0].id, started.id);
+  assert.equal(result[0].status, 'completed');
+  assert.deepEqual(result.find(i => i.kind === 'usage')?.usage, { source: 'grok-transcript', input_tokens: 22,
+    output_tokens: 14, reasoning_output_tokens: 2, cached_input_tokens: 4, cache_write_input_tokens: 1, total_tokens: 36 });
+});

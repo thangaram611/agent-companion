@@ -1,4 +1,4 @@
-// Internal executable for record-copilot.mjs; _ACP_RECORD is private transport
+// Internal executable for record.mjs; _ACP_RECORD is private transport
 // configuration, not an operator knob. No raw traffic is ever written to disk.
 import { spawn } from 'node:child_process';
 import { appendFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,7 +7,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { createScrubber } from './scrub.mjs';
 
 const { binary, capture, header, paths, forbidden } = JSON.parse(process.env._ACP_RECORD);
-const scrub = createScrubber({ paths, forbidden });
+const scrub = createScrubber({ companion: header.companion, paths, forbidden });
 let child, failed = false;
 function fail() {
   if (failed) return;

@@ -235,7 +235,7 @@ refusal returns `MODEL_NOT_ALLOWED` listing the session's advertised values. The
 catalog drops `allowed`.
 
 Check: ACP unit tests, a re-record of Copilot fixtures with
-`probes/acp-record/record-copilot.mjs` (local Ollama, started only for the run),
+`probes/acp-record/record.mjs` (local Ollama, started only for the run),
 and a stub-backend test showing a bogus model refused.
 
 Done 2026-11-18. Code by Codex, reviewed by Claude. The adapter now validates

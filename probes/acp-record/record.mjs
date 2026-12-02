@@ -5,23 +5,26 @@ import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir, userInfo } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { scriptedProvider } from '../upgrade-check/provider.mjs';
 import { createScrubber } from './scrub.mjs';
 
 export const SCENARIOS = ['turn-command', 'effort', 'cancel', 'signed-out'];
+export const GROK_SCENARIOS = [...SCENARIOS, 'background'];
 const prompts = {
+  background: 'Start the background shell fixture and report when it finishes.',
   'turn-command': 'Run the shell command `echo fixture-ok` and reply with its output.',
   effort: 'Reply with just the word ready.',
   cancel: 'Write a detailed, numbered explanation of every integer from 1 to 10000. Do not summarize or stop early.',
 };
-const defaultOutput = fileURLToPath(new URL('../../test/fixtures/acp/copilot', import.meta.url));
+
 const byokKeys = ['COPILOT_PROVIDER_BASE_URL', 'COPILOT_PROVIDER_TYPE', 'COPILOT_MODEL', 'COPILOT_OFFLINE'];
 const readRows = path => readFileSync(path, 'utf8').trim().split('\n').map(JSON.parse);
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 
 // The same real adapter calls are used by recording and fixture acceptance tests.
-export async function exerciseScenario(adapter, { scenario, cwd, env, supervisor }) {
+export async function exerciseScenario(adapter, { scenario, cwd, env, supervisor, model = env.COPILOT_MODEL }) {
   const effort = scenario === 'effort' ? 'low' : undefined;
-  await adapter.start({ cwd, env, supervisor, model: env.COPILOT_MODEL, effort });
+  await adapter.start({ cwd, env, supervisor, model, effort });
   let history;
   try { history = await adapter.openHistory({ effort }); }
   catch (err) {
@@ -38,7 +41,8 @@ export async function exerciseScenario(adapter, { scenario, cwd, env, supervisor
       // Mid-turn: once the model streams. Copilot 1.0.113 stops at once, so a
       // cancel on its first update (session_info_update) lands before any tokens.
       if (!cancellation && frame.method === 'session/update' && frame.params?.sessionId === history.historyId
-        && ['agent_thought_chunk', 'agent_message_chunk'].includes(frame.params?.update?.sessionUpdate)) {
+        && (adapter.descriptor.id === 'grok' ? frame.params.update?.sessionUpdate === 'tool_call'
+          : ['agent_thought_chunk', 'agent_message_chunk'].includes(frame.params?.update?.sessionUpdate))) {
         cancellation = adapter.interrupt();
         cancellation.catch(() => {});
       }
@@ -75,9 +79,19 @@ function validateCapture(scenario, rows, observed) {
     requireThat(set && answer(set)?.result?.configOptions?.some(entry => entry.id === option.id && entry.currentValue === 'low'),
       'effort: missing thought_level set/confirmation on the wire');
   }
+  if (scenario === 'background') {
+    // Session ids are scrubbed; use the parent returned on this recorded wire.
+    const parent = answer(client('session/new')[0]).result.sessionId;
+    const notices = rows.filter(row => row.frame.method === '_x.ai/session_notification' && row.frame.params.sessionId === parent)
+      .map(row => row.frame.params.update);
+    requireThat(notices.some(u => u.sessionUpdate === 'background_tasks' && u.tasks.some(t => t.status === 'running'))
+      && notices.some(u => u.sessionUpdate === 'turn_completed' && u.prompt_id.startsWith('task-completed-'))
+      && observed.result.usage?.partial && observed.result.text === 'interim-answer\n\nfixture-done',
+      'background: missing running task, parent wake completion or extended answer');
+  }
   if (scenario === 'turn-command') {
     const updates = rows.filter(row => row.dir === 'agent' && row.frame.method === 'session/update').map(row => row.frame.params?.update);
-    const command = updates.find(update => update?.sessionUpdate === 'tool_call' && update.kind === 'execute'
+    const command = updates.find(update => update?.sessionUpdate === 'tool_call' && (update.kind === 'execute' || update.title === 'run_terminal_command')
       && JSON.stringify(update.rawInput ?? null).includes('echo fixture-ok'));
     requireThat(command && updates.some(update => update?.toolCallId === command.toolCallId && update.status === 'completed'
       && JSON.stringify(update.rawOutput ?? update.content ?? '').includes('fixture-ok'))
@@ -97,11 +111,11 @@ async function bounded(work, ms, signal) {
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
 }
 
-function resolveBinary(env) {
-  const binary = env.COPILOT_BIN || 'copilot';
+function resolveBinary(env, descriptor) {
+  const binary = env[descriptor.binaryEnv] || descriptor.binaryNames[0];
   const candidates = binary.includes('/') ? [resolve(binary)] : env.PATH.split(delimiter).map(dir => resolve(dir, binary));
   const found = candidates.find(file => { try { accessSync(file, constants.X_OK); return true; } catch { return false; } });
-  requireThat(found, 'Install Copilot CLI or set COPILOT_BIN to its executable');
+  requireThat(found, `Install ${descriptor.displayName} or set ${descriptor.binaryEnv} to its executable`);
   return found;
 }
 
@@ -113,9 +127,12 @@ function scrubPaths(pairs) {
   });
 }
 
-export async function recordCopilot({ selected = SCENARIOS, outputDir = defaultOutput, source = process.env,
+export async function recordAcp({ companion = 'copilot', selected = companion === 'grok' ? GROK_SCENARIOS : SCENARIOS,
+  outputDir = fileURLToPath(new URL(`../../test/fixtures/acp/${companion}`, import.meta.url)), source = process.env,
   timeoutMs = 180_000, signal, report = console.log } = {}, { check, createSupervisor } = {}) {
-  requireThat(selected.length && selected.every(scenario => SCENARIOS.includes(scenario)), `Scenarios: ${SCENARIOS.join(', ')}`);
+  requireThat(['copilot', 'grok'].includes(companion), 'Expected copilot or grok');
+  const grok = companion === 'grok', scenarios = grok ? GROK_SCENARIOS : SCENARIOS;
+  requireThat(selected.length && selected.every(scenario => scenarios.includes(scenario)), `Scenarios: ${scenarios.join(', ')}`);
   const operator = userInfo();
   const forbidden = [...new Set([operator.username, operator.homedir, source.HOME].filter(Boolean))];
   const temp = tmpdir();
@@ -127,16 +144,30 @@ export async function recordCopilot({ selected = SCENARIOS, outputDir = defaultO
     AGENT_RUNTIME_DIR: join(root, 'runtime'), AGENT_COMPANION_HOST: 'codex',
     ...(source.NODE_TEST_CONTEXT ? { NODE_TEST_CONTEXT: source.NODE_TEST_CONTEXT } : {}) };
   const saved = [];
+  let provider;
   try {
-    const { companionEnv, checkOllama } = await import('../free-backends/run.mjs');
-    await (check || checkOllama)({ signal });
+    const { companionEnv, isolatedEnv, checkOllama } = await import('../free-backends/run.mjs');
+    if (!grok) await (check || checkOllama)({ signal });
     const { AcpAdapter } = await import('../../bridge-server/adapters/acp.mjs');
     const { ProcessSupervisor } = await import('../../bridge-server/controller/process-supervisor.mjs');
     const { getCompanionById } = await import('../../lib/companion-registry.mjs');
+    const descriptor = getCompanionById(companion);
     for (const scenario of selected) {
       signal?.throwIfAborted();
       const scenarioRoot = join(root, scenario);
-      const env = companionEnv({ root: scenarioRoot, companion: 'copilot', proxyUrl: 'http://127.0.0.1:11434', source });
+      const env = (grok ? isolatedEnv : companionEnv)({ root: scenarioRoot, companion, proxyUrl: 'http://127.0.0.1:11434', source });
+      if (grok) {
+        provider = scriptedProvider([], () => scenario);
+        provider.listen(0, '127.0.0.1');
+        await once(provider, 'listening');
+        const url = 'http://127.0.0.1:' + provider.address().port;
+        Object.assign(env, { GROK_HOME: join(env.HOME, '.grok'), GROK_XAI_API_BASE_URL: url,
+          GROK_CLI_CHAT_PROXY_BASE_URL: url, GROK_TELEMETRY_ENABLED: '0', GROK_TELEMETRY_TRACE_UPLOAD: '0' });
+        mkdirSync(env.GROK_HOME, { recursive: true, mode: 0o700 });
+        if (scenario !== 'signed-out') writeFileSync(join(env.GROK_HOME, 'config.toml'),
+          `[models]\ndefault = "fixture"\n[model.fixture]\nmodel = "fixture"\nname = "Fixture"\nbase_url = "${url}/v1"\n` +
+          'api_key = "fixture"\napi_backend = "chat_completions"\ncontext_window = 32768\nsupports_reasoning_effort = true\n', { mode: 0o600 });
+      }
       if (scenario === 'signed-out') for (const key of byokKeys) delete env[key];
       const cwd = join(scenarioRoot, 'work');
       env.AGENT_RUNTIME_DIR = join(scenarioRoot, 'runtime');
@@ -145,24 +176,25 @@ export async function recordCopilot({ selected = SCENARIOS, outputDir = defaultO
         env.XDG_CONFIG_HOME, env.XDG_DATA_HOME, env.XDG_STATE_HOME, env.XDG_CACHE_HOME, env.AGENT_COMPANION_HOME, env.AGENT_RUNTIME_DIR]) {
         mkdirSync(dir, { recursive: true, mode: 0o700 });
       }
-      const binary = resolveBinary(env);
+      const binary = resolveBinary(env, descriptor);
       let version;
       try { version = execFileSync(binary, ['--version'], { cwd, env, encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'] }).split(/\r?\n/)[0]; }
-      catch { throw new Error('Copilot --version failed'); }
-      requireThat(version, 'Copilot --version returned no first line');
-      const header = { fixture: 'acp-replay', companion: 'copilot', version, recordedAt: new Date().toISOString(), scenario, model: env.COPILOT_MODEL ?? null };
+      catch { throw new Error(`${descriptor.displayName} --version failed`); }
+      requireThat(version, `${descriptor.displayName} --version returned no first line`);
+      const model = grok && scenario !== 'signed-out' ? 'fixture' : env.COPILOT_MODEL;
+      const header = { fixture: 'acp-replay', companion, version, recordedAt: new Date().toISOString(), scenario, model: model ?? null };
       const capture = join(scenarioRoot, 'capture.jsonl');
-      const paths = scrubPaths([[binary, '/fixture/bin/copilot'], [env.HOME, '/fixture/home'], [cwd, '/fixture/cwd'],
+      const paths = scrubPaths([[binary, '/fixture/bin/' + companion], [env.HOME, '/fixture/home'], [cwd, '/fixture/cwd'],
         [env.TMPDIR, '/fixture/tmp'], [root, '/fixture/root'], [temp, '/fixture/tmp']]);
       // The absolute interpreter avoids depending on the operator's node shim.
-      env.COPILOT_BIN = join(scenarioRoot, 'tee.mjs');
-      writeFileSync(env.COPILOT_BIN, `#!${process.execPath}\nimport ${JSON.stringify(new URL('./tee.mjs', import.meta.url).href)};\n`, { mode: 0o700 });
+      env[descriptor.binaryEnv] = join(scenarioRoot, 'tee.mjs');
+      writeFileSync(env[descriptor.binaryEnv], `#!${process.execPath}\nimport ${JSON.stringify(new URL('./tee.mjs', import.meta.url).href)};\n`, { mode: 0o700 });
       env._ACP_RECORD = JSON.stringify({ binary, capture, header, paths, forbidden });
       const supervisor = createSupervisor ? createSupervisor({ scenario, env }) : new ProcessSupervisor();
-      const adapter = new AcpAdapter(getCompanionById('copilot'), { env, log() {} });
+      const adapter = new AcpAdapter(descriptor, { env, log() {} });
       let observed;
       try {
-        observed = await bounded(() => exerciseScenario(adapter, { scenario, cwd, env, supervisor }), timeoutMs, signal);
+        observed = await bounded(() => exerciseScenario(adapter, { scenario, cwd, env, supervisor, model }), timeoutMs, signal);
       } finally {
         const child = supervisor.child;
         const exited = child && child.exitCode === null && child.signalCode === null ? once(child, 'exit') : Promise.resolve();
@@ -188,9 +220,11 @@ export async function recordCopilot({ selected = SCENARIOS, outputDir = defaultO
       } finally { rmSync(staging, { force: true }); }
       saved.push({ path: destination, ...observed });
       report(`Recorded ${scenario}`);
+      if (provider) { provider.closeAllConnections(); provider.close(); provider = null; }
     }
     return saved;
   } finally {
+    if (provider) { provider.closeAllConnections(); provider.close(); }
     process.env = previousEnv;
     rmSync(root, { recursive: true, force: true });
   }
@@ -201,8 +235,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const stop = () => abort.abort();
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
   try {
-    if (process.argv.includes('--help')) console.log(`node probes/acp-record/record-copilot.mjs [${SCENARIOS.join(' ')}]\nOmit scenarios to record all four. Requires local Ollama; see probes/README.md.`);
-    else await recordCopilot({ selected: process.argv.length > 2 ? process.argv.slice(2) : SCENARIOS, signal: abort.signal });
+    const args = process.argv.slice(2);
+    const companion = args[0] === 'grok' || args[0] === 'copilot' ? args.shift() : 'copilot';
+    if (args.includes('--help')) console.log(`node probes/acp-record/record.mjs [copilot|grok] [scenario ...]\nOmit scenarios to record all. Copilot uses local Ollama. Grok uses a scripted loopback provider.`);
+    else await recordAcp({ companion, selected: args.length ? args : undefined, signal: abort.signal });
   } catch (err) {
     // Native exceptions can contain paths or credentials. Only scrubbed errors
     // reach the terminal; raw wire/error objects are never serialized to files.

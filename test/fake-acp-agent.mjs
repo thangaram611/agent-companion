@@ -108,7 +108,8 @@ if (env.ACP_FAKE_REPLAY) {
 const spawnFlags = process.argv.slice(2);
 const agy = spawnFlags[0] === 'acp'
   ? JSON.parse(readFileSync(new URL(${JSON.stringify(new URL('./fixtures/antigravity-acp-agent.json', import.meta.url).href)}), 'utf8')) : null;
-if (!agy && !spawnFlags.includes('--acp')) {
+const grok = spawnFlags.join(' ') === 'agent --always-approve stdio';
+if (!agy && !grok && !spawnFlags.includes('--acp')) {
   process.stderr.write('fake acp agent: unexpected argv ' + JSON.stringify(spawnFlags) + '\\n');
   process.exit(2);
 }
@@ -293,8 +294,9 @@ async function runPrompt(msg) {
     nextBatch = () => {
       const frames = (batches.shift() || []).map(({ promptIndex = promptIds.length - 1, error, ...entry }) => {
         const id = promptIds[promptIndex];
+        if (entry.method) return { jsonrpc: '2.0', ...entry, params: { sessionId, ...entry.params } };
         if (error) return { jsonrpc: '2.0', id, error };
-        if (entry.stopReason) return { jsonrpc: '2.0', id, result: { usage: agy.prompt.usage, ...entry } };
+        if (entry.stopReason) return { jsonrpc: '2.0', id, result: { ...(agy && { usage: agy.prompt.usage }), ...entry } };
         return update(sessionId, entry);
       });
       if (frames.length) process.stdout.write(frames.map(frame => JSON.stringify(frame)).join('\\n') + '\\n');
@@ -313,11 +315,19 @@ async function runPrompt(msg) {
   };
   session.prompts += 1;
 
-  out(update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: text('thinking') }));
+  out(update(sessionId, grok ? { sessionUpdate: 'session_info_update', title: 'Fixture' }
+    : { sessionUpdate: 'agent_thought_chunk', content: text('thinking') }));
   if (agy) out(update(sessionId, { sessionUpdate: 'usage_update', used: 10, size: 1000 }));
   if (env.ACP_FAKE_UNKNOWN_UPDATE === '1') {
     out(update(sessionId, { sessionUpdate: 'usage_update', used: 10, size: 1000 }));
     out(update(sessionId, { sessionUpdate: 'notice', text: 'fyi' }));
+  }
+  if (env.ACP_FAKE_ASK_USER === '1') {
+    const questions = [{ question: 'Pick one?', options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }], multiSelect: false }];
+    out(update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'ask', title: 'ask_user_question', rawInput: { questions } }));
+    const answer = await ask('_x.ai/ask_user_question', { sessionId, toolCallId: 'ask', questions, mode: 'default' });
+    trace({ askUserAnswer: answer.error });
+    out(update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'ask', status: 'failed' }));
   }
   if (env.ACP_FAKE_ASK_FS === '1') {
     const answer = await ask('fs/read_text_file', { sessionId, path: session.cwd + '/README.md' });
@@ -347,8 +357,17 @@ async function runPrompt(msg) {
   }
   // Scripted echo evidence for the recorder's command scenario; no shell runs.
   const echo = promptText.includes('echo fixture-ok');
-  out(update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'call-1', title: echo ? 'echo fixture-ok' : 'read README.md', kind: echo ? 'execute' : 'read', status: 'in_progress', locations: [{ path: session.cwd + '/README.md' }], rawInput: echo ? { command: 'echo fixture-ok' } : { path: 'README.md' } }));
-  out(update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: 'completed', rawOutput: echo ? 'fixture-ok\\n' : 'The magic word is BANANA.' }));
+  if (grok) {
+    if (echo || env.ACP_FAKE_TURN_MS) {
+      const command = echo ? 'echo fixture-ok' : 'sleep 15';
+      out(update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'call-1', title: 'run_terminal_command', rawInput: { command, description: 'fixture' } }));
+      if (echo) out(update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: 'completed',
+        rawOutput: { type: 'Bash', output: [...Buffer.from('fixture-ok')], output_for_prompt: 'fixture-ok', exit_code: 0 } }));
+    }
+  } else {
+    out(update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'call-1', title: echo ? 'echo fixture-ok' : 'read README.md', kind: echo ? 'execute' : 'read', status: 'in_progress', locations: [{ path: session.cwd + '/README.md' }], rawInput: echo ? { command: 'echo fixture-ok' } : { path: 'README.md' } }));
+    out(update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: 'completed', rawOutput: echo ? 'fixture-ok\\n' : 'The magic word is BANANA.' }));
+  }
 
   const delay = Number((/sleep:(\\d+)/.exec(promptText) || [])[1] || env.ACP_FAKE_TURN_MS || 0);
   await waitMs(delay);
@@ -358,7 +377,10 @@ async function runPrompt(msg) {
   out(update(sessionId, { sessionUpdate: 'agent_message_chunk', content: text(reply) }));
   const result = { stopReason: 'end_turn' };
   const usageMode = env.ACP_FAKE_USAGE || (agy ? 'agy' : 'quota');
-  if (usageMode === 'quota') {
+  if (grok) {
+    result._meta = { modelId: session.model, usage: { inputTokens: 11, outputTokens: 7, totalTokens: 18,
+      cachedReadTokens: 0, cacheCreationTokens: 0, reasoningTokens: 0 } };
+  } else if (usageMode === 'quota') {
     result._meta = { quota: {
       token_count: { input_tokens: 1234, output_tokens: 56 },
       model_usage: [{ model: 'gemini-2.5-pro', token_count: { input_tokens: 1234, output_tokens: 56 } }],

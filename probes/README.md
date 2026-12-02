@@ -67,7 +67,7 @@ for model-backed checks.
 
 ## `acp-record/` — Copilot ACP record and replay
 
-`acp-record/record-copilot.mjs` drives the bridge's real `AcpAdapter` and process
+`acp-record/record.mjs` drives the bridge's real `AcpAdapter` and process
 supervisor through four fresh sessions: `turn-command` (`echo fixture-ok` with
 tool/output evidence), `effort` (set and confirm `thought_level: low`), `cancel`
 (interrupt once the model streams; require `cancelled`), and `signed-out`
@@ -94,7 +94,7 @@ A later `ollama pull gpt-oss:20b` resets it; repeat the last line. Then, from
 the repository root:
 
 ```sh
-node probes/acp-record/record-copilot.mjs
+node probes/acp-record/record.mjs copilot
 ```
 
 That command records all four scenarios. Optional positional scenario names
