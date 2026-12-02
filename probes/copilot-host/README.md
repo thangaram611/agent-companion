@@ -2,7 +2,7 @@
 
 Hand-run on macOS with Copilot CLI 1.0.114. These use synthetic sessions, a local fixture plugin, and the existing `gpt-oss:20b` model. Run from the checkout. See [the measurements](../../docs/COPILOT_HOST_PLAN.md).
 
-1. In a separate terminal, run `python3 probes/copilot-host/private-ollama.py`. It waits for gpt-oss to leave port 11434, starts a private server on 11435 with a clone of the model, and removes its temp tree on exit. For installed qualification use the GPU outside the sandbox. Stop if Metal is unavailable. Stop with Ctrl-C and check `lsof -nP -iTCP:11435 -sTCP:LISTEN` is empty.
+1. Use local Ollama on port 11434 and give `gpt-oss:20b` its 32768-token context as in [the Copilot recorder's setup](../README.md#acp-record--copilot-acp-record-and-replay). That server runs outside any sandbox, so it keeps the GPU.
 2. Create one fresh directory for each experiment. Only deliberate same-profile session-switch and ACP controls share a directory. Use its launcher for **every Copilot command**. It sets the local BYOK endpoint, private HOME, COPILOT_HOME, XDG and temp paths and changes into the synthetic workspace.
 
    ```sh
@@ -27,26 +27,25 @@ Hand-run on macOS with Copilot CLI 1.0.114. These use synthetic sessions, a loca
 | Busy, idle and multiple-session wake | Set `delay` to 16 (seconds) before the model call. Upon its MCP `call` event, write a notice containing a unique token to that session's `send-$sid`. Compare `sending`, `sent`, `reply` and the native session's `user.message`, tool completion and assistant messages. Use `/new` for another root, address each separately and check both transcripts. |
 | Lifetime | Record `start` and `joined` PIDs before and after `/new`, `/resume <first-id>`, `/clear` and `/exit`. Use `lsof -a -p PID -d txt` and each profile's open-session state to distinguish teardown from switching. An abrupt teardown can kill a fixture before it logs EOF. |
 | Timeout | Set `delay` to 190 and trigger a model call. Compare the MCP call and cancellation timestamps. The direct SDK control is `touch "$run/call-$sid"`. In a fresh package put `timeout: 2300` on the MCP server **before installing**. With a 6 s delay, repeat the native and direct calls. The late fixture reply is intentional. |
-| Model request inspection | With a prepared home, start `"$run/run" node "$PWD/probes/copilot-host/observe.mjs" "$run"` in another terminal. Launch Copilot through `"$run/run" env COPILOT_PROVIDER_BASE_URL="http://127.0.0.1:$(cat "$run/observer-port")/v1" copilot …`. The observer forwards real requests to private Ollama and logs tool names and fixed canary presence only. Compare fresh default and `--allow-all-mcp-server-instructions` launches. Stop the observer with Ctrl-C. |
+| Model request inspection | With a prepared home, start `"$run/run" node "$PWD/probes/copilot-host/observe.mjs" "$run"` in another terminal. Launch Copilot through `"$run/run" env COPILOT_PROVIDER_BASE_URL="http://127.0.0.1:$(cat "$run/observer-port")/v1" copilot …`. The observer forwards real requests to local Ollama and logs tool names and fixed canary presence only. Compare fresh default and `--allow-all-mcp-server-instructions` launches. Stop the observer with Ctrl-C. |
 | Companion recursion | With a plugin installed, run `python3 probes/copilot-host/acp.py "$run"`, then repeat with `--disable-mcp-server agent-bridge`. Compare the returned session IDs to fixture start events. Both commands use the isolated launcher, the production ACP flags and a synthetic job marker. |
 
 Exit every probe CLI before deleting its generated directory. All evidence in these directories is disposable. No scripted model or real user profile is required.
 
 ## Installed product
 
-Start the private Ollama as above. Run `python3 probes/copilot-host/product.py` and set
+Run `python3 probes/copilot-host/product.py` and set
 `d` to the temporary directory it prints. It copies the current checkout, pins
 the companion's BYOK environment on that copy, runs actual setup twice and
 checks the CLI's effective marketplace, plugin, MCP and experimental setting.
 After the install checks, it adds a separate probe plugin with a control extension, a post-tool hook and a native subagent. The profile also has a synthetic, unrelated MCP. All
 Copilot invocations below must use `"$d/run"`. Inspect only this profile.
-Before any model turn, load the model with an empty prompt on the private
-server and check that its processor is GPU and context length is 32768. Stop
-the private server if it reports CPU.
+Before any model turn, load the model with an empty prompt and check that its
+processor is GPU and context length is 32768. Stop if it reports CPU.
 
 ```sh
-"$d/run" curl -fsS http://127.0.0.1:11435/api/generate -d '{"model":"gpt-oss:20b","prompt":"","stream":false}'
-"$d/run" env OLLAMA_HOST=127.0.0.1:11435 ollama ps
+"$d/run" curl -fsS http://127.0.0.1:11434/api/generate -d '{"model":"gpt-oss:20b","prompt":"","stream":false}'
+"$d/run" ollama ps
 check() { python3 probes/copilot-host/check.py "$d" "$@"; }
 ```
 
@@ -93,10 +92,10 @@ check() { python3 probes/copilot-host/check.py "$d" "$@"; }
    `"$d/run" copilot config extensions.mode disabled`, reopen the TUI, and check
    doctor, send's fallback and wait. For lifecycle use `"$d/run" copilot plugin`
    with disable, enable, update and uninstall of `agent-companion@agent-companion`.
-   Compare `mcp list` each time. Stop private Ollama and remove the probe
-   directory after checking the final receipts and cleanup.
+   Compare `mcp list` each time. Remove the probe directory after checking the
+   final receipts and cleanup.
 
 For other reachable companions, qualify send, wait/read, follow-up and cancel
 only after explicitly configuring and verifying their local backend in the
-disposable checkout. The supplied launcher pins Copilot to private Ollama.
+disposable checkout. The supplied launcher pins Copilot to local Ollama.
 Interactive checks of the other companions need their own isolated configuration.

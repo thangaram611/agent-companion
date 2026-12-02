@@ -1,4 +1,4 @@
-// Forward unchanged requests to the private Ollama. Record only fixed canaries and tool names.
+// Forward unchanged requests to local Ollama. Record only fixed canaries and tool names.
 import http from 'node:http';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
@@ -20,7 +20,7 @@ const server = http.createServer(async (req, res) => {
           .filter(marker => messages.includes(marker)),
       }) + '\n');
     }
-    const answer = await fetch('http://127.0.0.1:11435' + req.url, {
+    const answer = await fetch('http://127.0.0.1:11434' + req.url, {
       method: req.method, headers: { 'content-type': 'application/json' }, body: body.length ? body : undefined,
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60 * 1000)]),
     });

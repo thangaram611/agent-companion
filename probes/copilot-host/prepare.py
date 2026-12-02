@@ -32,7 +32,7 @@ events = ('sessionStart', 'userPromptSubmitted', 'preToolUse', 'postToolUse', 'p
     k: [{'type': 'command', 'bash': 'python3 "${PLUGIN_ROOT}/hook.py" ' + k}] for k in events
 }}))
 env = {'PATH': os.environ['PATH'], 'TERM': 'xterm-256color', 'LANG': 'en_US.UTF-8',
-       'COPILOT_PROVIDER_BASE_URL': 'http://127.0.0.1:11435/v1', 'COPILOT_PROVIDER_TYPE': 'openai',
+       'COPILOT_PROVIDER_BASE_URL': 'http://127.0.0.1:11434/v1', 'COPILOT_PROVIDER_TYPE': 'openai',
        'COPILOT_MODEL': 'gpt-oss:20b', 'COPILOT_OFFLINE': 'true', 'COPILOT_AUTO_UPDATE': 'false'}
 for key in ('HOME', 'COPILOT_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME',
             'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'TMPDIR'):

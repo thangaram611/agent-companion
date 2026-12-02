@@ -41,17 +41,22 @@ requested model after `session/new` and confirms `currentValue` before
 prompting. `cancel` interrupts once the model streams (its first thought or
 message chunk); 1.0.113 answers that prompt without usage counters.
 
-Install Copilot CLI and Homebrew Ollama, then start Ollama manually:
+Install Copilot CLI and Homebrew Ollama, then give the model a 32768-token
+context. Ollama's default follows VRAM (4k on a 24 GB machine) and the
+OpenAI-style endpoint Copilot calls cannot ask for more, so the model carries
+the setting:
 
 ```sh
 brew install copilot-cli ollama
-OLLAMA_CONTEXT_LENGTH=32768 ollama serve
+brew services start ollama
+ollama pull gpt-oss:20b
+ollama create gpt-oss:20b -f <(printf 'FROM gpt-oss:20b\nPARAMETER num_ctx 32768\n')
 ```
 
-Leave the server running. In another terminal, from the repository root:
+A later `ollama pull gpt-oss:20b` resets it; repeat the last line. Then, from
+the repository root:
 
 ```sh
-ollama pull gpt-oss:20b
 node probes/acp-record/record-copilot.mjs
 ```
 
@@ -59,11 +64,8 @@ That command records all four scenarios. Optional positional scenario names
 select a subset. `COPILOT_BIN` may point to a particular CLI executable. The
 recorder reuses `free-backends/run.mjs`'s `checkOllama` and `companionEnv`: local
 Ollama at `http://127.0.0.1:11434`, model `gpt-oss:20b`, and **$0 provider cost**.
-It checks the pulled model but cannot detect the running server's context size;
-start it with at least 32768 as above. It never starts or stops Ollama.
-When a service already holds 11434 with a smaller context, run
-`python3 probes/copilot-host/private-ollama.py` and set `OLLAMA_HOST=127.0.0.1:11435`
-for this recorder or the free-backend runner.
+It checks the pulled model and its context setting, and never starts or stops
+Ollama.
 
 Every scenario has a disposable HOME, workspace, tmp, companion homes, XDG roots
 and bridge state. Only PATH and the binary override come from the operator;
@@ -124,20 +126,17 @@ manually (the measured `gpt-oss:20b` download is about 13 GB on a 24 GB RAM mach
 
 ```sh
 brew install ollama
-OLLAMA_CONTEXT_LENGTH=32768 ollama serve
-```
-
-Leave that server running; in another terminal:
-
-```sh
+brew services start ollama
 ollama pull gpt-oss:20b
+ollama create gpt-oss:20b -f <(printf 'FROM gpt-oss:20b\nPARAMETER num_ctx 32768\n')
 node probes/free-backends/run.mjs
 ```
 
-Run the last command from the worktree root. The runner only checks Ollama's
-reachability and pulled model via `/api/tags`; it never starts or stops Ollama.
-Agent system prompts need context **at least 32768**. The active context setting
-is not detectable by this harness; the operator must start Ollama with that setting.
+Run the last command from the worktree root. Agent system prompts need context
+**at least 32768**, which the model carries
+([why, and when to repeat it](#acp-record--copilot-acp-record-and-replay)).
+The runner checks Ollama's reachability and pulled model via `/api/tags` and
+that context via `/api/show`; it never starts or stops Ollama.
 The live harness has not been run during implementation.
 
 Each companion gets a fresh temporary `HOME`, empty working directory,

@@ -47,15 +47,19 @@ for (const companion of companions) test(`${companion} env uses isolated homes a
   }
 });
 
-test('Ollama prerequisite reads tags only and reports Homebrew/manual startup or missing model', async () => {
+test('Ollama prerequisite reads tags and the model context, and reports startup, a missing model or a short context', async () => {
   const requests = [];
-  const fetchImpl = async (...args) => { requests.push(args); return { ok: true, json: async () => ({ models: [{ name: 'gpt-oss:20b' }] }) }; };
-  await checkOllama({ fetchImpl, source: {} });
-  assert.equal(requests[0][0], 'http://127.0.0.1:11434/api/tags'); assert.ok(requests[0][1].signal);
-  await checkOllama({ fetchImpl, source: { OLLAMA_HOST: '127.0.0.1:11435' } });
-  assert.equal(requests[1][0], 'http://127.0.0.1:11435/api/tags');
-  await assert.rejects(checkOllama({ fetchImpl: async () => { throw new Error('offline'); } }), /brew install ollama.*OLLAMA_CONTEXT_LENGTH=32768 ollama serve/s);
-  await assert.rejects(checkOllama({ fetchImpl: async () => ({ ok: true, json: async () => ({ models: [] }) }) }), /ollama pull gpt-oss:20b/);
+  const server = (models, parameters) => async (...args) => { requests.push(args); return { ok: true, json: async () => args[0].endsWith('/api/tags') ? { models } : { parameters } }; };
+  const pulled = [{ name: 'gpt-oss:20b' }];
+  await checkOllama({ fetchImpl: server(pulled, 'num_ctx                        32768\ntemperature                    1') });
+  assert.deepEqual(requests.map(([url]) => url), ['http://127.0.0.1:11434/api/tags', 'http://127.0.0.1:11434/api/show']);
+  assert.ok(requests[0][1].signal); assert.equal(requests[1][1].body, '{"model":"gpt-oss:20b"}');
+  await assert.rejects(checkOllama({ fetchImpl: async () => { throw new Error('offline'); } }), /brew install ollama.*ollama pull gpt-oss:20b.*PARAMETER num_ctx 32768/s);
+  await assert.rejects(checkOllama({ fetchImpl: server([]) }), /ollama pull gpt-oss:20b/);
+  // A pull resets the tag to the registry's parameters, and the server default follows VRAM.
+  for (const parameters of [undefined, 'temperature 1', 'num_ctx 4096']) {
+    await assert.rejects(checkOllama({ fetchImpl: server(pulled, parameters) }), /ollama create gpt-oss:20b .*PARAMETER num_ctx 32768/);
+  }
 });
 
 for (const scenario of ['success', 'probe-fails', 'bridge-start-fails', 'bridge-stop-fails', 'abort']) {

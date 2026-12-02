@@ -1,5 +1,5 @@
 """Hand-run core qualification of the installed Copilot host, driven through its native tools (no model choosing calls).
-Needs the private GPU Ollama on 127.0.0.1:11435 (see README). Usage: python3 probes/copilot-host/core.py
+Needs local Ollama on 127.0.0.1:11434 with the 32768-token gpt-oss:20b (see README). Usage: python3 probes/copilot-host/core.py
 Steps: install twice (product.py); open the TUI (root A); send a Copilot job natively; the result wakes A and A answers;
 read; follow up on the thread; cancel a long job; /new (root B): B lists nothing and cannot read A's thread; a busy wake
 reaches B mid-call; the real Copilot companion jobs started no nested bridge."""

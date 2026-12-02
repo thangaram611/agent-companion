@@ -10,11 +10,11 @@ import { startProxy } from './proxy.mjs';
 export const repo = fileURLToPath(new URL('../..', import.meta.url));
 export const companions = ['codex', 'claude', 'copilot', 'opencode'];
 const localModel = 'gpt-oss:20b';
-const instructions = 'brew install ollama\nOLLAMA_CONTEXT_LENGTH=32768 ollama serve\nollama pull gpt-oss:20b';
-
-// The ollama CLI's own variable (host:port), so a private server such as
-// probes/copilot-host/private-ollama.py can stand in for the one on 11434.
-export const ollamaOrigin = (source = process.env) => `http://${source.OLLAMA_HOST || '127.0.0.1:11434'}`;
+const context = 32768;
+// The model carries its own context length. Ollama's default follows VRAM (4k
+// on a 24 GB machine) and the OpenAI-style endpoint cannot ask for more.
+const setContext = `ollama create ${localModel} -f <(printf 'FROM ${localModel}\\nPARAMETER num_ctx ${context}\\n')`;
+const instructions = `brew install ollama\nbrew services start ollama\nollama pull ${localModel}\n${setContext}`;
 
 export function companionEnv({ root, companion, proxyUrl, source = process.env }) {
   if (!companions.includes(companion)) throw new Error(`Unsupported free-backend companion: ${companion}`);
@@ -37,10 +37,11 @@ export function companionEnv({ root, companion, proxyUrl, source = process.env }
   return env;
 }
 
-export async function checkOllama({ signal, fetchImpl = fetch, source = process.env } = {}) {
+export async function checkOllama({ signal, fetchImpl = fetch } = {}) {
+  const ask = (path, init) => fetchImpl(`http://127.0.0.1:11434${path}`, { ...init, signal: AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]) });
   let response;
   try {
-    response = await fetchImpl(`${ollamaOrigin(source)}/api/tags`, { signal: AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]) });
+    response = await ask('/api/tags');
     if (!response.ok) throw new Error('unreachable');
   } catch (err) {
     signal?.throwIfAborted();
@@ -48,6 +49,8 @@ export async function checkOllama({ signal, fetchImpl = fetch, source = process.
   }
   const tags = await response.json();
   if (!tags.models?.some(model => (model.name ?? model.model) === localModel)) throw new Error(`Pull the local model first: ollama pull ${localModel}`);
+  const shown = await (await ask('/api/show', { method: 'POST', body: JSON.stringify({ model: localModel }) })).json();
+  if (!(Number(/^num_ctx\s+(\d+)/m.exec(shown.parameters)?.[1]) >= context)) throw new Error(`Give ${localModel} a ${context}-token context (a pull resets it):\n${setContext}`);
 }
 
 function prepare({ root, companion, env, proxyUrl }) {
@@ -66,14 +69,13 @@ function prepare({ root, companion, env, proxyUrl }) {
 export async function runFreeBackends({ selected = companions, source = process.env, signal, report = console.log } = {},
   { check = checkOllama, proxyStart = startProxy, bridgeStart = startBridge, probe = runEffortProbe } = {}) {
   if (!selected.length || selected.some(companion => !companions.includes(companion))) throw new Error(`Usage: node probes/free-backends/run.mjs [${companions.join('|')} ...]`);
-  await check({ signal, source });
+  await check({ signal });
   signal?.throwIfAborted();
   const root = mkdtempSync(join(tmpdir(), 'agentco-free-'));
   report(`Artifacts: ${root}`);
-  report('Requires Ollama context >= 32768; the active context setting is not detectable by this harness.');
   const logFile = join(root, 'wire.jsonl');
   writeFileSync(logFile, '', { mode: 0o600 });
-  const proxy = await proxyStart({ logFile, upstream: ollamaOrigin(source) });
+  const proxy = await proxyStart({ logFile });
   try {
     for (const companion of selected) {
       signal?.throwIfAborted();

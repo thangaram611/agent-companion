@@ -30,14 +30,14 @@ binary = shutil.which('copilot')
 wrapper = root / 'companion'
 wrapper.write_text('#!/bin/sh\nset -eu\n' +
     'test "$COPILOT_HOME" = ' + shlex.quote(str(root / 'copilot_home')) + '\n' +
-    'test "$COPILOT_OFFLINE" = true\ntest "$COPILOT_PROVIDER_BASE_URL" = http://127.0.0.1:11435/v1\n' +
+    'test "$COPILOT_OFFLINE" = true\ntest "$COPILOT_PROVIDER_BASE_URL" = http://127.0.0.1:11434/v1\n' +
     'if [ "${1:-}" = --acp ]; then echo "${AGENT_COMPANION_JOB:?} $*" >> ' + shlex.quote(str(root / 'companion-starts')) + '; fi\n' +
     'exec ' + shlex.quote(binary) + ' "$@"\n')
 wrapper.chmod(0o700)
 manifest = checkout / '.github/plugin/plugin.json'
 spec = json.loads(manifest.read_text())
 spec['mcpServers']['agent-bridge']['env'].update(
-    COPILOT_PROVIDER_BASE_URL='http://127.0.0.1:11435/v1', COPILOT_PROVIDER_TYPE='openai',
+    COPILOT_PROVIDER_BASE_URL='http://127.0.0.1:11434/v1', COPILOT_PROVIDER_TYPE='openai',
     COPILOT_MODEL='gpt-oss:20b', COPILOT_OFFLINE='true', COPILOT_BIN=str(wrapper))
 manifest.write_text(json.dumps(spec))
 # A second MCP server logs starts, allowing a positive recursion control.
