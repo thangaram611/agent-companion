@@ -161,11 +161,14 @@ test('runner requires cold history on a fresh job and native interruption plus v
   }
 });
 
-test('OpenCode reports frames from the observed stream, including a retry after HTTP 500', async () => {
+test('OpenCode lists observed event types only on a failed scenario', async () => {
   const { lines, code } = await simulate('opencode');
   assert.equal(code, 0);
   assert.equal(lines.length, 4);
-  assert.match(lines[3], /^opencode http-500 pass \d+ms events=session.retry.scheduled,session.step.started$/);
+  for (const line of lines) assert.match(line, /^opencode \S+ pass \d+ms$/);
+  const failed = await simulate('opencode', 'interrupt');
+  assert.equal(failed.code, 1);
+  assert.match(failed.lines[3], /^opencode http-500 fail \d+ms .* events=session.retry.scheduled,session.step.started request=/);
 });
 
 test('live CLI reports each scenario and cleans its home when the selected executable is absent', t => {

@@ -45,7 +45,7 @@ including cleanup. Any failure exits nonzero.
 | `command` | The real adapter drives the installed CLI. The loopback provider issues an advertised shell tool call for `echo fixture-ok`, receives its output on the matching tool result, and streams `fixture-done`. The adapter must complete with that answer and report token usage. |
 | `cold-follow-up` | After the first process is closed, a fresh adapter and process open the saved history ID. The first tool request must include the prior user prompt and assistant answer before the new prompt. The second command and answer must also complete. |
 | `interrupt` | The provider holds a model stream open. The adapter must interrupt the active turn and return an interrupted or cancelled outcome. The real process supervisor must verify the owned tree is gone after each scenario. |
-| `http-500` (OpenCode) | The provider returns HTTP 500. The adapter must observe failure or OpenCode scheduling a retry, at which point the probe interrupts it. Each OpenCode row lists the event types on the adapter's own `/api/event` stream. |
+| `http-500` (OpenCode) | The provider returns HTTP 500. The adapter must observe failure or OpenCode scheduling a retry, at which point the probe interrupts it. Failed OpenCode scenarios list the event types observed on the adapter's `/api/event` stream. |
 
 The provider speaks Anthropic Messages to Claude, OpenAI Responses to Codex,
 and OpenAI Chat Completions to Copilot's offline BYOK and OpenCode's isolated

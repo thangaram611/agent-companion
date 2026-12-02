@@ -39,7 +39,7 @@ async function adapterFactory(tool, env, url) {
 
 // Tee the very stream consumed by observe(), before its session-id filter.
 // A second /event subscription would have different start and end boundaries.
-function tapEvents(adapter, seen, legacy, retry) {
+function tapEvents(adapter, seen, retry) {
   const stream = adapter.stream;
   stream.setEncoding('utf8');
   const chunks = stream[Symbol.asyncIterator]();
@@ -55,10 +55,6 @@ function tapEvents(adapter, seen, legacy, retry) {
         const event = JSON.parse(data);
         seen.add(event.type);
         if (event.type === 'session.retry.scheduled' && event.data?.sessionID === adapter.sessionId) retry.resolve();
-        if (['message.updated', 'message.part.updated', 'session.error'].includes(event.type)) {
-          const payload = event.properties ?? event.data ?? {};
-          legacy.set(event.type, { keys: Object.keys(event).sort(), payload: Object.keys(payload).sort() });
-        }
       }
       yield chunk;
     }
@@ -74,7 +70,7 @@ export async function runScenarios({ tool, env, cwd, create, supervise = () => n
       failed = true;
       continue;
     }
-    const seen = new Set(), legacy = new Map();
+    const seen = new Set();
     const adapter = create(), supervisor = supervise();
     const held = Promise.withResolvers(), retry = Promise.withResolvers();
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
@@ -104,7 +100,7 @@ export async function runScenarios({ tool, env, cwd, create, supervise = () => n
       deadline.throwIfAborted();
       await adapter.deliver({ text: resume ? followUp : firstPrompt });
       deadline.throwIfAborted();
-      if (tool === 'opencode') tapEvents(adapter, seen, legacy, retry);
+      if (tool === 'opencode') tapEvents(adapter, seen, retry);
       const terminal = adapter.observe({ onProgress() {} });
       if (name === 'interrupt' || name === 'http-500') {
         const first = await Promise.race([held.promise.then(() => 'requested'), terminal]);
@@ -148,8 +144,7 @@ export async function runScenarios({ tool, env, cwd, create, supervise = () => n
     }
     const ms = Math.round(performance.now() - start);
     print(`${tool} ${name} ${failure ? 'fail' : 'pass'} ${ms}ms` + (failure ? ' ' + failure : '') +
-      (tool === 'opencode' ? ' events=' + [...seen].sort().join(',') : '') +
-      (legacy.size ? ' frames=' + JSON.stringify(Object.fromEntries(legacy)) : '') +
+      (failure && tool === 'opencode' ? ' events=' + [...seen].sort().join(',') : '') +
       (failure && lastRequest ? ' request=' + JSON.stringify(lastRequest) : ''));
     failed ||= Boolean(failure);
   }

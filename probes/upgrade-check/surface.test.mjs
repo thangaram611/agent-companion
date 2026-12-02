@@ -110,10 +110,12 @@ test('used operations match every adapter request path and method', () => {
 // next payload change would be filed with the events nobody reads.
 test('used events are exactly the pinned events the adapter matches by name, family or pattern', () => {
   const source = read('../../bridge-server/adapters/opencode.mjs') + read('../../bridge-server/adapters/opencode-protocol.mjs');
-  const names = source.match(/'session\.[a-z.-]+'/g).map(s => s.slice(1, -1)).filter(s => s !== 'session.');
+  const names = [...new Set(Array.from(source.matchAll(/(['"`])(session\.[\w.-]+)\1/g), m => m[2]))];
   const pattern = new RegExp(source.match(/\/(\^session\\\.\(text\|reasoning\)[^/]+)\//)[1]);
   const matched = type => names.some(n => n.endsWith('.') ? type.startsWith(n) : type === n) || pattern.test(type);
   const { used, other } = JSON.parse(read('./pins/opencode.json')).surface;
+  const pinned = new Set([...Object.keys(used.events), ...Object.keys(other.events)]);
+  assert.deepEqual(names.filter(name => !name.endsWith('.') && !pinned.has(name)), []);
   assert.deepEqual(Object.keys(other.events).filter(matched), []);
   assert.deepEqual(Object.keys(used.events).filter(type => !matched(type)), []);
 });
