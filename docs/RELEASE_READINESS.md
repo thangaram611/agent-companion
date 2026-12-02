@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-02
 
-Release metadata is `1.0.0` in the plugin manifests and the private bridge
+Release metadata is `1.1.0` in the plugin manifests and the private bridge
 package. Readiness requires the gates below on the reviewed candidate commit;
 installed versions and a matching wire fixture do not establish live transport
 qualification. Product vocabulary and supported capabilities belong in
@@ -21,16 +21,17 @@ not Claude as a companion.
 
 ## Source-Backed Compatibility Notes
 
-Installed versions on 2026-11-24, macOS, Node 26.13.1. These version checks do
+Installed versions on 2026-12-02, macOS, Node 26.14.0. These version checks do
 not establish release qualification.
 
 | Component | Version | Evidence |
 | --- | --- | --- |
-| Claude Code | 2.1.331 | `claude --version` |
+| Claude Code | 2.1.334 | `claude --version` |
 | Codex CLI | 0.172.0 | `codex --version` |
-| OpenCode | 2.4.0 | `opencode --version` |
-| GitHub Copilot CLI | 1.0.114 | `copilot --version` |
-| Antigravity CLI | 1.5.15 | `agy --version` |
+| OpenCode | 2.4.3 | `opencode --version` |
+| GitHub Copilot CLI | 1.0.118 | `copilot --version` |
+| Antigravity CLI | 1.5.21 | `agy --version` |
+| Grok Build | 1.0.98 | `grok --version` |
 
 After a companion CLI upgrade, run the [maintainer upgrade check](../probes/README.md#upgrade-check)
 first; it compares each installed CLI's wire surface with the accepted pin.
@@ -142,7 +143,7 @@ Claude companion implementation and qualification are tracked separately:
 | --- | --- | --- |
 | Hermetic adapter and integration suite | Done | 503 tests green at `c8612ae` on Node 22 and 26, including the supervisor pid guard and the normalized-model default fix. |
 | Documentation | Done 2026-11-23 | The role templates are gone in 1.0.0. The 1.0.0 manifests and README named the five companions shipped then and described threads; `docs/THREAD_FEATURES.md` walks every shipped behaviour to its pinning test or the plan's by-design table. |
-| Grok Build companion | Done 2026-12-02; installed-host run pending | Grok Build 1.0.98. The first static pin was accepted and re-verified. The four scripted live scenarios passed: command, cold follow-up, interrupt and background. The signed-in smoke passed on `grok-4.7` at effort `low`, in two runs because a probe assertion was fixed after the second step: recall with usage and digest, cold follow-up in a new process on the same history, a background wake with the turn kept open after `end_turn` and partial usage, interrupt during a command with the owned tree verified gone, and confirmed model and effort. Those first real turns also showed thinking chunks and text around a tool call arriving with no whitespace; both are handled and tested. Still to do: a send from an installed host plugin. [Commands](../probes/README.md#upgrade-check) |
+| Grok Build companion | Done 2026-12-02 | Grok Build 1.0.98. The first static pin was accepted and re-verified. The four scripted live scenarios passed: command, cold follow-up, interrupt and background. The signed-in smoke passed on `grok-4.7` at effort `low`, in two runs because a probe assertion was fixed after the second step: recall with usage and digest, cold follow-up in a new process on the same history, a background wake with the turn kept open after `end_turn` and partial usage, interrupt during a command with the owned tree verified gone, and confirmed model and effort. Those first real turns also showed thinking chunks and text around a tool call arriving with no whitespace; both are handled and tested. A send from the installed Claude Code plugin passed the same day; see the 1.1.0 record. [Commands](../probes/README.md#upgrade-check) |
 | Thread design on both hosts (1.0.0) | Done 2026-11-23 | `probes/direct-lead/live.mjs` scenarios on Claude Code 2.1.330 and Codex 0.171 (daemon mode), both idle hours, and installed-form runs on the operator's hosts; see the 1.0.0 record below. |
 | Live Claude companion smoke from Codex CLI | Done 2026-11-09 | [Report](../probes/host-qualification/claude-companion/REPORT-2026-11-09.md): installed branch plugin on codex-cli 0.167.0; send, relayed follow-up on the same history, refusal, interrupt verified gone. Codex does not forward the shell environment to the bridge, so model env knobs are inert there. |
 | Live Claude companion smoke from Claude Code | Done 2026-11-09 | Same report: nested Claude parent → Claude child, configured default model applied, follow-up relayed, TaskStop interrupt verified gone. |
@@ -233,6 +234,34 @@ while a required capability remains unqualified.
 Record the candidate commit, binary versions and results with the release.
 Use isolated state/runtime directories for smokes, stop probe-owned processes,
 and verify fresh CI on that exact commit before publication.
+
+## 1.1.0 record (2026-12-02)
+
+- Candidate: main at `21544ad` plus the 1.1.0 version commit; CI on that exact
+  commit is required before publication.
+- CI on `23fb090` (run 46928434262, Node 26): 992 tests, 991 pass and one skips
+  (the Codex wire-contract drift test, with no Codex on the runner). Locally the
+  33 suites the Grok companion and the transcript location touch passed 596/596,
+  and the 12 suites the three later fixes touch passed 188/188 at `21544ad`.
+- Upgrade check at `21544ad`: the static pins match for Codex CLI 0.172.0,
+  Claude Code 2.1.334, OpenCode 2.4.3, Copilot CLI 1.0.118 and Grok Build 1.0.98;
+  Antigravity 1.5.21 is `partial`, as designed for a signed-out ACP start. The
+  scripted live pass ran 17 scenarios green: command, cold follow-up and
+  interrupt on Claude, Codex, Copilot, OpenCode and Grok, OpenCode's HTTP 500
+  and Grok's background wake.
+- Grok Build on the operator's grok.com login: see the gate row above.
+- Packaging on the 1.1.0 manifests: the Codex package validator and
+  `claude plugin validate .` pass.
+- Installed form, operator host: a Claude Code 2.1.334 lead on the plugin at
+  `6721387` sent a read-only review to Grok (`grok-4.7`, effort `medium`). The
+  acknowledgement armed the inbox-socket wake. `companion_status` returned
+  `transcript` for the running job with an existing `updates.jsonl`. The result
+  came once through `companion_wait` and the owned tree was verified gone. The
+  hook delivery after a wake was not exercised on this run. Grok's first model
+  call was rate limited (HTTP 429) and retried by Grok; that run produced the
+  two fixes at `65c56b7` and `21544ad`.
+- Not rerun for this release: the direct-lead host scenarios on the four hosts.
+  Codex desktop and older Claude Code versions remain open.
 
 ## 1.0.0 record (2026-11-23)
 
