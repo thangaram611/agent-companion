@@ -126,7 +126,7 @@ until you remove them.
 
 **Google Antigravity.** Install with `brew install --cask antigravity-cli`, then run
 `agy acp --login` or sign in through `agy`. Use the model ids and thought levels your session offers. The bridge reapplies both on follow-up. The companion runs your own
-unmodified `agy acp` with your Google login, which Google's terms permit from another harness. The bridge never holds that token or calls Google. [Account terms, item 8](docs/MVP_TRACKER.md)
+unmodified `agy acp` with your Google login, which Google's terms permitted from another harness when read on 2026-12-02. The bridge never holds that token or calls Google. [Account terms, item 8](docs/MVP_TRACKER.md)
 
 **Claude Code.** The companion runs your own unmodified `claude -p` with your login
 or `ANTHROPIC_API_KEY`. Billing follows your plan or API setup. Inherit your model
