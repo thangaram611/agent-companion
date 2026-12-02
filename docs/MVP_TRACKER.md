@@ -316,6 +316,18 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   advertised `loadSession`, usage shapes), so an unqualified companion would get
   conservative defaults: no cold follow-up, cancellation without in-flight messages, no usage. Needs decision
   9's adoption check and a named companion the user would actually use.
+- Newer local probe model (parked 2026-12-02): the Ollama-backed probes (Copilot
+  recorder, free-backend effort checks, Copilot host probes) run on `gpt-oss:20b`
+  from August 2025. `inkling-2-mini` was the first ask and is out on a 24 GB Mac:
+  its tags are 17.7 to 18.8 GB and its page says 32 GB+. Candidates read from
+  the Ollama library that day, none pulled or measured: `mimo-v2.6:9b-nvfp4`
+  first (8.1 GB, MLX, MIT, tools and thinking), then `bonsai-2:27b` (7.7 GB,
+  Apache 2.0, no MLX tag). Before switching, measure on the candidate that
+  `/api/show` lists `low`, `medium` and `high` under `thinking.values` (gpt-oss
+  does; no candidate's page states its levels), a tool call through each CLI's
+  wire, and memory at a 32768 context. The switch is `localModel` in
+  `probes/free-backends/run.mjs` plus a Copilot re-record, since the fixtures
+  name the model. The scripted live pass needs no model either way.
 
 ## Validation Commands
 
