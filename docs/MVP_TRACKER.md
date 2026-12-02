@@ -26,7 +26,7 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
     `--companion <companion> --model <id|inherit>`.
   - Copilot's model is selected through the session's model option.
 - The bridge sends the lead's task verbatim. Refusals preserve the requested route.
-- Claude Code, Codex CLI, OpenCode and Copilot CLI hosts share the same five
+- Claude Code, Codex CLI, OpenCode and Copilot CLI hosts share the same six
   companion options. The
   [companion matrix](ARCHITECTURE.md#companion-matrix) records transport capabilities.
 - One controller owns the job's process group and immutable result. Bridge
@@ -42,12 +42,16 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   mismatch remedies. The send and status tools expose these fields. Selected effort survives cold follow-up and bridge-loss results;
   provider-reported effective effort remains separate. No new state files.
 
-- Done — Live-view Step 1 (2026-11-15): native transcript readers for all five
+- Done — Live-view Step 1 (2026-11-15): native transcript readers for the original five
   companions, work summary on terminal results, and on-demand `agent-digest://`
   rendering without a second transcript copy. Terminal metadata carries the summary and transcript pointer. Copilot in-turn native failures override an apparent ACP
   success; ACP acknowledgements no longer mistake protocol request ids for native
   turn ids.
   Fixture and local suite checks are separate from installed-host qualification.
+
+- Grok Build 1.0.98 (2026-12-02) uses the shared ACP adapter. Cold load replays
+  history and keeps model and effort. Queue is the default. Interrupt stops the
+  active turn. A second prompt queues, so steer is unavailable.
 
 ## MVP Limitations
 
@@ -66,8 +70,8 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   session's socket and token. A relocated `CODEX_HOME` gets no Codex wake:
   the bridge does not inherit that setting. Use `companion_wait` there.
 
-- All five companions accept conversation-level effort, and a saved effort
-  default applies to a new thread when the lead names none. Codex catalog models, OpenCode and Antigravity validate
+- All six companions accept conversation-level effort, and a saved effort
+  default applies to a new thread when the lead names none. Codex catalog models, OpenCode, Antigravity and Grok validate
   advertised levels before delivery and verify the reported selection. Levels are
   unverified for models outside Codex's catalog: start/resume confirms the reported
   effort, with vocabulary checked by the backend during the turn. Resume can persist
@@ -118,6 +122,32 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   - The reader handles `SUBAGENT_STATE_KILLED`, unseen here. `schedule`
     timers have not been measured and do not hold a turn open.
 
+### Grok Build
+
+Measured 2026-12-02 on 1.0.98. In an untrusted folder Grok silently skips
+`AGENTS.md`, `CLAUDE.md`, project MCP servers and hooks. There is no trust flag
+for `grok agent`. Run `grok` in the repo once and grant trust (`/hooks-trust`).
+Grok also loads MCP servers from Claude and Cursor configs and hooks from
+Claude settings under its own switches. The bridge leaves these settings alone.
+
+The bridge launches the unmodified CLI with fixed `--always-approve` and speaks
+ACP. It never reads `~/.grok/auth.json`, calls xAI's backend, drives Grok as a
+bare model endpoint or writes Grok's trust store or config. Readiness checks
+for the file's existence or a set `XAI_API_KEY`. Otherwise readiness is unknown
+because custom models work without sign-in. Without either sign-in or a custom
+model, a new session fails with `AUTH_REQUIRED`.
+
+Read on 2026-12-02, xAI's consumer terms (updated 2026-10-27) prohibit sharing
+account credentials and are silent on third-party clients. Its acceptable use
+policy (effective 2026-08-14) prohibits unauthorized automated access. Grok's
+guide documents ACP use in other apps. We infer that driving the unmodified CLI
+in its documented ACP mode is permitted. Unlike Google's Antigravity terms,
+xAI's terms do not expressly grant that permission.
+On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
+[xAI consumer terms](https://spacexsi.com/legal/terms-of-service) ·
+[Acceptable use policy](https://spacexsi.com/legal/acceptable-use-policy) ·
+[Grok Build guide](https://docs.grok.com/build/overview)
+
 ## Decisions
 
 1. Release validation belongs in [RELEASE_READINESS.md](RELEASE_READINESS.md):
@@ -145,7 +175,7 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
 6. Keep vendor-reported usage in one shared shape; model and cost are carried
    only when reported, so routing decisions cannot rely on invented prices.
 
-7. Copilot and Antigravity share the descriptor-driven ACP protocol adapter, with separate
+7. Copilot, Antigravity and Grok share the descriptor-driven ACP protocol adapter, with separate
    per-execution processes. It pins
    protocol v1 and refuses a different answer; protocol changes need explicit
    adapter qualification.
@@ -205,7 +235,7 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
    `--permission-prompts` needs at least 2.1.259; that flag minimum does not
    qualify older versions of the complete integration.
 
-10. Both plugin manifests and the private bridge package declare `1.0.0`.
+10. The plugin manifests and private bridge package declare `1.0.0`.
     Build release artifacts from the reviewed commit; version metadata alone
     does not establish that the release gates pass.
 
@@ -296,7 +326,7 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   sessions, 5 with four or more); 63 of 237 conversations had follow-ups.
   Whether a lead loses its plan when its session ends or compacts is unmeasured;
   count that before building job groups. The MCP instructions tell the lead to include the context the companion needs.
-- Refresh the README artwork and demo for direct threads and the five current
+- Refresh the README artwork and demo for direct threads and the six current
   companions. The architecture diagram and recording still show the former role.
 - Qualify Codex desktop and finish operator-only TUI rows.
 - Qualify GitHub-hosted Copilot models once this account can open a session.

@@ -591,8 +591,8 @@ subagent.
 
 ### Step 8: Docs, manifests and the feature walk
 
-- Rewrite both plugin manifests' descriptions for the new contract and name all
-  five companions.
+- Rewrite both plugin manifests' descriptions for the new contract and name the
+  companions shipped in 1.0.0.
 - Update `README.md`, `docs/ARCHITECTURE.md` (with the negative results above),
   `CLAUDE.md` and `docs/MVP_TRACKER.md`. Version 0.3.0, released as 1.0.0 (2026-11-23).
 - Walk THREAD_FEATURES.md: each row holds or is in the table under Features, and

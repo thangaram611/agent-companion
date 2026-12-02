@@ -11,7 +11,7 @@
     {
       "name": "agent-companion",
       "source": "./",
-      "description": "Delegate from Claude Code to OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity or Claude Code, in threads your conversation owns, through a private MCP bridge."
+      "description": "Delegate from Claude Code to OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity, Grok Build or Claude Code, in threads your conversation owns, through a private MCP bridge."
     }
   ]
 }

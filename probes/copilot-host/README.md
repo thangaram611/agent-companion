@@ -2,7 +2,7 @@
 
 Hand-run on macOS with Copilot CLI 1.0.114. These use synthetic sessions, a local fixture plugin, and the existing `gpt-oss:20b` model. Run from the checkout. See [the measurements](../../docs/COPILOT_HOST_PLAN.md).
 
-1. Use local Ollama on port 11434 and give `gpt-oss:20b` its 32768-token context as in [the Copilot recorder's setup](../README.md#acp-record--copilot-acp-record-and-replay). That server runs outside any sandbox, so it keeps the GPU.
+1. Use local Ollama on port 11434 and give `gpt-oss:20b` its 32768-token context as in [the Copilot recorder's setup](../README.md#acp-record--copilot-and-grok-acp-record-and-replay). That server runs outside any sandbox, so it keeps the GPU.
 2. Create one fresh directory for each experiment. Only deliberate same-profile session-switch and ACP controls share a directory. Use its launcher for **every Copilot command**. It sets the local BYOK endpoint, private HOME, COPILOT_HOME, XDG and temp paths and changes into the synthetic workspace.
 
    ```sh
@@ -87,7 +87,7 @@ check() { python3 probes/copilot-host/check.py "$d" "$@"; }
    MCP's positive control. During the model-backed first send and follow-up,
    also check `$d/companion-starts`, marked control starts, and zero additional
    bridges or notice registrations. The shared controller unit test checks all
-   five adapters' job markers.
+   companions' job markers.
 7. Exit Copilot. In the isolated profile set `extensions.mode disabled` using
    `"$d/run" copilot config extensions.mode disabled`, reopen the TUI, and check
    doctor, send's fallback and wait. For lifecycle use `"$d/run" copilot plugin`

@@ -8,7 +8,7 @@ You can keep working, then follow up on the same thread.
 
 - **Host** — Claude Code, Codex CLI, OpenCode or GitHub Copilot CLI.
 - **Lead** — your conversation in the host.
-- **Companion** — OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity or Claude Code.
+- **Companion** — OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity, Grok Build or Claude Code.
 - **Thread** — one ongoing conversation with one companion in one directory, owned by one lead. Its id looks like `th-0123456789`.
 - **Job** — one run on a thread, identified by `job_id`.
 
@@ -103,6 +103,7 @@ If you asked for tests, check the commands and exit codes. Ask the lead to cance
 | GitHub Copilot CLI | `copilot --acp` | `session/load` with history replay | Queue, interrupt | Inherit or select an advertised session model | Native session under `$COPILOT_HOME` |
 | Codex CLI | `codex app-server` | `thread/resume` | Steer, queue, interrupt | Inherit or explicit override | Native thread and rollouts |
 | Google Antigravity | `agy acp` over stdio | `session/load` with history replay | Steer, queue, interrupt | Session model and thought level after new/load | Native SQLite history |
+| Grok Build | `grok agent --always-approve stdio` (ACP) | `session/load` replays history | Queue, interrupt | Session model and thought level after new/load | Native `updates.jsonl` |
 | Claude Code | `claude -p` | `--resume` saved session | Steer, queue, interrupt | Inherit or explicit override | Native transcripts |
 
 **OpenCode.** Run `opencode` and use `/connect` to choose a provider. OpenCode 2.x
@@ -127,6 +128,15 @@ until you remove them.
 **Google Antigravity.** Install with `brew install --cask antigravity-cli`, then run
 `agy acp --login` or sign in through `agy`. Use the model ids and thought levels your session offers. The bridge reapplies both on follow-up. The companion runs your own
 unmodified `agy acp` with your Google login, which Google's terms permitted from another harness when read on 2026-12-02. The bridge never holds that token or calls Google. [Account terms, item 8](docs/MVP_TRACKER.md)
+
+**Grok Build.** Install with `brew install --cask grok-build`. Run `grok login`
+(or `grok login --device-auth`), set `XAI_API_KEY`, or configure a custom model
+in `~/.grok/config.toml`. The bridge starts `grok agent --always-approve stdio`.
+Run `grok` in the repo once and trust it (`/hooks-trust`) to enable project
+instructions, MCP servers and hooks. Grok queues by default and supports interrupt.
+A background command, monitor or subagent keeps the job open through its wake
+answers. Cancel a job to stop a command that runs indefinitely. Usage on an
+extended turn covers the first prompt only. [Account and trust boundaries](docs/MVP_TRACKER.md#grok-build)
 
 **Claude Code.** The companion runs your own unmodified `claude -p` with your login
 or `ANTHROPIC_API_KEY`. Billing follows your plan or API setup. Inherit your model
@@ -257,7 +267,7 @@ to the bridge. Use saved defaults or name the model in your request.
 | Setup flag | Effect |
 | --- | --- |
 | `--host` | Install for `claude`, `codex`, `opencode`, `copilot` or `all`. `both` selects Claude Code and Codex. Setup detects a sole host. With multiple hosts present, choose at the prompt or pass the flag for unattended setup. |
-| `--companion` | Choose `opencode`, `copilot`, `codex`, `antigravity` or `claude`. Omit to preserve existing defaults. On a clean install, setup selects the only ready companion or asks you to choose. `auto` selects the only ready one. `none` installs the host and preserves defaults. |
+| `--companion` | Choose `opencode`, `copilot`, `codex`, `antigravity`, `grok` or `claude`. Omit to preserve existing defaults. On a clean install, setup selects the only ready companion or asks you to choose. `auto` selects the only ready one. `none` installs the host and preserves defaults. |
 | `--model` | Save a model for an explicitly named companion. Use `inherit` to clear it. |
 | `--codex-unload-delay` | For `codex`, `both` or `all`, set idle seconds (zero allowed). `default` removes the setting. |
 | `--opencode-idle-timeout` | For `opencode` or `all`, set a global idle duration such as `"90 minutes"`. `false` disables idle unloading. `default` removes the setting. Omit to keep the current value. |
@@ -283,7 +293,7 @@ finish with “ready” for the check to pass. A failed check blocks the save. R
 | --- | --- |
 | `AGENT_COMPANION_DEFAULT_COMPANION` | Override the saved default companion. |
 | `AGENT_COMPANION_CODEX_MODEL`, `AGENT_COMPANION_OPENCODE_MODEL`, `AGENT_COMPANION_CLAUDE_MODEL` | Override that companion's saved model. |
-| `OPENCODE_BIN`, `COPILOT_BIN`, `CODEX_BIN`, `ANTIGRAVITY_BIN`, `CLAUDE_BIN` | Choose a CLI executable. The usual names are `opencode`, `copilot`, `codex`, `agy` and `claude`. |
+| `OPENCODE_BIN`, `COPILOT_BIN`, `CODEX_BIN`, `ANTIGRAVITY_BIN`, `GROK_BIN`, `CLAUDE_BIN` | Choose a CLI executable. The usual names are `opencode`, `copilot`, `codex`, `agy`, `grok` and `claude`. |
 | `AGENT_COMPANION_CODEX_SANDBOX_MODE` | `workspace-write` (default), `read-only`, `danger-full-access` or `bypass`. Both unrestricted settings use full access. Approval stays at `never`. Under workspace-write, `.git`, `.codex` and `.agents` stay read-only even with extra writable roots. |
 | `AGENT_COMPANION_CODEX_NETWORK` | Set to `off` to disable network in workspace-write. Default is on. |
 | `AGENT_COMPANION_CODEX_STEER_CONFIRM_MS` | Time to observe steer confirmation. Default 5,000 ms, maximum 120,000 ms. |

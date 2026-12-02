@@ -16,7 +16,7 @@ that started it. The lead can work on something else or end its turn.
 | Host | `host` | The app the user talks to, Claude Code, Codex CLI, OpenCode or GitHub Copilot CLI. |
 | Lead | `lead` | Calling host conversation, identified by the host on each call. |
 | Thread | `thread` | Bridge-issued id for a linear conversation with one companion in one directory. |
-| Companion | `companion` | The runtime that does the work, currently OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity, or Claude Code. |
+| Companion | `companion` | The runtime that does the work, currently OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity, Grok Build, or Claude Code. |
 | Job | `job_id` | One run on a thread, from send to result. |
 | Model preference | optional `companion_send` `model` | An explicit choice for this thread; a new thread uses configured defaults when omitted. |
 | Catalog | `companion_catalog` | Read-only companion/model configuration, capabilities and readiness. |
@@ -151,7 +151,7 @@ thread and job records. A new thread uses the requested effort,
 then the companion's saved default, then native configuration. Follow-ups retain
 the override when effort is omitted. Both `start` and `openHistory` omit the key
 when inherited. Registry `capabilities.effortSelection`
-is true for all five companions. Claude has `capabilities.effortLevels` of `low`,
+is true for all six companions. Claude has `capabilities.effortLevels` of `low`,
 `medium`, `high`, `xhigh`, `max`; its adapter passes `--effort`. Codex has null
 static levels: its adapter calls `model/list` with `includeHidden: true`, following
 `nextCursor` on the job's connection only when an effort override exists.
@@ -183,9 +183,9 @@ Only `ModelSelectionUnacknowledged` and `ModelSelectionMismatch` become
 `CAPABILITY_UNAVAILABLE` for effort selection; HTTP, transport and session errors
 remain `HistoryUnavailable`.
 
-Copilot and Antigravity select the session's `model` option and check its
+Copilot, Antigravity and Grok select the session's `model` option and check its
 `currentValue`. A refused or unconfirmed model returns `MODEL_NOT_ALLOWED`.
-Both have null static effort levels. The adapter reads the selected model's
+All three discover effort levels at runtime. The adapter reads the selected model's
 `thought_level` option, validates the requested level against its offered values,
 then writes it with `session/set_config_option`. A missing option or a
 `currentValue` mismatch returns `CAPABILITY_UNAVAILABLE`. Inherited effort also
@@ -307,7 +307,7 @@ that races the cancellation.
 
 ## Companion Matrix
 
-All five companions support send, bounded wait, observational status and cancel.
+All six companions support send, bounded wait, observational status and cancel.
 Each job owns a new process, including the HTTP and ACP providers.
 
 | Companion | Per-job runtime | Follow-up by cold resume | In-flight messages (default first) | Model selection | Native history |
@@ -316,6 +316,7 @@ Each job owns a new process, including the HTTP and ACP providers.
 | OpenCode 2.x only | Private `opencode serve` on loopback | Saved session id | Steer, queue, interrupt | `provider/model`, optional variant; resolved model verified | Vendor-persisted session |
 | GitHub Copilot CLI | `copilot --acp` | `session/load` with history replay | Queue, interrupt | Inherit or select an advertised session model | Native session under `$COPILOT_HOME` |
 | Google Antigravity | `agy acp` over stdio | `session/load` with history replay | Steer (default), queue, interrupt | `model` and `thought_level` after new and load | SQLite under `~/.gemini/antigravity-cli/conversations/` |
+| Grok Build | `grok agent --always-approve stdio` | `session/load` with history replay | Queue (default), interrupt | Session model and thought level | Native `updates.jsonl` |
 | Claude Code | `claude -p` stream-json over stdio | `--resume` saved session id | Steer, queue, interrupt | Explicit override, otherwise inherited | Native session id and transcripts |
 
 OpenCode validates the 2.x authenticated `/api` contract and runtime pid. Its
@@ -352,6 +353,21 @@ A second Copilot `session/prompt` cancelled the running prompt
 refuses steer. By default it holds the message until the turn ends, then
 sends the next prompt on the same connection. Interrupt sends `session/cancel`
 first.
+
+Grok Build 1.0.98 (2026-12-02) queues a second ACP prompt even with steer enabled.
+The bridge queues by default and supports interrupt. A cold load replays history
+and retains the model and reasoning effort. The unsupported `ask_user_question`
+client request fails that tool call and the turn continues.
+
+Grok can answer `end_turn` while a shell command, monitor or subagent runs.
+A foreground command that exceeds its wait becomes a background command.
+Each finished command or subagent and each monitor event can start another
+parent turn. Status shows the running command. After background work, the
+adapter waits through each running parent prompt and lets the queue settle
+between wakes. Parent answers are separated by a blank line. There is no time
+cap. A never-ending command holds the job until cancellation. A recurring
+schedule runs a subagent on each fire. Between fires the schedule alone does
+not hold the job and it ends with the job.
 
 Antigravity steers with a second `session/prompt` on the running session. The CLI
 answers the first prompt with `end_turn` at once and continues the work under the
@@ -566,6 +582,11 @@ watcher does not compute a summary.
 
 Codex and OpenCode items are selected by native turn ID. Claude also includes joined input IDs.
 Copilot reads the whole native session transcript, so a resumed job can include earlier turns.
+Grok selects the job's time window from
+`$GROK_HOME/sessions/<encoded-cwd>/<sessionId>/updates.jsonl` (`GROK_HOME`
+defaults to `~/.grok`). This includes parent wake answers. Grok's synthetic
+wake prompts are transcript preamble.
+
 Antigravity selects items from job start through finish (through the latest read for a running job). Its live view, work summary and digest read
 `~/.gemini/antigravity-cli/conversations/<sessionId>.db`, a SQLite database
 keyed by `cascade_id` with protobuf step payloads. Step 14 is user input, 15 a
@@ -615,6 +636,7 @@ includes cache reads. A result without counters can omit `usage` or carry
 | OpenCode | Native turn events and messages supply tokens and cost when reported. |
 | GitHub Copilot CLI | Prompt counters take precedence over the prompt's OTEL span. Streamed `usage_update` measures context occupancy. |
 | Google Antigravity | Sum the counters from the job's prompt responses. Later streamed work can lack counters, which marks usage `partial`. An upstream error can leave usage absent. |
+| Grok Build | Prompt counters come from `result._meta.usage`. Extended turns report partial usage for the first prompt. Whether input tokens include cache reads is unverified. |
 | Claude Code | Per-turn tokens and fresh-history cost follow the [companion protocol](#companion-matrix). |
 
 ## Host budgets

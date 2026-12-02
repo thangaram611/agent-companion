@@ -1,7 +1,8 @@
 {
   "name": "agent-companion",
   "version": "1.0.0",
-  "description": "Delegate work to a companion in a thread owned by this Copilot conversation.",
+  "description": "Delegate to OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity, Grok Build or Claude Code in a thread owned by this Copilot conversation.",
+  "keywords": ["opencode", "copilot", "codex", "antigravity", "grok", "claude"],
   "extensions": ["./extensions"],
   "hooks": "./hooks/hooks-copilot.json",
   "mcpServers": {

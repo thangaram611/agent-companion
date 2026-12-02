@@ -4,7 +4,7 @@
 
 The **lead** in Claude Code, Codex CLI, OpenCode or GitHub Copilot CLI calls `agent-bridge` directly. It sends
 a task and absolute cwd to OpenCode, GitHub Copilot CLI, Codex CLI, Google
-Antigravity or Claude Code. The bridge returns a thread id, runs the job and
+Antigravity, Grok Build or Claude Code. The bridge returns a thread id, runs the job and
 delivers the result to that lead. Codex desktop remains unqualified.
 
 Read `README.md` for the user-facing contract and `docs/ARCHITECTURE.md` before any non-trivial
@@ -36,6 +36,8 @@ node scripts/gen-codex-app-server-contract.mjs
 After a Copilot CLI upgrade, re-record its ACP fixtures with
 `node probes/acp-record/record.mjs copilot` (local Ollama, isolated homes, $0;
 see `probes/README.md`) and read the `test/fixtures/acp/copilot/` diff.
+For Grok use `node probes/acp-record/record.mjs grok` and review
+`test/fixtures/acp/grok/`. It uses a scripted loopback provider.
 
 `probes/` are hand-run harnesses that can spend host or companion tokens and
 write live runtime state. They are outside `node --test`; see `probes/README.md`.
@@ -66,11 +68,11 @@ and job refusals are separate: `LEAD_REQUIRED`, `THREAD_NOT_YOURS`,
 `RECURSION_REFUSED` and `FOLLOWUP_UNSUPPORTED`. The latter is reserved for companions
 without saved history. No shipped companion returns it. Omitted companion uses the
 configured default; omitted model inherits configuration unless the thread
-already has an override. Effort is a thread override too, supported by all five
+already has an override. Effort is a thread override too, supported by all six
 companions. Claude has static levels `low`, `medium`, `high`, `xhigh`, `max`.
 Copilot sets a requested model after `session/new` or `session/load` through
 `session/set_config_option` and confirms `currentValue`. A model refusal lists
-the session's advertised ids. Copilot and Antigravity validate and confirm the
+the session's advertised ids. Copilot, Antigravity and Grok validate and confirm the
 selected model's ACP `thought_level` and report inherited effort. Codex catalog
 models and OpenCode also validate model-specific levels before delivery. Codex
 levels are unverified for models outside Codex's catalog: it confirms the
@@ -88,14 +90,14 @@ activity (thinking, responding, running a command or retrying for Claude)
 without retaining thinking content. The bridge delivers task text verbatim.
 
 **Capabilities are provider facts.** Codex uses app-server, OpenCode uses its
-2.x HTTP server, and Copilot/Antigravity use ACP. Claude Code uses its own `-p`
+2.x HTTP server, and Copilot, Antigravity and Grok use ACP. Claude Code uses its own `-p`
 stream-json protocol and resumes its saved session. Codex, OpenCode, Antigravity
 and Claude default to steer and support queue and interrupt. Measured 2026-11-23,
 Claude Code 2.1.330 steered with `priority: "next"` and queued with `"later"`.
 Copilot CLI 1.0.114 replayed saved history in a fresh process on local Ollama.
 The bridge requires replay, queues by default and supports interrupt. Steer is
 unavailable because a second prompt cancels the running turn. Each companion
-uses a fixed transport.
+uses a fixed transport. Grok defaults to queue and supports interrupt. A second prompt queues natively even with steer enabled.
 Routing applies model and effort defaults only on a new thread. All hosts read and write the same `settings.json`.
 
 **Interventions share one controller path.** New text sent to a running thread
@@ -257,6 +259,15 @@ sender, mode, state and first line, including `not_delivered` messages.
   from another harness. The bridge never reads the login's token, calls
   Google's backend or drives `agy` as a bare model endpoint. Re-read
   `docs/MVP_TRACKER.md` item 8 before widening what it does with that login.
+
+- **Grok Build runs `grok agent --always-approve stdio`.** After background work,
+  the wait follows `_x.ai/queue/changed` and `_x.ai/session_notification` on
+  the parent session. Any running parent prompt holds the job. Wake ids have
+  no allowlist. Ignore child sessions. Grok skips project instructions, MCP
+  servers and hooks in untrusted folders. The user grants trust inside Grok.
+  The bridge checks only for the presence of `auth.json` or `XAI_API_KEY`.
+  It never reads the login file, calls xAI, uses Grok as a bare model endpoint
+  or writes Grok's trust store or config.
 
 ## Docs
 

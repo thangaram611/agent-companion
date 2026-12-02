@@ -12,31 +12,31 @@ all companion homes, workspaces and bridge state in its own temporary directory.
 
 ## Upgrade check
 
-After any CLI upgrade run `node probes/upgrade-check/run.mjs`. The five probes
+After any CLI upgrade run `node probes/upgrade-check/run.mjs`. The six probes
 run in parallel in throwaway homes. Each row shows the tool, pinned version,
 installed version, verdict and elapsed milliseconds. A version bump alone passes.
 Antigravity is partial because signed-out ACP exposes only initialization.
-Copilot also opens a session using offline BYOK. OpenCode starts a private
+Copilot opens a session using offline BYOK. Grok opens one with a custom loopback model in a disposable config. Its pin records the launch arguments, capabilities, auth methods and session options. Model ids depend on the config. OpenCode starts a private
 server on an ephemeral port and reads its fresh database; its operations and
 events are filed under `used` (what the adapter reads) or `other`. Claude runs the
 adapter argv against a loopback Messages stub. Codex generates its schema.
 
 Review removed and changed entries first, then additions. Use
 `node probes/upgrade-check/run.mjs copilot --accept` to accept a selected
-surface, or omit the tool names to select all five. A failed probe prevents
+surface, or omit the tool names to select all six. A failed probe prevents
 all writes. Acceptance reports the comparison against the previous pins, so
 rerun without `--accept` to verify exit 0. Codex keeps its existing pin and
-prints the generator command. For Copilot follow the ACP re-record procedure below.
+prints the generator command. For Copilot and Grok follow the ACP re-record procedure below.
 
 When the static surface changes, run a live pass for the changed CLI. Before a
-release, run all four. From the repository root:
+release, run all five. From the repository root:
 
 ```sh
 node probes/upgrade-check/run.mjs --live
 node probes/upgrade-check/run.mjs --live codex
 ```
 
-The default order is Claude, Codex, Copilot and OpenCode. Positional names select
+The default order is Claude, Codex, Copilot, OpenCode and Grok. Positional names select
 a subset. Each row gives the tool, scenario, pass/fail and elapsed milliseconds,
 including cleanup. Any failure exits nonzero.
 
@@ -44,12 +44,13 @@ including cleanup. Any failure exits nonzero.
 |---|---|
 | `command` | The real adapter drives the installed CLI. The loopback provider issues an advertised shell tool call for `echo fixture-ok`, receives its output on the matching tool result, and streams `fixture-done`. The adapter must complete with that answer and report token usage. |
 | `cold-follow-up` | After the first process is closed, a fresh adapter and process open the saved history ID. The first tool request must include the prior user prompt and assistant answer before the new prompt. The second command and answer must also complete. |
-| `interrupt` | The provider holds a model stream open. The adapter must interrupt the active turn and return an interrupted or cancelled outcome. The real process supervisor must verify the owned tree is gone after each scenario. |
+| `interrupt` | Grok starts the recorder’s cancellable shell command and waits for it to appear in progress. Other providers hold a model stream open. The adapter must interrupt the active turn and return an interrupted or cancelled outcome. The real process supervisor must verify the owned tree is gone after each scenario. |
+| `background` (Grok) | The shell starts in the background. The first prompt ends and the wake answer follows the interim answer after a blank line. Prompt usage is partial and the supervisor verifies tree cleanup. |
 | `http-500` (OpenCode) | The provider returns HTTP 500. The adapter must observe failure or OpenCode scheduling a retry, at which point the probe interrupts it. Failed OpenCode scenarios list the event types observed on the adapter's `/api/event` stream. |
 
 The provider speaks Anthropic Messages to Claude, OpenAI Responses to Codex,
-and OpenAI Chat Completions to Copilot's offline BYOK and OpenCode's isolated
-OpenAI-compatible provider. All four use throwaway homes. OpenCode starts its
+and OpenAI Chat Completions to Grok's loopback model, Copilot's offline BYOK and OpenCode's isolated
+OpenAI-compatible provider. All five use throwaway homes. OpenCode starts its
 own server on an ephemeral port. None of these scripted wires needs Ollama,
 a model download or sign-in. Antigravity has no custom provider and remains
 outside the scripted pass.
@@ -57,7 +58,7 @@ outside the scripted pass.
 Run the **Codex live pass outside a sandboxed agent**. On macOS the CLI applies
 its own Seatbelt profile when it executes the shell command. Nesting it inside
 an agent sandbox can fail at `sandbox_apply` even when the CLI returns a final
-answer and exits zero. All four passes also require permission to run `ps` for
+answer and exits zero. All five passes also require permission to run `ps` for
 the supervisor's process census.
 
 These checks exercise the installed CLI and adapter. Model behaviour,
@@ -65,14 +66,33 @@ provider-side validation and hosted authentication still require their own
 backend or signed-in qualification. The Ollama harnesses below remain available
 for model-backed checks.
 
-## `acp-record/` — Copilot ACP record and replay
+For Grok, run these in order from an unsandboxed shell. A missing pin or
+surface drift exits 1. Acceptance writes `probes/upgrade-check/pins/grok.json`
+and still reports the original comparison. For the first pin, inspect that file
+before committing it.
+
+```sh
+node probes/upgrade-check/run.mjs grok
+node probes/upgrade-check/run.mjs grok --accept
+node probes/upgrade-check/run.mjs grok
+node probes/upgrade-check/run.mjs --live grok
+```
+
+## `acp-record/` — Copilot and Grok ACP record and replay
+
+For Grok Build 1.0.98 the recorder uses a scripted Chat Completions provider
+on loopback. Run `node probes/acp-record/record.mjs grok` to record
+`turn-command`, `effort`, `cancel`, `signed-out` and `background`. The last
+captures a command returning before it finishes and the parent wake that
+follows. Each scenario gets a fresh Grok home. The signed-out case omits the
+custom model. These five fixtures were recorded on 2026-12-02.
 
 `acp-record/record.mjs` drives the bridge's real `AcpAdapter` and process
-supervisor through four fresh sessions: `turn-command` (`echo fixture-ok` with
+supervisor through four fresh Copilot sessions: `turn-command` (`echo fixture-ok` with
 tool/output evidence), `effort` (set and confirm `thought_level: low`), `cancel`
 (interrupt once the model streams; require `cancelled`), and `signed-out`
 (no BYOK environment; require `session/new` -32000 and adapter `AUTH_REQUIRED`).
-It is hand-run, outside `node --test`. The committed fixtures were recorded
+It is hand-run, outside `node --test`. The Copilot fixtures were recorded
 2026-11-18 on Copilot CLI 1.0.113 with local `gpt-oss:20b`. Each selects the
 requested model after `session/new` and confirms `currentValue` before
 prompting. `cancel` interrupts once the model streams (its first thought or
@@ -108,30 +128,30 @@ Every scenario has a disposable HOME, workspace, tmp, companion homes, XDG roots
 and bridge state. Only PATH and the binary override come from the operator;
 credentials, installed instructions and provider settings are not inherited.
 State environment is set before runtime imports. The recorder does not read or
-write the operator's `~/.copilot`, `~/.codex`, `~/.claude` or `~/.gemini`.
+write the operator's `~/.grok`, `~/.copilot`, `~/.codex`, `~/.claude` or `~/.gemini`.
 `signed-out` removes all BYOK keys and must fail before a prompt is sent.
 
-A Node tee in `COPILOT_BIN` forwards the original stdio bytes and records both
+A Node tee in `COPILOT_BIN` or `GROK_BIN` forwards the original stdio bytes and records both
 directions. It scrubs each frame **before writing even a temporary capture**:
-root/home/cwd/tmp/binary paths become `/fixture/...`, opaque session/tool/request
-ids are renumbered consistently, and semantic ids and model text are retained.
+root/home/cwd/tmp/binary paths become `/fixture/...`, opaque session, tool, request
+and agent ids are renumbered consistently, hostnames are scrubbed, and semantic ids and model text are retained.
 Token-like text (GitHub tokens, `github_pat_`, `sk-`, Bearer credentials), or a
 remaining operator username/home path, refuses the capture. No raw traffic log
 is saved. Failed scenarios exit nonzero and leave any previous fixture intact;
 temporary homes and captures are removed. Native stderr passes through the tee
 unchanged and is discarded by the adapter; it is not recorded.
 
-Successful captures overwrite `test/fixtures/acp/copilot/<scenario>.jsonl`.
-The first line identifies `acp-replay`, companion, the first `copilot --version`
+Successful captures overwrite `test/fixtures/acp/<companion>/<scenario>.jsonl`.
+The first line identifies `acp-replay`, companion, the first CLI version
 line, ISO recording time, scenario and model (`null` for signed-out); following
-lines are `{dir: 'client'|'agent', frame}`. **Re-record after a Copilot upgrade;
+lines are `{dir: 'client'|'agent', frame}`. **Re-record after a recorded CLI upgrade;
 review the git diff.** Re-run the acceptance suite:
 
 ```sh
 node --test bridge-server/adapters/acp-replay.test.mjs
 ```
 
-The suite automatically uses those four files when present and explicitly skips
+The suite automatically uses each companion’s recordings when present and explicitly skips
 missing live recordings. `ACP_FAKE_REPLAY=<fixture path>` switches the existing
 fake to strict method/order replay, including notifications and replies to agent
 permission/unsupported-method requests. It maps request and session ids and
@@ -171,7 +191,7 @@ node probes/free-backends/run.mjs
 
 Run the last command from the worktree root. Agent system prompts need context
 **at least 32768**, which the model carries
-([why, and when to repeat it](#acp-record--copilot-acp-record-and-replay)).
+([why, and when to repeat it](#acp-record--copilot-and-grok-acp-record-and-replay)).
 The runner checks Ollama's reachability and pulled model via `/api/tags` and
 that context via `/api/show`; it never starts or stops Ollama.
 The live harness has not been run during implementation.
@@ -245,13 +265,14 @@ a live provider run.
 |---|---|
 | `smoke.mjs` | Six MCP tools, invalid-model refusal, real Codex app-server work, persisted history and turn ids, native usage, digest content and verified runtime exit. Spends one turn. |
 | `orphan.mjs` | Bridge EOF hands work to the cleanup watcher; verified stopped result survives restart, and status preserves the digest and result. Spends one Codex turn. Does not test uncatchable SIGKILL. |
+| `acp-grok.mjs <model> [effort]` | Five jobs check README recall and digest, cold memory, a background wake, cancel during a command and confirmed model/effort. Prints whether the model waited or the bridge held the job. Requires a signed-in `grok` CLI and an available model id; Grok keeps its own login, and the probe never reads it. |
 | `acp-antigravity.mjs` | Completion with prompt usage and a digest, cold history reuse in a new process, default steer during a command, cancel, a background command's file and final reply, confirmed model selection and bridge-loss cleanup. Logs whether the model waited in the prompt or the bridge kept the turn open. Starts seven jobs. Requires a signed-in `agy` CLI and an available model id. |
 | `claude.mjs` | Catalog/readiness, invalid-model refusal, fresh usage/cost, cold history reuse in a new process without cost, unsupported reply then cancel, and read-only transcript presence. Requires `claude` installed and signed in; budget four Haiku turns. Writes native transcripts into the operator's `~/.claude/projects` for the temporary cwd. |
 | `effort.mjs <companion> [model]` | Invalid effort refused before delivery, lowest advertised level with selected/effective metadata, then cold follow-up omitting effort in a new process. Two trivial turns; Copilot skips unsupported cold follow-up and spends at most one. Refreshes companion readiness; not run as part of implementation. |
 | `bridge-client.mjs` | Shared stdio MCP client, owner attribution, bounded waits and durable-record reader; no standalone probe. |
 
 The probes use the selected host's state home, or `AGENT_COMPANION_HOME` when
-set. Their temporary workspaces remain available for inspection.
+set. The Grok smoke keeps its bridge state and workspace in one temporary folder and removes it after close; Grok's own session files for that folder stay under `~/.grok/sessions`. Other smoke workspaces remain available for inspection.
 
 The Claude probe refreshes parsed auth-status readiness and skips model work if
 Claude is not ready or login is unverified. Use an isolated `AGENT_COMPANION_HOME`
@@ -267,7 +288,8 @@ AGENT_COMPANION_HOST=claude node probes/smoke/acp-antigravity.mjs <available-mod
 AGENT_COMPANION_HOST=claude node probes/smoke/claude.mjs
 ```
 
-The effort probe obtains dynamic offered levels from the bridge's refusal hint;
+For Grok effort selection, run `node probes/smoke/acp-grok.mjs <model> <effort>`.
+The separate effort probe obtains dynamic offered levels from the bridge's refusal hint;
 static CLI enums come from the catalog. It fails before the valid send when no
 levels are advertised. Effective effort is required for Codex, OpenCode,
 Antigravity and Copilot; Claude remains unknown unless reported. Copilot and

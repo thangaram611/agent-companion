@@ -21,7 +21,7 @@ while both hosts already have native agent tools (Claude's `Agent`, Codex's
 | --- | --- | --- |
 | **Host** | The app the user talks to: Claude Code or Codex CLI. | — |
 | **Lead** | The user's conversation in a host, the one calling the tools. | the host's session id |
-| **Companion** | The coding agent that does the work: OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity or Claude Code. | `opencode`, `copilot`, `codex`, `antigravity`, `claude` |
+| **Companion** | The coding agent that does the work: OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity, Grok Build or Claude Code. | `opencode`, `copilot`, `codex`, `antigravity`, `grok`, `claude` |
 | **Default companion** | The companion `companion_send` uses when the lead names none (setup or `agent-companion defaults` saves it). | — |
 | **Thread** | One ongoing conversation with one companion in one directory, owned by one lead. A lead can run many threads at once, on different companions. | `th-` + 10 hex |
 | **Job** | One run of the companion on a thread: from a send that starts work to its result. A thread holds a sequence of jobs. | `job_id` |

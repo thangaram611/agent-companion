@@ -26,7 +26,7 @@ also see what an "inherit" resolves to before a job runs.
    subcommands go to the backlog (Next Backlog in `docs/MVP_TRACKER.md`).
    Claude's `/companion` keeps opening the Companions pane.
 4. **One shared settings file for both hosts.**
-5. **Defaults are applied in one place, routing, for all five companions.** This
+5. **Defaults are applied in one place, routing, for all six companions.** This
    included removing Antigravity's own read. The user approved that change
    during the November 17 pause, with unit and replay tests only.
 6. **Claude's Companions pane opens only when asked or in view.** This replaces
@@ -154,7 +154,7 @@ names the saved default.
 - Codex: `config/read` (global, or for a `cwd`), falling back to `model/list`'s
   default.
 - OpenCode: `/model/default` from a short-lived server.
-- Claude, Copilot and Antigravity: the last run's reported values from both
+- Claude, Copilot, Antigravity and Grok: the last run's reported values from both
   hosts' execution records, with their age. Claude's effort is shown as "not
   reported".
 - The CLI and the panel do the native reads. The catalog shows saved values and
@@ -163,8 +163,8 @@ names the saved default.
 **Validation when saving.** Codex checks the model and its levels against
 `model/list`. A model missing from the list (custom providers) is saved and
 marked unverified. OpenCode checks models and variants on a short-lived server.
-Claude gets a structural model check plus its static levels. Copilot and
-Antigravity are saved unverified, because only a session can tell. Every send
+Claude gets a structural model check plus its static levels. Copilot, Antigravity and
+Grok are saved unverified, because only a session can tell. Every send
 validates again.
 
 ## Steps

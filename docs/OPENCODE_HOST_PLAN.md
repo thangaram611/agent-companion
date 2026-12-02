@@ -6,8 +6,7 @@ OpenCode and Copilot CLI hosts are implemented. Antigravity hosting remains plan
 
 A lead in OpenCode uses the same six tools as a lead in Claude Code or Codex
 CLI: it starts threads on any companion, gets a thread id at once, and gets the
-result back without polling. With Copilot CLI and Antigravity after it, any of
-the five agents can lead and any can be the companion.
+result back without polling. Copilot CLI and Antigravity were the next planned hosts. Each host can send to any companion.
 
 ## Decisions (2026-11-23, the user)
 

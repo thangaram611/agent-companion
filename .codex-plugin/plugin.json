@@ -1,7 +1,7 @@
 {
   "name": "agent-companion",
   "version": "1.0.0",
-  "description": "Delegate from Codex CLI to OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity or Claude Code. Codex starts a thread with your task and an absolute repo or worktree path, follows up in that thread, and brings the result back to your conversation.",
+  "description": "Delegate from Codex CLI to OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity, Grok Build or Claude Code. Codex starts a thread with your task and an absolute repo or worktree path, follows up in that thread, and brings the result back to your conversation.",
   "author": {
     "name": "thangaram611",
     "email": "thangaram611@gmail.com",
@@ -14,6 +14,7 @@
     "opencode",
     "copilot",
     "antigravity",
+    "grok",
     "delegation",
     "mcp",
     "acp",
@@ -39,7 +40,7 @@
   "interface": {
     "displayName": "Agent Companion",
     "shortDescription": "Start companion threads and receive answers in Codex.",
-    "longDescription": "The Codex lead sends your task directly to OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity or Claude Code. A new thread takes an absolute repo or worktree path and returns its id at once. Follow up in that thread, send input while it runs, or keep working until the result arrives. The lead can also wait, read long answers in pages and cancel a job.",
+    "longDescription": "The Codex lead sends your task directly to OpenCode, GitHub Copilot CLI, Codex CLI, Google Antigravity, Grok Build or Claude Code. A new thread takes an absolute repo or worktree path and returns its id at once. Follow up in that thread, send input while it runs, or keep working until the result arrives. The lead can also wait, read long answers in pages and cancel a job.",
     "developerName": "thangaram611",
     "category": "Engineering",
     "capabilities": [

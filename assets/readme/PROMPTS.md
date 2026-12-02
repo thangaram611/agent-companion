@@ -18,10 +18,10 @@ labels, spelled exactly as given. Landscape, 16:9 or 2:1.
 
 Concept: "Your own conversation talks to any companion."
 One terminal window on the left labelled `Claude Code · Codex CLI` (the only
-text inside it), a rounded node in the middle labelled `agent-bridge`, five
+text inside it), a rounded node in the middle labelled `agent-bridge`, six
 identical companion nodes fanned out on the right labelled `Codex`,
-`OpenCode`, `Copilot`, `Antigravity`, `Claude Code`. One line from the
-terminal to agent-bridge, five lines from there to the companions. Title
+`OpenCode`, `Copilot`, `Antigravity`, `Grok Build`, `Claude Code`. One line from the
+terminal to agent-bridge, six lines from there to the companions. Title
 `Agent Companion` top-left. Nothing else.
 Style: solid navy terminal with a gray frame, teal-filled centre node,
 outlined companion nodes.
@@ -36,7 +36,7 @@ Left-to-right diagram of the shipped design, four boxes in this order:
 3. `Controller: one per job`, containing `process group` and
    `immutable result`
 4. `Cold companion runtime`, containing `Codex app-server`, `OpenCode server`,
-   `ACP: Antigravity, Copilot`, `Claude Code stream-json`
+   `ACP: Antigravity, Copilot, Grok Build`, `Claude Code stream-json`
 
 Arrows left to right between the boxes. One return arrow along the top from
 the controller back to the lead, labelled
@@ -57,6 +57,7 @@ Title `Companion capabilities`. Columns `Companion`, `Runtime`, `Follow-up`,
 | Google Antigravity | ACP | yes | yes | yes | yes | yes |
 | Claude Code | stream-json | yes | yes | yes | yes | yes |
 | GitHub Copilot CLI | ACP | yes | no | yes | yes | yes |
+| Grok Build | ACP | yes | no | yes | yes | yes |
 
 Keep this table in step with the capability table in README.md.
 Style: full gray grid, teal header row, teal `yes`, gray `no`.

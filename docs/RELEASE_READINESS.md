@@ -1,8 +1,8 @@
 # Release Readiness
 
-Last updated: 2026-11-24
+Last updated: 2026-12-02
 
-Release metadata is `1.0.0` in both plugin manifests and the private bridge
+Release metadata is `1.0.0` in the plugin manifests and the private bridge
 package. Readiness requires the gates below on the reviewed candidate commit;
 installed versions and a matching wire fixture do not establish live transport
 qualification. Product vocabulary and supported capabilities belong in
@@ -127,6 +127,13 @@ Antigravity companion:
   replay, model and effort after load, prompt usage and the selected permission
   policy. Access and terms boundaries are in [tracker item 8](MVP_TRACKER.md).
 
+Grok Build 1.0.98 was measured separately on 2026-12-02. The five recorded
+ACP sessions cover a shell command, effort, interrupt, signed-out refusal and
+a background wake. Model and effort are confirmed session options. Wake answers
+carry no prompt counters. The signed-in smoke also checks cold memory and
+verified process exit. [Recordings](../test/fixtures/acp/grok/) ·
+[Account terms and folder trust](MVP_TRACKER.md#grok-build)
+
 ## Release Gates
 
 Claude companion implementation and qualification are tracked separately:
@@ -134,7 +141,8 @@ Claude companion implementation and qualification are tracked separately:
 | Gate | Status | Evidence / next check |
 | --- | --- | --- |
 | Hermetic adapter and integration suite | Done | 503 tests green at `c8612ae` on Node 22 and 26, including the supervisor pid guard and the normalized-model default fix. |
-| Documentation | Done 2026-11-23 | The role templates are gone in 1.0.0. Both manifests and the README name all five companions and describe threads; `docs/THREAD_FEATURES.md` walks every shipped behaviour to its pinning test or the plan's by-design table. |
+| Documentation | Done 2026-11-23 | The role templates are gone in 1.0.0. The 1.0.0 manifests and README named the five companions shipped then and described threads; `docs/THREAD_FEATURES.md` walks every shipped behaviour to its pinning test or the plan's by-design table. |
+| Grok Build companion | Done 2026-12-02; installed-host run pending | Grok Build 1.0.98. The first static pin was accepted and re-verified. The four scripted live scenarios passed: command, cold follow-up, interrupt and background. The signed-in smoke passed on `grok-4.7` at effort `low`, in two runs because a probe assertion was fixed after the second step: recall with usage and digest, cold follow-up in a new process on the same history, a background wake with the turn kept open after `end_turn` and partial usage, interrupt during a command with the owned tree verified gone, and confirmed model and effort. Those first real turns also showed thinking chunks and text around a tool call arriving with no whitespace; both are handled and tested. Still to do: a send from an installed host plugin. [Commands](../probes/README.md#upgrade-check) |
 | Thread design on both hosts (1.0.0) | Done 2026-11-23 | `probes/direct-lead/live.mjs` scenarios on Claude Code 2.1.330 and Codex 0.171 (daemon mode), both idle hours, and installed-form runs on the operator's hosts; see the 1.0.0 record below. |
 | Live Claude companion smoke from Codex CLI | Done 2026-11-09 | [Report](../probes/host-qualification/claude-companion/REPORT-2026-11-09.md): installed branch plugin on codex-cli 0.167.0; send, relayed follow-up on the same history, refusal, interrupt verified gone. Codex does not forward the shell environment to the bridge, so model env knobs are inert there. |
 | Live Claude companion smoke from Claude Code | Done 2026-11-09 | Same report: nested Claude parent → Claude child, configured default model applied, follow-up relayed, TaskStop interrupt verified gone. |
