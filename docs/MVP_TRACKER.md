@@ -143,6 +143,13 @@ for the file's existence or a set `XAI_API_KEY`. Otherwise readiness is unknown
 because custom models work without sign-in. Without either sign-in or a custom
 model, a new session fails with `AUTH_REQUIRED`.
 
+A free grok.com login is rate limited. On 2026-12-02 the first model call of an
+installed-host job got HTTP 429 ("sending requests too quickly"). Grok sent the
+call again by itself (attempt 1 of 15) and the job finished. Its history keeps
+one `retry_state` row, which the result's work summary lists as a
+`rate_limited` error. That one read-only review used 497,313 tokens, 414,336
+of them cached input. What a job looks like once all 15 attempts fail is unmeasured.
+
 Read on 2026-12-02, xAI's consumer terms (updated 2026-10-27) prohibit sharing
 account credentials and are silent on third-party clients. Its acceptable use
 policy (effective 2026-08-14) prohibits unauthorized automated access. Grok's

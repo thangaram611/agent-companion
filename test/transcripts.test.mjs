@@ -697,6 +697,8 @@ test('Grok locates a resumed session and projects timed command, wake and unknow
   const event = (sessionUpdate, fields) => row('_x.ai/session/update', { sessionUpdate, ...fields });
   const rows = [
     text('user_message_chunk', 'old turn'), text('user_message_chunk', 'new turn'),
+    // Measured 2026-12-02 on a free grok.com login: a rate-limited model call is saved as one row, then the turn carries on.
+    event('retry_state', { type: 'retrying', attempt: 1, max_retries: 15, reason: 'API error (status 429 Too Many Requests): slow down', error_type: 'rate_limited' }),
     text('agent_thought_chunk', 'plan the read'), // Measured on grok-4.7: thinking is saved as its own rows.
     tool('tool_call', 'a', { title: 'run_terminal_command', rawInput: { command: 'echo ok', description: 'fixture' } }),
     tool('tool_call_update', 'a', { status: 'completed', rawOutput: { type: 'Bash', output: [111, 107, 10], exit_code: 0 } }),
@@ -727,6 +729,8 @@ test('Grok locates a resumed session and projects timed command, wake and unknow
   assert.deepEqual(current.filter(i => i.kind === 'user').map(i => i.text), ['new turn']);
   assert.deepEqual(current.filter(i => i.kind === 'preamble').map(i => i.text), ['<system-reminder>task finished</system-reminder>']);
   assert.deepEqual(current.filter(i => i.kind === 'reasoning').map(i => i.text), ['plan the read']);
+  assert.deepEqual(current.filter(i => i.kind === 'error').map(i => [i.error.type, i.error.message, Boolean(i.terminal)]),
+    [['rate_limited', 'API error (status 429 Too Many Requests): slow down', false]]);
   assert.deepEqual(current.filter(i => i.kind === 'assistant').map(i => i.text), ['interim', 'wake']);
   assert.deepEqual(current.filter(i => i.kind === 'command').map(i => [i.command, i.status, i.exitCode, i.output]),
     [['echo ok', 'completed', 0, 'ok\n'], ['sleep 2', 'completed', 0, 'done']]);
@@ -734,6 +738,8 @@ test('Grok locates a resumed session and projects timed command, wake and unknow
   assert.equal(current.filter(i => i.kind === 'turn_end').length, 2);
   appendFileSync(path, JSON.stringify(event('future_event', {})) + '\n');
   assert.equal(readTranscript(locator).counts.unrecognized, 1);
+  appendFileSync(path, JSON.stringify(event('retry_state', { type: 'unmeasured' })) + '\n');
+  assert.equal(readTranscript(locator).counts.unrecognized, 2, 'only the measured retry state is recognized');
 });
 
 test('Grok follow keeps prior command snapshots stable and emits native turn usage', async t => {
