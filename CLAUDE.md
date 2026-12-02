@@ -87,7 +87,10 @@ homes for it. Send acknowledgements expose the job, thread, companion,
 selected/effective model and effort, resolved permission mode and which wake is
 armed; effective effort is null unless the companion reports it. Status adds
 activity (thinking, responding, running a command or retrying for Claude)
-without retaining thinking content. The bridge delivers task text verbatim.
+without retaining thinking content. For a thread or job it also returns
+`transcript`, the companion's native history location (`kind` `jsonl` or
+`sqlite`, `path`, `session_id`), while the job runs and after; a file that is
+not there is reported as unavailable, never as a guessed path. The bridge delivers task text verbatim.
 
 **Capabilities are provider facts.** Codex uses app-server, OpenCode uses its
 2.x HTTP server, and Copilot, Antigravity and Grok use ACP. Claude Code uses its own `-p`

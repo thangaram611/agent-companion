@@ -117,7 +117,11 @@ All three tools check thread ownership.
   row each: `thread`, `title`, `companion`, `cwd`, `state`, `job_id`, `started_at`
   and `unread`. Running jobs sort first, then newest start time. The response
   also carries `default_companion`. Unread counts completed posts remaining at the read cursor.
-  A running job can include the latest 512 characters of partial text. Diagnostics add
+  A running job can include the latest 512 characters of partial text. With a thread or job id, status
+  returns `transcript`: `{ companion, kind, path, session_id }` for the companion's native history,
+  while the job runs and after it ends. `kind` is `jsonl` or `sqlite`; OpenCode keeps every session in
+  one database, so `session_id` selects the session. When the file is not there the field is
+  `{ available: false, reason }`, never a guessed path. The thread list carries no transcript. Diagnostics add
   cached readiness verdicts, blockers and next steps. For a job they include native
   references, stop evidence and the Codex contract verdict when applicable.
 - `companion_cancel` takes a thread or job id and stops the job. The thread remains

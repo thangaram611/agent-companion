@@ -71,7 +71,7 @@ If you asked for tests, check the commands and exit codes. Ask the lead to cance
 | --- | --- |
 | `companion_catalog` | Show companions, capabilities, defaults, last-checked readiness and installed versions. Some model lists need a live session. |
 | `companion_send` | Start a thread, follow up or send new text to running work. |
-| `companion_status` | List this lead's threads and completed posts remaining at the read cursor, or inspect a job. Diagnostics include cached readiness and native job evidence. |
+| `companion_status` | List this lead's threads and completed posts remaining at the read cursor, or inspect a job. For a thread or job it also returns `transcript`: where the companion's own history is, readable at any time. Diagnostics include cached readiness and native job evidence. |
 | `companion_wait` | Wait on a thread or job until an answer, a user message or the time limit. |
 | `companion_read` | Read a thread in order, in pages of 8,000 characters by default (up to 40,000). |
 | `companion_cancel` | Stop the job by thread or job id. |

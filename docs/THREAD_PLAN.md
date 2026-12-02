@@ -258,7 +258,7 @@ do not hold a turn open.
 | `companion_wait` | `thread` or `job_id`, `max_wait_sec` | The next news or the terminal state |
 | `companion_read` | `thread`; optional `after`, `offset`, `limit` | The thread's posts after `after`, long text paged, with a footer naming the range and the next offset |
 | `companion_cancel` | `thread` or `job_id` | The terminal state |
-| `companion_status` | optional `thread`, `job_id`, `diagnostics` | With no arguments: the caller's threads, each with companion, state, title and unread count |
+| `companion_status` | optional `thread`, `job_id`, `diagnostics` | With no arguments: the caller's threads, each with companion, state, title and unread count. With a thread or job: its state and, since 2026-12-02, the companion's transcript location |
 
 - A send with no `thread` starts a thread. A send with a `thread` whose companion
   is idle resumes it. A send to a running thread is an intervention: `mode` is

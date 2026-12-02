@@ -49,6 +49,12 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   turn ids.
   Fixture and local suite checks are separate from installed-host qualification.
 
+- Done — transcript location (2026-12-02): `companion_status` for a thread or job
+  returns `transcript` (`companion`, `kind`, `path`, `session_id`) for the
+  companion's native history, running or finished, or `available: false` with a
+  reason. The tool description says so in one line, because Copilot hides server
+  instructions. The digest, the controller and status share one lookup.
+
 - Grok Build 1.0.98 (2026-12-02) uses the shared ACP adapter. Cold load replays
   history and keeps model and effort. Queue is the default. Interrupt stops the
   active turn. A second prompt queues, so steer is unavailable.
@@ -257,20 +263,6 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
 
 ## Next Backlog
 
-- **Transcript location on `companion_status` (next after the Grok Build
-  companion, before 1.1.0; decided 2026-12-02).** For a thread or job,
-  `companion_status` returns `transcript: { companion, kind, path, session_id }`
-  for the companion's native history, while the job runs and after it ends.
-  `kind` is `jsonl` or `sqlite`: OpenCode keeps every session in one database,
-  so a path alone does not identify its session. A missing file is reported
-  with a reason, never a guessed path. No seventh tool, and the no-argument
-  thread list is unchanged. The status tool description gains one short line
-  saying the location is there and can be read at any time; it sits in the tool
-  description because Copilot hides server instructions. Today the path appears
-  only in a finished result's `meta.work_summary.transcript.path` and in the
-  digest text. Checks: a failing test first for a jsonl companion and for
-  OpenCode, for a running job, for a missing file, for another lead's thread
-  (`THREAD_NOT_YOURS`), and for the description in the host parity test.
 - **Host coverage.** OpenCode and Copilot CLI hosts are built. OpenCode registers
   MCP through its plugin and wakes the lead with a prompt. Copilot uses its
   notice extension to send the wake. [OpenCode host](OPENCODE_HOST_PLAN.md) · [Copilot host](COPILOT_HOST_PLAN.md)
