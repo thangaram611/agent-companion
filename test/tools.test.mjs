@@ -1,7 +1,7 @@
 import './sandbox-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { symlinkSync, realpathSync, readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
+import { symlinkSync, realpathSync, readFileSync, writeFileSync, mkdirSync, existsSync, statSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeCompanionDefaults, writeCompanionChecks } from '../lib/state.mjs';
 import { hookAnswer, wakeNotice, toolName } from '../bridge-server/delivery.mjs';
@@ -35,6 +35,8 @@ const scenarios = {
     for (const word of ['wake is null', 'armed', 'terminal result', 'companion_catalog']) assert.ok(init.instructions.includes(word));
     const listed = (await request('tools/list', {})).tools;
     assert.deepEqual(listed.map(t => t.name), ['catalog', 'send', 'read', 'wait', 'status', 'cancel'].map(action => 'companion_' + action));
+    // Copilot hides server instructions, so the tool description is where a lead learns this.
+    assert.match(listed.find(t => t.name === 'companion_status').description, /`transcript`.*any time/);
     assert.ok(!listed.some(t => Object.hasOwn(t.inputSchema.properties, 'target')));
     for (const action of ['wait', 'status', 'cancel']) {
       const { type, properties, additionalProperties, ...conditions } =
@@ -452,6 +454,35 @@ test('tool and hook excerpts preserve raw text, include read references and boun
     const text = hookAnswer(h.records, lead);
     assert.ok(text.endsWith(n === 4000 ? answer : [...answer].slice(0, 4000).join('') + `\n[… 1 more characters. mcp__plugin_agent-companion_agent-bridge__companion_read({ thread: "${thread}", after: "", offset: ${prefix + 4000} }) reads on.]`));
   }
+});
+
+test('status locates the companion transcript for a thread or job, running or finished, and says why when it cannot', async () => {
+  const h = fixture(), { thread, job_id } = await h.send();
+  h.controller.env.CLAUDE_CONFIG_DIR = join(h.dir, 'claude-config');
+  const missing = { available: false, reason: 'transcript_not_found' };
+  assert.deepEqual((await h.call('status', { job_id })).transcript, missing);
+  const folder = join(h.controller.env.CLAUDE_CONFIG_DIR, 'projects', 'encoded-cwd');
+  mkdirSync(folder, { recursive: true });
+  const path = join(folder, 'native-history.jsonl');
+  writeFileSync(path, '');
+  const located = { companion: 'claude', kind: 'jsonl', path, session_id: 'native-history' };
+  assert.deepEqual((await h.call('status', { job_id })).transcript, located, 'while the job runs');
+  await h.finish(job_id);
+  assert.deepEqual((await h.call('status', { thread })).transcript, located, 'after it ends');
+  assert.equal('transcript' in (await h.call('status')).threads[0], false, 'the thread list stays compact');
+  const other = await h.call('status', { job_id }, { session: 'session-b', agent: null });
+  assert.equal(other.code, 'THREAD_NOT_YOURS');
+  assert.equal('transcript' in other, false);
+  rmSync(path);
+  assert.deepEqual((await h.call('status', { job_id })).transcript, missing, 'a recorded path that is gone is not reported');
+});
+
+test('status locates an OpenCode transcript as its shared database plus the session id', async () => {
+  const h = fixture({ companion: 'opencode' });
+  const path = h.controller.env.OPENCODE_DB = join(h.dir, 'opencode.db');
+  writeFileSync(path, '');
+  const { job_id } = await h.send({ companion: 'opencode' });
+  assert.deepEqual((await h.call('status', { job_id })).transcript, { companion: 'opencode', kind: 'sqlite', path, session_id: 'native-history' });
 });
 
 test('status reports the available intervention modes before and after close', async () => {

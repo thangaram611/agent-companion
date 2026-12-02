@@ -8,7 +8,7 @@ import { ProcessSupervisor } from './process-supervisor.mjs';
 import { systemClock, bounded } from './clock.mjs';
 import { spawnCleanupWatcher, runCleanup } from './watcher.mjs';
 import { appendProviderError } from '../provider-error.mjs';
-import { locateTranscript, readTranscript } from '../../lib/transcripts.mjs';
+import { locateJobTranscript, readTranscript } from '../../lib/transcripts.mjs';
 import { snapshotWorktree, diffWorktrees } from '../../lib/worktree-snapshot.mjs';
 import { selectTurnItems, summarizeWork } from '../../lib/work-summary.mjs';
 
@@ -307,8 +307,7 @@ export class Controller {
   }
   _locate(a) {
     if (!a.record.transcript) {
-      try { a.record.transcript = locateTranscript({ companion: a.record.companion, historyId: a.record.historyId,
-        nativeRefs: a.record.nativeRefs, env: this.env }); }
+      try { a.record.transcript = locateJobTranscript(a.record, null, this.env); }
       catch { a.record.transcript = null; }
     }
   }

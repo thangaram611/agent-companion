@@ -12,6 +12,7 @@ import { Records, firstLine, isCompanionSession } from './controller/records.mjs
 import { createProviders } from './providers.mjs';
 import { logJob } from './validation.mjs';
 import { renderDigest } from '../lib/digest.mjs';
+import { locateJobTranscript } from '../lib/transcripts.mjs';
 import { invalid, validateFields, assertCwd, recordId, string, optionalString, number, boolean } from './validation.mjs';
 
 export function clampWaitSec(input) {
@@ -161,6 +162,14 @@ function handleCatalog(args, { env }) {
   });
 }
 
+// Where the companion's native history is. A path that is not there is never reported.
+function transcriptLocation(job, result, env) {
+  let found;
+  try { found = locateJobTranscript(job, result, env); } catch {}
+  return found && existsSync(found.path) ? { companion: found.companion, kind: found.kind, path: found.path, session_id: found.sessionId }
+    : { available: false, reason: 'transcript_not_found' };
+}
+
 function handleStatus({ job_id, diagnostics, lead }, active) {
   const project = (view) => {
     const { job: e, result: r, state } = view;
@@ -182,7 +191,7 @@ function handleStatus({ job_id, diagnostics, lead }, active) {
         stop_evidence: r?.stopEvidence ?? e.cleanup ?? null,
         ...(COMPANIONS[e.companion]?.runtime.adapterKind === 'app-server' && { contractStatus: getCodexContractStatus() }),
       }),
-      digest_uri: digestResourceUri(e.jobId), interventions: view.interventions };
+      digest_uri: digestResourceUri(e.jobId), transcript: transcriptLocation(e, r, active.env), interventions: view.interventions };
   };
   let response;
   if (job_id) {
@@ -373,7 +382,7 @@ export const tools = [
       return v;
     }, { description: 'Wait budget in seconds. Defaults to 480, capped at 1200, with a minimum wait of 1 second. Use status to poll.' }),
   }, { anyOf: reference }, handleWait),
-  tool('status', 'Inspect a thread or job. With neither reference, list this lead’s threads. Unread counts completed posts remaining at the read cursor.', {
+  tool('status', 'Inspect a thread or job. With neither reference, list this lead’s threads. Unread counts completed posts remaining at the read cursor. A thread or job returns `transcript`: where the companion’s native history is, readable at any time.', {
     thread: described(threadRef, threadRef.schema.description + ' Omit both IDs to list threads.'),
     job_id: described(job_id, job_id.schema.description + ' Omit both IDs to list threads.'),
     diagnostics: field('boolean', boolean, { description: 'Defaults to false. Include cached readiness verdicts, blockers and remedies. For a job, include native IDs, stop evidence and Codex protocol status when applicable.' }),
