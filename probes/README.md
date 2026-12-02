@@ -28,6 +28,43 @@ all writes. Acceptance reports the comparison against the previous pins, so
 rerun without `--accept` to verify exit 0. Codex keeps its existing pin and
 prints the generator command. For Copilot follow the ACP re-record procedure below.
 
+When the static surface changes, run a live pass for the changed CLI. Before a
+release, run all four. From the repository root:
+
+```sh
+node probes/upgrade-check/run.mjs --live
+node probes/upgrade-check/run.mjs --live codex
+```
+
+The default order is Claude, Codex, Copilot and OpenCode. Positional names select
+a subset. Each row gives the tool, scenario, pass/fail and elapsed milliseconds,
+including cleanup. Any failure exits nonzero.
+
+| Scenario | Required evidence |
+|---|---|
+| `command` | The real adapter drives the installed CLI. The loopback provider issues an advertised shell tool call for `echo fixture-ok`, receives its output on the matching tool result, and streams `fixture-done`. The adapter must complete with that answer and report token usage. |
+| `cold-follow-up` | After the first process is closed, a fresh adapter and process open the saved history ID. The first tool request must include the prior user prompt and assistant answer before the new prompt. The second command and answer must also complete. |
+| `interrupt` | The provider holds a model stream open. The adapter must interrupt the active turn and return an interrupted or cancelled outcome. The real process supervisor must verify the owned tree is gone after each scenario. |
+| `http-500` (OpenCode) | The provider returns HTTP 500. The adapter must observe failure or OpenCode scheduling a retry, at which point the probe interrupts it. Each OpenCode row lists the event types on the adapter's own `/api/event` stream. |
+
+The provider speaks Anthropic Messages to Claude, OpenAI Responses to Codex,
+and OpenAI Chat Completions to Copilot's offline BYOK and OpenCode's isolated
+OpenAI-compatible provider. All four use throwaway homes. OpenCode starts its
+own server on an ephemeral port. None of these scripted wires needs Ollama,
+a model download or sign-in. Antigravity has no custom provider and remains
+outside the scripted pass.
+
+Run the **Codex live pass outside a sandboxed agent**. On macOS the CLI applies
+its own Seatbelt profile when it executes the shell command. Nesting it inside
+an agent sandbox can fail at `sandbox_apply` even when the CLI returns a final
+answer and exits zero. All four passes also require permission to run `ps` for
+the supervisor's process census.
+
+These checks exercise the installed CLI and adapter. Model behaviour,
+provider-side validation and hosted authentication still require their own
+backend or signed-in qualification. The Ollama harnesses below remain available
+for model-backed checks.
+
 ## `acp-record/` — Copilot ACP record and replay
 
 `acp-record/record-copilot.mjs` drives the bridge's real `AcpAdapter` and process

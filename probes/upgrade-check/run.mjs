@@ -13,12 +13,12 @@ const groups = new Set();
 function kill(pid) {
   try { process.kill(-pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
 }
-async function probe(tool) {
+async function inHome(tool, proxyUrl, exercise) {
   const root = mkdtempSync(join(tmpdir(), 'ac-upgrade-'));
   try {
     const env = tool === 'antigravity'
       ? { PATH: process.env.PATH, HOME: join(root, 'home'), TMPDIR: join(root, 'tmp'), LANG: 'en_US.UTF-8' }
-      : companionEnv({ root, companion: tool, proxyUrl: 'http://127.0.0.1:9' });
+      : companionEnv({ root, companion: tool, proxyUrl });
     const cwd = join(root, 'work');
     for (const dir of [cwd, env.HOME, env.TMPDIR]) mkdirSync(dir, { recursive: true });
     const { binaryEnv, binaryNames } = COMPANIONS[tool];
@@ -27,6 +27,13 @@ async function probe(tool) {
       name.includes('/') ? [resolve(name)] : env.PATH.split(':').filter(Boolean).map(d => resolve(d, name)));
     const bin = candidates.find(file => { try { accessSync(file, constants.X_OK); return true; } catch { return false; } });
     if (!bin) throw new Error('Executable unavailable');
+    env[binaryEnv] = bin;
+    return await exercise({ tool, bin, env, cwd });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+function probe(tool) {
+  return inHome(tool, 'http://127.0.0.1:9', async ({ bin, env, cwd }) => {
     const worker = fork(new URL('./worker.mjs', import.meta.url), [tool, bin], { env: { ...env, PWD: cwd }, cwd,
       detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'], execArgv: [] });
     if (worker.pid) groups.add(worker.pid);
@@ -49,7 +56,7 @@ async function probe(tool) {
         else fail(new Error(result?.error || 'Worker exited ' + (signal || code)));
       });
     });
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  });
 }
 
 export async function run(selected, accept, live = probe, pins = join(import.meta.dirname, 'pins'), print = console.log) {
@@ -88,12 +95,16 @@ export async function run(selected, accept, live = probe, pins = join(import.met
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
-  const selected = [...new Set(args.filter(x => x !== '--accept'))];
-  if (selected.some(x => !tools.includes(x))) throw new Error('Expected ' + tools.join('|') + ' [--accept]');
-  let interrupted = false;
+  const live = args.includes('--live');
+  const available = live ? ['claude', 'codex', 'copilot', 'opencode'] : tools;
+  const selected = [...new Set(args.filter(x => x !== (live ? '--live' : '--accept')))];
+  if (selected.some(x => !available.includes(x))) throw new Error('Expected ' + available.join('|') + (live ? ' after --live' : ' [--accept]'));
+  const stop = new AbortController();
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
-    interrupted = true;
+    stop.abort();
     for (const pid of groups) kill(pid);
   });
-  process.exitCode = await run(selected.length ? selected : tools, args.includes('--accept')) || Number(interrupted);
+  const names = selected.length ? selected : available;
+  process.exitCode = live ? await (await import('./live.mjs')).runLive(names, inHome, stop.signal)
+    : await run(names, args.includes('--accept')) || Number(stop.signal.aborted);
 }
