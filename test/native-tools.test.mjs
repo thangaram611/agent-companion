@@ -87,10 +87,13 @@ await cleanupJob({ records, job: records.readJob(process.argv[3]), createSupervi
   await active.bridgeLost();
   assert.equal(records.readJob(lost.job_id).writer, 'watcher');
   await until(() => records.readResult(lost.job_id), 'cleanup watcher result');
+  // The watcher publishes the result before it releases the thread lock, and a
+  // wait inside that window is refused RECORD_BUSY by design. Its exit ends the window.
+  if (watcher.exitCode === null) await once(watcher, 'exit');
   const fresh = createBridgeController({ env, records, createSupervisor });
   await recoverController(fresh);
   const recovered = await callTool({ action: 'wait', job_id: lost.job_id }, { controller: fresh });
-  assert.equal(recovered.meta.cause, 'bridge_loss'); assert.equal(recovered.meta.stop_evidence.gone, true);
+  assert.equal(recovered.meta?.cause, 'bridge_loss', JSON.stringify(recovered)); assert.equal(recovered.meta.stop_evidence.gone, true);
   assert.equal(recovered.status, 'cancelled');
   const trace = readFileSync(env.CODEX_FAKE_TRACE, 'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(trace.filter((x) => x.method === 'turn/start').length, 3);
