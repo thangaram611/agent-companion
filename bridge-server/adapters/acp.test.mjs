@@ -1053,6 +1053,15 @@ test('Grok ends an ordinary prompt at once and allows a wake that starts just af
   assert.equal((await h.adapter.turn.terminal).text, 'interim\n\nwoke');
 });
 
+// Measured on grok-4.7: the narration before a tool call and the answer after it
+// arrive as separate chunks with no whitespace between them.
+test('Grok separates the text before a tool call from the answer after it', async t => {
+  const h = await scriptedGrok(t, [[message('I will read it.'), command('one'), completed('one'),
+    { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } }, message('DONE'), grokEnd]]);
+  await h.begin();
+  assert.equal((await h.adapter.turn.terminal).text, 'I will read it.\n\nDONE');
+});
+
 test('Grok isolates child sessions and holds the parent for a subagent wake', async t => {
   const sub = 'subagent-completed-sub';
   const child = (method, params) => ({ method, params: { ...params, sessionId: 'child' } });

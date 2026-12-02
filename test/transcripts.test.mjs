@@ -697,6 +697,7 @@ test('Grok locates a resumed session and projects timed command, wake and unknow
   const event = (sessionUpdate, fields) => row('_x.ai/session/update', { sessionUpdate, ...fields });
   const rows = [
     text('user_message_chunk', 'old turn'), text('user_message_chunk', 'new turn'),
+    text('agent_thought_chunk', 'plan the read'), // Measured on grok-4.7: thinking is saved as its own rows.
     tool('tool_call', 'a', { title: 'run_terminal_command', rawInput: { command: 'echo ok', description: 'fixture' } }),
     tool('tool_call_update', 'a', { status: 'completed', rawOutput: { type: 'Bash', output: [111, 107, 10], exit_code: 0 } }),
     tool('tool_call', 'b', { title: 'ask_user_question', rawInput: { questions: [] } }),
@@ -725,6 +726,7 @@ test('Grok locates a resumed session and projects timed command, wake and unknow
   const current = selectTurnItems(items, { companion: 'grok', startedAt: rows[1].timestamp_us / 1000 });
   assert.deepEqual(current.filter(i => i.kind === 'user').map(i => i.text), ['new turn']);
   assert.deepEqual(current.filter(i => i.kind === 'preamble').map(i => i.text), ['<system-reminder>task finished</system-reminder>']);
+  assert.deepEqual(current.filter(i => i.kind === 'reasoning').map(i => i.text), ['plan the read']);
   assert.deepEqual(current.filter(i => i.kind === 'assistant').map(i => i.text), ['interim', 'wake']);
   assert.deepEqual(current.filter(i => i.kind === 'command').map(i => [i.command, i.status, i.exitCode, i.output]),
     [['echo ok', 'completed', 0, 'ok\n'], ['sleep 2', 'completed', 0, 'done']]);
