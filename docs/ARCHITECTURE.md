@@ -578,7 +578,8 @@ provider tree, the controller takes the end snapshot and reads the native transc
 It records a locator after acknowledgement, retrying at terminal if none was found.
 Terminal envelopes expose the immutable result's `workSummary` as `meta.work_summary` with empty collections and null values omitted,
 including after hook delivery. Commands (20), deduplicated
-edits (50), errors (20) and diff files (50) have omitted counts. Binary diff entries
+edits (50), errors (20) and diff files (50) have omitted counts. Each command is cut to 200
+characters as a whole, so a heredoc cannot fill the lead's context; the native transcript keeps the full text. Binary diff entries
 have `binary: true` and null line counts. The diff includes changes by any writer
 between snapshots and excludes ignored files. Read/snapshot failures produce
 unavailable sections. Unverified cleanup produces no end snapshot. The bridge-loss
