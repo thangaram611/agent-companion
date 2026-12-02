@@ -128,15 +128,15 @@ export async function recordCopilot({ selected = SCENARIOS, outputDir = defaultO
     ...(source.NODE_TEST_CONTEXT ? { NODE_TEST_CONTEXT: source.NODE_TEST_CONTEXT } : {}) };
   const saved = [];
   try {
-    const { companionEnv, checkOllama } = await import('../free-backends/run.mjs');
-    await (check || checkOllama)({ signal });
+    const { companionEnv, checkOllama, ollamaOrigin } = await import('../free-backends/run.mjs');
+    await (check || checkOllama)({ signal, source });
     const { AcpAdapter } = await import('../../bridge-server/adapters/acp.mjs');
     const { ProcessSupervisor } = await import('../../bridge-server/controller/process-supervisor.mjs');
     const { getCompanionById } = await import('../../lib/companion-registry.mjs');
     for (const scenario of selected) {
       signal?.throwIfAborted();
       const scenarioRoot = join(root, scenario);
-      const env = companionEnv({ root: scenarioRoot, companion: 'copilot', proxyUrl: 'http://127.0.0.1:11434', source });
+      const env = companionEnv({ root: scenarioRoot, companion: 'copilot', proxyUrl: ollamaOrigin(source), source });
       if (scenario === 'signed-out') for (const key of byokKeys) delete env[key];
       const cwd = join(scenarioRoot, 'work');
       env.AGENT_RUNTIME_DIR = join(scenarioRoot, 'runtime');

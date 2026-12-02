@@ -12,6 +12,10 @@ export const companions = ['codex', 'claude', 'copilot', 'opencode'];
 const localModel = 'gpt-oss:20b';
 const instructions = 'brew install ollama\nOLLAMA_CONTEXT_LENGTH=32768 ollama serve\nollama pull gpt-oss:20b';
 
+// The ollama CLI's own variable (host:port), so a private server such as
+// probes/copilot-host/private-ollama.py can stand in for the one on 11434.
+export const ollamaOrigin = (source = process.env) => `http://${source.OLLAMA_HOST || '127.0.0.1:11434'}`;
+
 export function companionEnv({ root, companion, proxyUrl, source = process.env }) {
   if (!companions.includes(companion)) throw new Error(`Unsupported free-backend companion: ${companion}`);
   const home = join(root, companion, 'home');
@@ -33,10 +37,10 @@ export function companionEnv({ root, companion, proxyUrl, source = process.env }
   return env;
 }
 
-export async function checkOllama({ signal, fetchImpl = fetch } = {}) {
+export async function checkOllama({ signal, fetchImpl = fetch, source = process.env } = {}) {
   let response;
   try {
-    response = await fetchImpl('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]) });
+    response = await fetchImpl(`${ollamaOrigin(source)}/api/tags`, { signal: AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]) });
     if (!response.ok) throw new Error('unreachable');
   } catch (err) {
     signal?.throwIfAborted();
@@ -62,14 +66,14 @@ function prepare({ root, companion, env, proxyUrl }) {
 export async function runFreeBackends({ selected = companions, source = process.env, signal, report = console.log } = {},
   { check = checkOllama, proxyStart = startProxy, bridgeStart = startBridge, probe = runEffortProbe } = {}) {
   if (!selected.length || selected.some(companion => !companions.includes(companion))) throw new Error(`Usage: node probes/free-backends/run.mjs [${companions.join('|')} ...]`);
-  await check({ signal });
+  await check({ signal, source });
   signal?.throwIfAborted();
   const root = mkdtempSync(join(tmpdir(), 'agentco-free-'));
   report(`Artifacts: ${root}`);
   report('Requires Ollama context >= 32768; the active context setting is not detectable by this harness.');
   const logFile = join(root, 'wire.jsonl');
   writeFileSync(logFile, '', { mode: 0o600 });
-  const proxy = await proxyStart({ logFile });
+  const proxy = await proxyStart({ logFile, upstream: ollamaOrigin(source) });
   try {
     for (const companion of selected) {
       signal?.throwIfAborted();

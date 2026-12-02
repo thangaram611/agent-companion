@@ -61,6 +61,9 @@ recorder reuses `free-backends/run.mjs`'s `checkOllama` and `companionEnv`: loca
 Ollama at `http://127.0.0.1:11434`, model `gpt-oss:20b`, and **$0 provider cost**.
 It checks the pulled model but cannot detect the running server's context size;
 start it with at least 32768 as above. It never starts or stops Ollama.
+When a service already holds 11434 with a smaller context, run
+`python3 probes/copilot-host/private-ollama.py` and set `OLLAMA_HOST=127.0.0.1:11435`
+for this recorder or the free-backend runner.
 
 Every scenario has a disposable HOME, workspace, tmp, companion homes, XDG roots
 and bridge state. Only PATH and the binary override come from the operator;

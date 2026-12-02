@@ -11,16 +11,14 @@ import { usedEvents, usedOperations } from './used.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('recorded Copilot replies gain exactly allow_all=auto; setup notifications also differ', () => {
+// The replay fixtures and the pin are recorded separately; both must describe the same Copilot.
+test('the recorded Copilot fixture opens with the handshake the pin accepts', () => {
   const frames = read('../../test/fixtures/acp/copilot/turn-command.jsonl').trim().split('\n').map(line => JSON.parse(line).frame).filter(Boolean);
   const init = frames.find(f => f.id === 1 && f.result).result;
   const end = frames.findIndex(f => f.id === 2 && f.result);
-  const before = acpSurface(init, frames[end].result, frames.slice(0, end).filter(f => f.method === 'session/update').map(f => f.params.update.sessionUpdate));
-  const { initialize, sessionNew, unsolicited } = JSON.parse(read('./fixtures/copilot-1.0.118.json'));
-  const after = acpSurface(initialize, sessionNew, unsolicited.map(u => u.update));
-  assert.deepEqual(compare(before, after), { changed: [], removed: ['updates "available_commands_update"'],
-    added: ['configOptions.allow_all.values "auto"', 'updates "config_option_update"'] });
-  assert.equal(after.configOptions.model.values, undefined);
+  const recorded = acpSurface(init, frames[end].result, frames.slice(0, end).filter(f => f.method === 'session/update').map(f => f.params.update.sessionUpdate));
+  assert.deepEqual(compare(JSON.parse(read('./pins/copilot.json')).surface, recorded), { removed: [], changed: [], added: [] });
+  assert.equal(recorded.configOptions.model.values, undefined);
   assert.match(acpSurface(init, null).sessionOptions, /unprobed/);
 });
 
