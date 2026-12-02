@@ -10,6 +10,24 @@ Smoke jobs use temporary workspaces but write live job records in `jobs/` and ru
 rollouts. These are not read-only checks. The `free-backends/` runner below keeps
 all companion homes, workspaces and bridge state in its own temporary directory.
 
+## Upgrade check
+
+After any CLI upgrade run `node probes/upgrade-check/run.mjs`. The five probes
+run in parallel in throwaway homes. Each row shows the tool, pinned version,
+installed version, verdict and elapsed milliseconds. A version bump alone passes.
+Antigravity is partial because signed-out ACP exposes only initialization.
+Copilot also opens a session using offline BYOK. OpenCode starts a private
+server on an ephemeral port and reads its fresh database; its operations and
+events are filed under `used` (what the adapter reads) or `other`. Claude runs the
+adapter argv against a loopback Messages stub. Codex generates its schema.
+
+Review removed and changed entries first, then additions. Use
+`node probes/upgrade-check/run.mjs copilot --accept` to accept a selected
+surface, or omit the tool names to select all five. A failed probe prevents
+all writes. Acceptance reports the comparison against the previous pins, so
+rerun without `--accept` to verify exit 0. Codex keeps its existing pin and
+prints the generator command. For Copilot follow the ACP re-record procedure below.
+
 ## `acp-record/` — Copilot ACP record and replay
 
 `acp-record/record-copilot.mjs` drives the bridge's real `AcpAdapter` and process

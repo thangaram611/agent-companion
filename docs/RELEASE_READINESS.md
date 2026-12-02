@@ -32,6 +32,9 @@ not establish release qualification.
 | GitHub Copilot CLI | 1.0.114 | `copilot --version` |
 | Antigravity CLI | 1.5.15 | `agy --version` |
 
+After a companion CLI upgrade, run the [maintainer upgrade check](../probes/README.md#upgrade-check)
+first; it compares each installed CLI's wire surface with the accepted pin.
+
 Claude Code plugins:
 
 - The plugin registers the bridge at plugin scope and its hooks identify the

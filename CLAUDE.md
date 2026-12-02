@@ -19,7 +19,10 @@ README asset regeneration. Discover tests from the repo root: directory allowlis
 can omit cross-cutting guards in `test/`. CI's command is in
 `.github/workflows/ci.yml`.
 
-Regenerate the pinned codex wire contract (the only sanctioned way that fixture changes; the
+After any companion CLI upgrade, run `node probes/upgrade-check/run.mjs` first.
+Review the classified changes before accepting pins. See [upgrade check](probes/README.md#upgrade-check).
+
+For Codex, regenerate the pinned codex wire contract (the only sanctioned way that fixture changes; the
 generator prints what moved, classified — read the `ROUTING MOVED` block first, a moved thread
 id is a live misrouting bug). The fixture's `codexVersion` is provenance, not a gate: after a
 codex upgrade the drift test and the adapter's advisory probe compare the live schema, so a

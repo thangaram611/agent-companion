@@ -1,0 +1,48 @@
+{
+  "surface": {
+    "agentCapabilities": {
+      "_meta": {
+        "antigravity": {
+          "systemPrompt": {
+            "append": true
+          },
+          "tier": true
+        }
+      },
+      "auth": {
+        "logout": {}
+      },
+      "loadSession": true,
+      "load_session": true,
+      "promptCapabilities": {
+        "audio": false,
+        "embeddedContext": true,
+        "image": true
+      },
+      "sessionCapabilities": {
+        "additionalDirectories": {},
+        "close": {},
+        "list": {},
+        "load": {},
+        "resume": {}
+      },
+      "session_capabilities": {
+        "additionalDirectories": {},
+        "close": {},
+        "list": {},
+        "load": {},
+        "resume": {}
+      }
+    },
+    "authMethods": [
+      "agent-platform",
+      "gemini-api-key",
+      "oauth-business",
+      "oauth-personal"
+    ],
+    "protocolVersion": 1,
+    "sessionOptions": "unprobed (requires sign-in)"
+  },
+  "tool": "antigravity",
+  "version": "1.5.21"
+}

@@ -1,0 +1,72 @@
+{
+  "surface": {
+    "agentCapabilities": {
+      "auth": {
+        "logout": {}
+      },
+      "loadSession": true,
+      "mcpCapabilities": {
+        "http": true,
+        "sse": true
+      },
+      "promptCapabilities": {
+        "audio": false,
+        "embeddedContext": true,
+        "image": true
+      },
+      "sessionCapabilities": {
+        "close": {},
+        "list": {}
+      }
+    },
+    "authMethods": [
+      "copilot-login"
+    ],
+    "configOptions": {
+      "allow_all": {
+        "category": "permissions",
+        "type": "select",
+        "values": [
+          "auto",
+          "off",
+          "on"
+        ]
+      },
+      "mode": {
+        "category": "mode",
+        "type": "select",
+        "values": [
+          "https://agentclientprotocol.com/protocol/session-modes#agent",
+          "https://agentclientprotocol.com/protocol/session-modes#autopilot",
+          "https://agentclientprotocol.com/protocol/session-modes#plan"
+        ]
+      },
+      "model": {
+        "category": "model",
+        "type": "select"
+      },
+      "reasoning_effort": {
+        "category": "thought_level",
+        "type": "select",
+        "values": [
+          "high",
+          "low",
+          "max",
+          "medium",
+          "xhigh"
+        ]
+      }
+    },
+    "modes": [
+      "https://agentclientprotocol.com/protocol/session-modes#agent",
+      "https://agentclientprotocol.com/protocol/session-modes#autopilot",
+      "https://agentclientprotocol.com/protocol/session-modes#plan"
+    ],
+    "protocolVersion": 1,
+    "updates": [
+      "config_option_update"
+    ]
+  },
+  "tool": "copilot",
+  "version": "1.0.118"
+}

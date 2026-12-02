@@ -1,0 +1,119 @@
+{
+  "initialize": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+      "auth": {
+        "logout": {}
+      },
+      "loadSession": true,
+      "mcpCapabilities": {
+        "http": true,
+        "sse": true
+      },
+      "promptCapabilities": {
+        "image": true,
+        "audio": false,
+        "embeddedContext": true
+      },
+      "sessionCapabilities": {
+        "close": {},
+        "list": {}
+      }
+    },
+    "authMethods": [
+      {
+        "id": "copilot-login"
+      }
+    ]
+  },
+  "sessionNew": {
+    "configOptions": [
+      {
+        "id": "mode",
+        "type": "select",
+        "category": "mode",
+        "options": [
+          {
+            "value": "https://agentclientprotocol.com/protocol/session-modes#agent"
+          },
+          {
+            "value": "https://agentclientprotocol.com/protocol/session-modes#plan"
+          },
+          {
+            "value": "https://agentclientprotocol.com/protocol/session-modes#autopilot"
+          }
+        ]
+      },
+      {
+        "id": "model",
+        "type": "select",
+        "category": "model",
+        "options": [
+          {
+            "value": "auto"
+          },
+          {
+            "value": "gpt-oss:20b"
+          }
+        ]
+      },
+      {
+        "id": "reasoning_effort",
+        "type": "select",
+        "category": "thought_level",
+        "options": [
+          {
+            "value": "low"
+          },
+          {
+            "value": "medium"
+          },
+          {
+            "value": "high"
+          },
+          {
+            "value": "xhigh"
+          },
+          {
+            "value": "max"
+          }
+        ]
+      },
+      {
+        "id": "allow_all",
+        "type": "select",
+        "category": "permissions",
+        "options": [
+          {
+            "value": "off"
+          },
+          {
+            "value": "auto"
+          },
+          {
+            "value": "on"
+          }
+        ]
+      }
+    ],
+    "modes": {
+      "availableModes": [
+        {
+          "id": "https://agentclientprotocol.com/protocol/session-modes#agent"
+        },
+        {
+          "id": "https://agentclientprotocol.com/protocol/session-modes#plan"
+        },
+        {
+          "id": "https://agentclientprotocol.com/protocol/session-modes#autopilot"
+        }
+      ]
+    }
+  },
+  "unsolicited": [
+    {
+      "method": "session/update",
+      "update": "config_option_update"
+    }
+  ]
+}
