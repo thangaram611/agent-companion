@@ -106,6 +106,14 @@ for (const [scenario, host, reports, id, reason] of [
   });
 }
 
+test('without hosts the rule keeps its sign-in preference and names no host', () => {
+  const copilot = companion('copilot', true), claude = companion('claude', true, { authenticated: true });
+  assert.deepEqual(planOnboard({ options: parseArgs(['--yes']), companions: { copilot, claude } }).recommendation,
+    { id: 'claude', reason: 'Claude Code: ready and signed in' });
+  assert.deepEqual(planOnboard({ options: parseArgs(['--yes']), companions: { copilot } }).recommendation,
+    { id: 'copilot', reason: 'Copilot: ready, but sign-in is unverified' });
+});
+
 test('planOnboard: auto with none ready under --yes errors', () => {
   const companions = { opencode: companion('opencode', false), copilot: companion('copilot', false) };
   const plan = planOnboard({ options: parseArgs(['--companion', 'auto', '--yes']), companions });
@@ -141,7 +149,7 @@ function run(args, env = {}, files = {}, script = SCRIPT) {
         AGENT_RUNTIME_DIR: join(home, 'runtime'), PATH: '/usr/bin:/bin',
         NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT,
         OPENCODE_BIN: '/missing-opencode', COPILOT_BIN: '/missing-copilot',
-        CODEX_BIN: '/missing-codex', ANTIGRAVITY_BIN: '/missing-antigravity', CLAUDE_BIN: '/missing-claude', ...env,
+        GROK_BIN: '/missing-grok', CODEX_BIN: '/missing-codex', ANTIGRAVITY_BIN: '/missing-antigravity', CLAUDE_BIN: '/missing-claude', ...env,
       },
     });
     const stored = Object.fromEntries(Object.keys(files).map(name => [

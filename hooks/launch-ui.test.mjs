@@ -132,26 +132,34 @@ for (const [command, script] of [['setup', 'onboard'], ['doctor', 'doctor']]) {
   });
 }
 
-function setupFixture(t, ready) {
+function setupFixture(t, ready, plugins = {}) {
   const f = fixture(t);
   const bins = {};
   for (const { id, binaryEnv } of Object.values(COMPANIONS)) {
     const bin = path.join(f.dir, id);
     bins[binaryEnv] = bin;
-    if (ready.includes(id)) writeFileSync(bin, '#!/bin/sh\necho fixture\n', { mode: 0o700 });
+    if (ready.includes(id)) writeFileSync(bin, `#!/bin/sh
+if [ "$*" = "plugin list --json" ]; then
+  echo '${id}' >> "$HOME/lists"
+  echo '${JSON.stringify(plugins[id] ?? (id === 'codex' ? { installed: [] } : []))}'
+else
+  echo fixture
+fi
+`, { mode: 0o700 });
   }
   const config = path.join(f.dir, 'config');
   mkdirSync(config);
   return {
+    dir: f.dir,
     settings: path.join(config, 'settings.json'),
     checks: path.join(config, 'companion-checks.json'),
-    run: (...args) => f.run({ ...bins, PATH: '/usr/bin:/bin', AGENT_COMPANION_NODE: process.execPath,
+    run: (...args) => f.run({ ...bins, PATH: f.dir + ':/usr/bin:/bin', AGENT_COMPANION_NODE: process.execPath,
       AGENT_COMPANION_HOME: config }, ['setup', ...args], path.join(HERE, 'launch-ui.sh')),
   };
 }
 
 for (const [name, ready, args, chosen] of [
-  ['--yes saves the recommendation', ['codex', 'copilot'], ['--yes'], 'copilot'],
+  ['--yes saves the recommendation', ['codex', 'copilot'], ['--yes'], 'codex'],
   ['saves an explicit choice', ['codex', 'copilot'], ['--companion', 'codex'], 'codex'],
   ['saves the only ready companion', ['codex'], [], 'codex'],
 ]) {
@@ -159,10 +167,44 @@ for (const [name, ready, args, chosen] of [
     const f = setupFixture(t, ready);
     const r = f.run(...args);
     assert.equal(r.status, 0, r.stderr);
-    if (args.includes('--yes')) assert.match(r.stdout, /Recommended: Copilot:/);
+    if (args.includes('--yes')) assert.match(r.stdout, /Recommended: Codex: ready and signed in/);
     assert.ok(existsSync(f.settings), 'missing settings.json');
     assert.equal(JSON.parse(readFileSync(f.settings)).companion, chosen);
     assert.ok(r.stdout.includes(`[OK] wrote default companion: ${chosen}`));
+  });
+}
+
+for (const [name, plugins, clone, args, hosts, id, reason] of [
+  ['Copilot plugin', { copilot: [{ name: 'agent-companion', marketplace: 'agent-companion' }] }, false, [],
+    ['copilot'], 'codex', 'Codex: ready, signed in, and a different product from GitHub Copilot CLI'],
+  ['Claude clone and Codex plugin', { codex: { installed: [{ pluginId: 'agent-companion@agent-companion', installed: true }] } },
+    true, [], ['claude', 'codex'], 'copilot', 'Copilot: ready and a different product from Claude Code and Codex, but sign-in is unverified'],
+  ['no detected hosts', {}, false, [], [], 'codex', 'Codex: ready and signed in'],
+  ['explicit both', {}, false, ['--host', 'both'], 'both', 'copilot',
+    'Copilot: ready and a different product from Claude Code and Codex, but sign-in is unverified'],
+]) {
+  test(`setup recommendation with ${name}`, t => {
+    const f = setupFixture(t, ['codex', 'copilot'], plugins);
+    const state = path.join(f.dir, '.claude', 'agent-companion');
+    mkdirSync(path.join(state, 'runtime'), { recursive: true });
+    if (clone) writeFileSync(path.join(state, '.host'), 'claude\n');
+    for (const flags of [['--plan'], []]) {
+      const log = path.join(f.dir, 'lists');
+      rmSync(log, { force: true });
+      const r = f.run('--yes', '--json', ...flags, ...args);
+      assert.equal(r.status, 0, r.stderr);
+      const out = JSON.parse(r.stdout);
+      assert.deepEqual((out.plan ?? out).recommendation, { id, reason });
+      if (args.length) {
+        assert.equal(out.host, out.plan ? undefined : hosts);
+        assert.equal(out.hosts, undefined);
+      } else {
+        assert.deepEqual(out.hosts, hosts);
+        assert.equal(out.host, undefined);
+      }
+      const lists = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').sort() : [];
+      assert.deepEqual(lists, args.length ? [] : ['codex', 'copilot']);
+    }
   });
 }
 

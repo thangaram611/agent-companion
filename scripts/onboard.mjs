@@ -36,6 +36,7 @@ import { writeDefaultCompanion, readDefaultCompanion, writeCompanionChecks,
 import { loadSettings, readSettings, settingsPath } from '../lib/settings.mjs';
 import { Controller } from '../bridge-server/controller/controller.mjs';
 import { createProviders } from '../bridge-server/providers.mjs';
+import { inspectHosts, hostInUse } from '../lib/doctor.mjs';
 import { HOSTS } from '../lib/hosts/index.mjs';
 import { Records } from '../bridge-server/controller/records.mjs';
 const VALID_HOSTS = new Set([...Object.keys(HOSTS), 'both', 'all']);
@@ -43,7 +44,6 @@ const VALID_COMPANION_OPTS = new Set([...COMPANION_IDS, 'auto', 'none']);
 
 export function parseArgs(argv) {
   const opts = {
-    host: 'both',
     companion: undefined,
     setDefault: false,
     yes: false,
@@ -76,17 +76,20 @@ export function parseArgs(argv) {
 
 export function recommendCompanion(host, companions) {
   const hosts = host === 'both' ? [HOSTS.claude.id, HOSTS.codex.id]
-    : host === 'all' ? Object.keys(HOSTS) : [host];
+    : host === 'all' ? Object.keys(HOSTS) : Array.isArray(host) ? host : [host];
   const ready = RECOMMENDATION_ORDER.filter(id => companions[id]?.ready);
   if (!ready.length) return null;
   const different = ready.filter(id => !hosts.includes(id));
   const verified = different.find(id => companions[id].authenticated === true && !getCompanionById(id).auth.presenceOnly);
   const id = verified ?? different[0] ?? ready[0];
   const name = getCompanionById(id).shortName;
+  // No host with the plugin was found: there is no product to differ from.
+  if (!hosts.length) return { id, reason: verified ? `${name}: ready and signed in` : `${name}: ready, but sign-in is unverified` };
   const hostName = host === 'all' ? 'the selected hosts' : hosts.map(h => HOSTS[h].displayName).join(' and ');
   if (verified) return { id, reason: `${name}: ready, signed in, and a different product from ${hostName}` };
   if (different.length) return { id, reason: `${name}: ready and a different product from ${hostName}, but sign-in is unverified` };
-  return { id, reason: `${name}: ready, but all ready companions are host products` };
+  const reason = `${name}: ready, but all ready companions are host products`;
+  return { id, reason: Array.isArray(host) ? `${reason} (${hostName})` : reason };
 }
 
 // Pure planner: given parsed options + inspected companion readiness, decide the
@@ -135,7 +138,7 @@ export function planOnboard({ options, companions, configuration }) {
 
   // t is 'auto' or undefined → choose by readiness.
   const readyIds = Object.values(companions).filter((r) => r.ready).map((r) => r.id);
-  const recommendation = recommendCompanion(options.host ?? 'both', companions);
+  const recommendation = recommendCompanion(options.host ?? options.hosts ?? [], companions);
   if (recommendation && (readyIds.length === 1 || options.yes)) {
     const chosen = planOnboard({ options: { ...options, companion: recommendation.id }, companions, configuration });
     return { ...chosen, autoSelected: true, recommendation };
@@ -227,7 +230,7 @@ async function main() {
 
   if (options.help) { console.log(HELP); process.exit(0); }
   if (options.unknown) { console.error(`[FAIL] unknown argument: ${options.unknown}`); process.exit(2); }
-  if (!VALID_HOSTS.has(options.host)) { console.error(`[FAIL] --host must be ${[...VALID_HOSTS].join('|')} (got ${options.host})`); process.exit(2); }
+  if (Object.hasOwn(options, 'host') && !VALID_HOSTS.has(options.host)) { console.error(`[FAIL] --host must be ${[...VALID_HOSTS].join('|')} (got ${options.host})`); process.exit(2); }
   if (options.plan && options.smoke) {
     console.error('[FAIL] --plan cannot be combined with --smoke.'); process.exit(2);
   }
@@ -244,6 +247,11 @@ async function main() {
   const configuration = inspectConfiguration(defaultCompanion, companions);
   if (hostOnlyPreview && COMPANION_IDS.has(defaultCompanion.companion)) {
     configuration.defaultModel = readDefaultModel(defaultCompanion.companion, env, console.warn, settings);
+  }
+  // Only a run that selects for the person needs the hosts in use; each
+  // host's plugin list is one more process.
+  if (options.host === undefined && !options.listCompanions && (!options.companion || options.companion === 'auto')) {
+    options.hosts = Object.entries(inspectHosts(env, run)).filter(([, facts]) => hostInUse(facts)).map(([id]) => id);
   }
   let plan = planOnboard({ options, companions, configuration });
   const { recommendation } = plan;
@@ -271,7 +279,7 @@ async function main() {
     }
     if (plan.kind === 'error') console.error(`[FAIL] ${plan.code}: ${plan.message}`);
     const ok = plan.kind !== 'error' && plan.kind !== 'ask' && (plan.kind !== 'chosen' || plan.ready || options.noCompanionCheck);
-    if (options.json) console.log(JSON.stringify({ ok, plan, model: plan.model ?? { requested: options.model ?? null, action: 'none', current: null, source: 'unset' }, configuration, companions }, null, 2));
+    if (options.json) console.log(JSON.stringify({ ok, hosts: options.hosts, plan, model: plan.model ?? { requested: options.model ?? null, action: 'none', current: null, source: 'unset' }, configuration, companions }, null, 2));
     else {
       console.log(`Current companion: ${configuration.summary}`);
       console.log(`Plan: ${plan.kind === 'chosen' ? `${plan.writeDefault ? 'set default to' : 'check'} ${plan.id}; ${modelIntent(plan.model)}` : plan.message || 'preserve configuration'}`);
@@ -310,12 +318,12 @@ async function main() {
 
   if (plan.kind === 'host-only' || plan.kind === 'preserved') {
     const msg = `configuration preserved; companion: ${configuration.summary}.`;
-    if (options.json) console.log(JSON.stringify({ ok: true, host: options.host, companion: null, recommendation, wroteDefault: false,
+    if (options.json) console.log(JSON.stringify({ ok: true, host: options.host, hosts: options.hosts, companion: null, recommendation, wroteDefault: false,
       model: plan.model, configuration, note: msg }, null, 2));
     else {
       const showChoices = plan.kind === 'preserved' && defaultCompanion.source === 'config';
       if (showChoices) {
-        const suggested = recommendCompanion(options.host, companions);
+        const suggested = recommendCompanion(options.host ?? options.hosts, companions);
         for (const report of Object.values(companions)) printCompanionReport(report, suggested);
       }
       console.log(`[OK] ${msg}`);
@@ -362,7 +370,7 @@ async function main() {
   const model = { ...plan.model, current: defaultModel.model, source: defaultModel.source };
   report.defaultModel = defaultModel;
   if (options.json) {
-    console.log(JSON.stringify({ ok: report.ready && smoke?.passed !== false, host: options.host, companion: id, recommendation, wroteDefault: wrote, model, autoSelected: !!plan.autoSelected, configuration: current, report, smoke }, null, 2));
+    console.log(JSON.stringify({ ok: report.ready && smoke?.passed !== false, host: options.host, hosts: options.hosts, companion: id, recommendation, wroteDefault: wrote, model, autoSelected: !!plan.autoSelected, configuration: current, report, smoke }, null, 2));
   } else {
     if (plan.autoSelected && Object.values(companions).some(r => r.ready && r.id !== id)) console.log(`[OK] Recommended: ${recommendation.reason}`);
     else if (plan.autoSelected) console.log(`[OK] auto-selected the only ready companion: ${id}`);
