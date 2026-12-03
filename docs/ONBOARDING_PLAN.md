@@ -1,7 +1,8 @@
 # Onboarding: plan
 
-Status: approved 2026-12-03; building. Stage 1 lands before the next release.
-Stage 2 lands with the Antigravity host. npm is cut.
+Status: approved 2026-12-03. Stage 1 is built on `feat/onboarding` (2026-12-04) and lands
+before the next release. The install reruns from GitHub in [Release readiness](RELEASE_READINESS.md)
+wait for the merge to `main`. Stage 2 lands with the Antigravity host. npm is cut.
 
 ## Goal
 

@@ -213,8 +213,9 @@ Decided with the owner on 2026-11-15 (mockup: `docs/mockups/live-view-tui.html`)
 - Detail: preamble hidden until asked for; command and tool output folded to
   the first and last few lines with a count; a key expands an item or all.
 - Read-only. Built by Claude or an Opus subagent, not Codex.
-- Launch: setup.sh installs an `agent-companion` launcher in `~/.local/bin`
-  that runs the plugin's UI with a Node 26 it resolves the way the hooks do.
+- Launch: setup.sh and the bridge share the launcher writer in `lib/ui-launcher.mjs`.
+  The `agent-companion` launcher in `~/.local/bin` runs the plugin's UI with a Node 26 it
+  resolves the way the hooks do.
   A Claude plugin `bin/` reaches only Claude's own Bash tool and blocks
   claude.ai and Cowork installs, so it is not used.
 - In-flight text comes from the execution's `progress`; it is essential for
@@ -251,11 +252,11 @@ Outcome (2026-11-15, `feat/live-tui`, not merged):
   lead transcripts reach 140 MB, so each is scanned once and then only its
   appended bytes. The lead title is the latest `custom-title`, else `ai-title`.
 - Measured, launcher: `~/.local/bin` is on the owner's PATH (`~/.zprofile`).
-  Setup installs a two-line launcher that runs the checkout's
-  `hooks/launch-ui.sh`; off PATH, it prints the export line and edits no shell
-  file. The launch script resolves Node with `hooks/node-tools.sh` and finds
-  ink and react in the checkout's `bridge-server/node_modules` (setup's `npm ci`
-  or Claude's link into plugin data), else in Codex plugin data through the
+  The launcher runs the install's `hooks/launch-ui.sh`. When the install lacks its
+  own packages, the bridge adds a line naming the host's packages folder. Off PATH,
+  setup prints the export line and edits no shell file. The launch script resolves Node with
+  `hooks/node-tools.sh` and finds ink and react in the checkout's `bridge-server/node_modules` (setup's `npm ci`
+  or Claude's link into plugin data), else in the named folder or Codex plugin data through the
   bridge's resolver preload, which now relocates any bare package import from
   `bridge-server/` sources. It installs nothing; the UI lives in
   `bridge-server/ui/` for this resolution.

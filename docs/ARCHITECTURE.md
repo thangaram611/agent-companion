@@ -135,7 +135,8 @@ Both `model` and `effort` include `saved` from `settings.json` and `last_run` fr
 newest job across hosts that reported that field. Either can be null.
 `last_run` contains `{ value, at, age_ms, host }`, with an ISO start time.
 `model.model` and `model.source` account for the environment override.
-When a readiness check is missing, catalog points to `node scripts/onboard.mjs --list-companions`.
+When a readiness check is missing, catalog points to `agent-companion doctor` if the launcher works,
+otherwise `bash "<plugin root>/hooks/launch-ui.sh" doctor`.
 Catalog requires no lead identity, starts no process and writes no state. If model enumeration needs a
 session, it reports "not enumerable without a session". A missing catalog entry
 alone does not prove an explicitly requested model invalid.
@@ -492,14 +493,16 @@ stores the companion and per-companion model and effort there. Environment overr
 apply to companion and model.
 Settings writes atomically replace the private file. Unreadable or invalid settings
 produce a warning and block updates.
-`companion-checks.json` sits beside it: the last explicit readiness evidence.
-Every host's catalog and status read it without probing.
+`companion-checks.json` sits beside it: the readiness evidence saved by setup, doctor and `--list-companions`.
+Every host's catalog and status read it without probing. A saved “not installed” verdict
+becomes “not checked” once the binary resolves. The catalog also reports whether a job
+completed and when.
 
 `AGENT_COMPANION_HOME` overrides the state home. Otherwise each host keeps
 records under `agent-companion/` in its config directory. The defaults are
 `~/.claude`, `~/.codex`, `~/.config/opencode` and `~/.copilot` for Claude, Codex, OpenCode
 and Copilot. Codex, OpenCode and Copilot honor `CODEX_HOME`, `XDG_CONFIG_HOME`
-and `COPILOT_HOME` respectively.
+and `COPILOT_HOME` respectively when the bridge receives them.
 
 | Path | Meaning |
 | --- | --- |
@@ -541,7 +544,8 @@ used for the thread listing's unread count.
 `onboard.mjs --companion <companion> --model <id|inherit> --set-default` saves or
 clears that companion's model default after the companion passes readiness/smoke
 checks, or after an explicit readiness deferral with `--no-companion-check`. A failed smoke still blocks the save.
-`--plan` and omission of `--set-default` leave defaults untouched.
+`--plan` leaves defaults untouched. The launcher passes `--set-default` for guided setup.
+When the script runs directly, picking a companion at the prompt also saves the choice.
 `setup.sh --model` saves the shared choice once after the selected hosts finish. Codex does
 not forward shell model env knobs to the bridge; pin its model with a saved default.
 

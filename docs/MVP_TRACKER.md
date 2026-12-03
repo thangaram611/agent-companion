@@ -73,8 +73,11 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   plugin marks it required so a first turn never runs without its tools.
   Rerun `setup.sh --host codex`, or disable the plugin in `config.toml`.
 - Claude's inbox wake needs Claude Code 2.1.228 or later and the current
-  session's socket and token. A relocated `CODEX_HOME` gets no Codex wake:
-  the bridge does not inherit that setting. Use `companion_wait` there.
+  session's socket and token. On 2026-12-03, Codex 0.173.0 started the bridge without the
+  relocated `CODEX_HOME`. The bridge kept its packages and records under `~/.codex`
+  and checked the Codex companion's sign-in there. It refused a send as signed out
+  although `codex login status` in the relocated home said configured. The wake
+  does not reach the lead. Use `companion_wait` there.
 
 - All six companions accept conversation-level effort, and a saved effort
   default applies to a new thread when the lead names none. Codex catalog models, OpenCode, Antigravity and Grok validate
@@ -109,7 +112,8 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
 - In-flight survival across bridge replacement is deliberately given up.
   SIGINT/SIGTERM/EOF trigger watcher handoff; uncatchable bridge SIGKILL cannot
   execute that handoff. Startup never adopts a live/unverified tree.
-- Catalog readiness reflects the last check. Models requiring a session to
+- Catalog readiness reflects the last check unless a missing binary now resolves.
+  The catalog then reports “not checked”. Models requiring a session to
   enumerate are reported as such; reading the catalog starts no session.
 - Usage is present only when reported by the provider. Antigravity reports
   prompt counters. Usage is partial if the turn continues after `end_turn`.
@@ -144,7 +148,7 @@ Claude settings under its own switches. The bridge leaves these settings alone.
 The bridge launches the unmodified CLI with fixed `--always-approve` and speaks
 ACP. It never reads `~/.grok/auth.json`, calls xAI's backend, drives Grok as a
 bare model endpoint or writes Grok's trust store or config. Readiness checks
-for the file's existence or a set `XAI_API_KEY`. Otherwise readiness is unknown
+for the file's existence or a set `XAI_API_KEY`. Without either, the companion reads “installed, sign-in not checked” until a job completes,
 because custom models work without sign-in. Without either sign-in or a custom
 model, a new session fails with `AUTH_REQUIRED`.
 
@@ -332,9 +336,11 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
   count that before building job groups. The MCP instructions tell the lead to include the context the companion needs.
 - Refresh the README artwork and demo for direct threads and the six current
   companions. The architecture diagram and recording still show the former role.
+- Measure whether the bridge can learn a relocated `CODEX_HOME` from a hook or another source. Codex does not pass it to the bridge.
 - Qualify Codex desktop and finish operator-only TUI rows.
 - Qualify GitHub-hosted Copilot models once this account can open a session.
   It still gets 403 on `session/new`.
+- Copilot local providers (found 2026-12-03 on 1.0.119): Copilot removes `COPILOT_OFFLINE` and `COPILOT_PROVIDER_*` from an MCP server's environment, so a Copilot lead cannot run a Copilot companion on a local provider.
 - Copilot ACP and extensions (found 2026-12-03, not reported upstream): with
   experimental mode on, `copilot --acp` never answers `session/new` while any
   extension is available. Any other tool that starts `copilot --acp` on a
