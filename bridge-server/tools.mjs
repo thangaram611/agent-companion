@@ -165,7 +165,7 @@ function handleCatalog(args, { env }) {
         readiness: {
           ready: checked?.ready ?? null,
           summary: checked?.ready ? readyLabel({ ...checked, verifiedAt },
-            { when: ' at last check', verification: ' — ' + verificationSummary(verifiedAt) })
+            { qualifier: ' at last check', verification: ' — ' + verificationSummary(verifiedAt) })
             : checked ? checked.blockers?.[0]?.message || 'not ready' : 'not checked',
           checked_at: checked?.checkedAt || null,
           verified: verifiedAt !== null,

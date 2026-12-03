@@ -536,7 +536,8 @@ test('setup preview prints the recommended companion and its reason under --yes'
   writeExecutable(bin, '#!/bin/sh\necho copilot-fake\n');
   const r = f.run(['--host', 'codex', '--yes', '--dry-run'], { COPILOT_BIN: bin });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /Copilot: ready and a different product from Codex, but sign-in is unverified/);
+  assert.ok(r.stdout.includes('  GitHub Copilot CLI: installed, sign-in not checked [recommended]\n'
+    + '    Copilot: installed and a different product from Codex, sign-in not checked\n'), r.stdout);
   assert.match(r.stdout, /set default companion to copilot/);
   f.assertNoInstall();
 });

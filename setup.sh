@@ -396,7 +396,7 @@ plan_companion() {
 plan_companion
 CURRENT="$(jq -r '.configuration.summary' "$plan_file")"
 echo "Shared companion: $CURRENT"
-jq -r '.plan.recommendation as $rec | .companions[] | "  \(.displayName): " + (if .ready then "ready" else "not ready" end) + (if .id == $rec.id then " [recommended]\n    " + $rec.reason else "" end), (.blockers[], .warnings[] | "    " + .message), (.nextSteps[] | "    Next: " + .)' "$plan_file"
+jq -r '.plan.recommendation as $rec | .companions[] | "  \(.displayName): \(.label)" + (if .id == $rec.id then " [recommended]\n    " + $rec.reason else "" end), (.blockers[], .warnings[] | "    " + .message), (.nextSteps[] | "    Next: " + .)' "$plan_file"
 if jq -e '.plan.kind == "ask"' "$plan_file" >/dev/null; then
   recommended=$(jq -r '.plan.recommendation.id // empty' "$plan_file")
   read -r -p "Shared default companion [${COMPANION_IDS// /$slash}/none${recommended:+, Enter for $recommended}]: " COMPANION

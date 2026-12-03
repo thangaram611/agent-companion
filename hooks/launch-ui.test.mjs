@@ -186,10 +186,10 @@ for (const [name, plugins, clone, args, hosts, id, reason] of [
   ['Copilot plugin', { copilot: [{ name: 'agent-companion', marketplace: 'agent-companion' }] }, false, [],
     ['copilot'], 'codex', 'Codex: ready, signed in, and a different product from GitHub Copilot CLI'],
   ['Claude clone and Codex plugin', { codex: { installed: [{ pluginId: 'agent-companion@agent-companion', installed: true }] } },
-    true, [], ['claude', 'codex'], 'copilot', 'Copilot: ready and a different product from Claude Code and Codex, but sign-in is unverified'],
+    true, [], ['claude', 'codex'], 'copilot', 'Copilot: installed and a different product from Claude Code and Codex, sign-in not checked'],
   ['no detected hosts', {}, false, [], [], 'codex', 'Codex: ready and signed in'],
   ['explicit both', {}, false, ['--host', 'both'], 'both', 'copilot',
-    'Copilot: ready and a different product from Claude Code and Codex, but sign-in is unverified'],
+    'Copilot: installed and a different product from Claude Code and Codex, sign-in not checked'],
 ]) {
   test(`setup recommendation with ${name}`, t => {
     const f = setupFixture(t, ['codex', 'copilot'], plugins);

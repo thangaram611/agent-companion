@@ -83,12 +83,14 @@ export function recommendCompanion(host, companions) {
   const verified = different.find(id => companions[id].authenticated === true && !getCompanionById(id).auth.presenceOnly);
   const id = verified ?? different[0] ?? ready[0];
   const name = getCompanionById(id).shortName;
+  // A reason uses its heading's word for a sign-in that is not checked.
+  const label = (qualifier = '') => readyLabel(companions[id], { qualifier, verification: ', but sign-in is unverified' });
   // No host with the plugin was found: there is no product to differ from.
-  if (!hosts.length) return { id, reason: verified ? `${name}: ready and signed in` : `${name}: ready, but sign-in is unverified` };
+  if (!hosts.length) return { id, reason: verified ? `${name}: ready and signed in` : `${name}: ${label()}` };
   const hostName = host === 'all' ? 'the selected hosts' : hosts.map(h => HOSTS[h].displayName).join(' and ');
   if (verified) return { id, reason: `${name}: ready, signed in, and a different product from ${hostName}` };
-  if (different.length) return { id, reason: `${name}: ready and a different product from ${hostName}, but sign-in is unverified` };
-  const reason = `${name}: ready, but all ready companions are host products`;
+  if (different.length) return { id, reason: `${name}: ${label(` and a different product from ${hostName}`)}` };
+  const reason = `${name}: ${readyLabel(companions[id])}, but all ready companions are host products`;
   return { id, reason: Array.isArray(host) ? `${reason} (${hostName})` : reason };
 }
 
@@ -160,9 +162,12 @@ function inspectConfiguration(defaultCompanion, companions) {
   return { exists: !!defaultCompanion.companion, defaultCompanion, summary };
 }
 
+// The heading's state, also sent to setup.sh's preview in the plan.
+const stateLabel = report => report.ready ? readyLabel(report) : 'not ready';
+
 function printCompanionReport(report, recommendation, print = console.log) {
   const recommended = recommendation?.id === report.id;
-  print(`\n${report.displayName}: ${report.ready ? readyLabel(report) : 'not ready'}${recommended ? ' [recommended]' : ''}`);
+  print(`\n${report.displayName}: ${stateLabel(report)}${recommended ? ' [recommended]' : ''}`);
   if (recommended) print(`  ${recommendation.reason}`);
   if (report.defaultModel) print(`  default model: ${report.defaultModel.model || 'inherit'} (${report.defaultModel.source})`);
   if (report.binary) print(`  binary: ${report.binary}${report.version ? ` (${report.version})` : ''}`);
@@ -283,7 +288,8 @@ export async function main(controllerOptions) {
     }
     if (plan.kind === 'error') console.error(`[FAIL] ${plan.code}: ${plan.message}`);
     const ok = plan.kind !== 'error' && plan.kind !== 'ask' && (plan.kind !== 'chosen' || plan.ready || options.noCompanionCheck);
-    if (options.json) console.log(JSON.stringify({ ok, hosts: options.hosts, plan, model: plan.model ?? { requested: options.model ?? null, action: 'none', current: null, source: 'unset' }, configuration, companions }, null, 2));
+    if (options.json) console.log(JSON.stringify({ ok, hosts: options.hosts, plan, model: plan.model ?? { requested: options.model ?? null, action: 'none', current: null, source: 'unset' }, configuration,
+      companions: Object.fromEntries(Object.entries(companions).map(([id, report]) => [id, { ...report, label: stateLabel(report) }])) }, null, 2));
     else {
       console.log(`Current companion: ${configuration.summary}`);
       console.log(`Plan: ${plan.kind === 'chosen' ? `${plan.writeDefault ? 'set default to' : 'check'} ${plan.id}; ${modelIntent(plan.model)}` : plan.message || 'preserve configuration'}`);

@@ -89,7 +89,9 @@ for (const [scenario, host, reports, id, reason] of [
   ['unverified behind verified', 'codex', { copilot: 'unknown', claude: true }, 'claude',
     'Claude Code: ready, signed in, and a different product from Codex'],
   ['different product fallback', 'codex', { codex: true, copilot: 'unknown', grok: true }, 'copilot',
-    'Copilot: ready and a different product from Codex, but sign-in is unverified'],
+    'Copilot: installed and a different product from Codex, sign-in not checked'],
+  ['unchecked sign-in on its own host', 'copilot', { copilot: 'unknown' }, 'copilot',
+    'Copilot: installed, sign-in not checked, but all ready companions are host products'],
   ['Grok credential presence', 'claude', { claude: true, grok: true }, 'grok',
     'Grok: ready and a different product from Claude Code, but sign-in is unverified'],
   ['same product fallback', 'both', { claude: true, codex: true }, 'codex',
@@ -113,6 +115,13 @@ test('without hosts the rule keeps its sign-in preference and names no host', ()
     { id: 'claude', reason: 'Claude Code: ready and signed in' });
   assert.deepEqual(planOnboard({ options: parseArgs(['--yes']), companions: { copilot } }).recommendation,
     { id: 'copilot', reason: 'Copilot: ready, but sign-in is unverified' });
+  // The reason uses the heading's word: unchecked sign-in reads as not checked until a job has finished.
+  const unchecked = companion('copilot', true, { authenticated: 'unknown' });
+  assert.deepEqual(planOnboard({ options: parseArgs(['--yes']), companions: { copilot: unchecked } }).recommendation,
+    { id: 'copilot', reason: 'Copilot: installed, sign-in not checked' });
+  const finished = { ...unchecked, verifiedAt: '2026-12-01T12:00:00.000Z' };
+  assert.deepEqual(planOnboard({ options: parseArgs(['--host', 'codex', '--yes']), companions: { copilot: finished } }).recommendation,
+    { id: 'copilot', reason: 'Copilot: ready and a different product from Codex, but sign-in is unverified' });
 });
 
 test('planOnboard: auto with none ready under --yes errors', () => {
