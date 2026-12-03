@@ -9,10 +9,12 @@
 case "${1:-}:${2:-}" in
   --help:|-h:|help:)
     cat <<'HELP'
-usage: agent-companion ui | defaults | jobs | follow | send
+usage: agent-companion ui | defaults | setup | doctor | jobs | follow | send
 
   ui        Browse companion jobs across configured hosts
   defaults  Inspect or change companion defaults
+  setup     Run guided companion setup
+  doctor    Check host and companion readiness
 Claude pane helpers:
   jobs      List jobs for a session
   follow    Follow a job transcript
@@ -41,6 +43,8 @@ fi
 # session's jobs through `jobs` and sends a message or cancel through `send`;
 # none imports packages.
 case "${1:-}" in
+  setup) shift; exec "$NODE_BIN" "$ROOT/scripts/onboard.mjs" "$@" ;;
+  doctor) shift; exec "$NODE_BIN" "$ROOT/scripts/doctor.mjs" "$@" ;;
   defaults) shift; exec "$NODE_BIN" "$ROOT/bridge-server/ui/defaults.mjs" "$@" ;;
   follow) shift; exec "$NODE_BIN" "$ROOT/bridge-server/ui/follow.mjs" "$@" ;;
   jobs) shift; exec "$NODE_BIN" "$ROOT/bridge-server/ui/jobs.mjs" "$@" ;;

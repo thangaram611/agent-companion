@@ -4,7 +4,7 @@ import '../test/sandbox-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -113,6 +113,24 @@ test('defaults forwards the companion, edits and --json without UI packages on e
   }
 });
 
+for (const [command, script] of [['setup', 'onboard'], ['doctor', 'doctor']]) {
+  test(`${command} runs its installed script without packages and forwards arguments and exit codes`, t => {
+    const f = fixture(t);
+    for (const dir of ['lib', 'bridge-server', 'scripts']) {
+      cpSync(path.join(HERE, '..', dir), path.join(f.root, dir), {
+        recursive: true, filter: source => path.basename(source) !== 'node_modules',
+      });
+    }
+    const run = args => f.run({ PATH: '/usr/bin:/bin' }, [command, ...args]);
+    const help = run(['--help']);
+    assert.equal(help.status, 0, help.stderr);
+    assert.ok(help.stdout.includes('node scripts/' + script + '.mjs'));
+    const invalid = run(['--invalid argument']);
+    assert.equal(invalid.status, 2, invalid.stderr);
+    assert.match(invalid.stderr, /unknown argument: --invalid argument/i);
+  });
+}
+
 test('installed CLI help lists every command before resolving Node or UI packages', t => {
   const f = fixture(t);
   const commands = ['ui', 'defaults', 'jobs', 'follow', 'send'];
@@ -123,8 +141,10 @@ test('installed CLI help lists every command before resolving Node or UI package
   };
   const main = help([]);
   assert.match(main, /configured hosts/);
+  for (const command of [...commands, 'setup', 'doctor']) {
+    assert.match(main, new RegExp('^  ' + command + ' +\\S', 'm'));
+  }
   for (const command of commands) {
-    assert.ok(main.includes(command));
     assert.ok(help([command]).includes('agent-companion ' + command));
   }
 });
