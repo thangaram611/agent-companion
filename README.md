@@ -272,7 +272,7 @@ to the bridge. Use saved defaults or name the model in your request.
 | `--codex-unload-delay` | For `codex`, `both` or `all`, set idle seconds (zero allowed). `default` removes the setting. |
 | `--opencode-idle-timeout` | For `opencode` or `all`, set a global idle duration such as `"90 minutes"`. `false` disables idle unloading. `default` removes the setting. Omit to keep the current value. |
 | `--no-companion-check` | Allow an explicit selection despite a readiness failure. |
-| `--skip-tests` | Skip setup's unit tests. |
+| `--with-tests` | Run the repository unit tests during setup (off by default). |
 | `--yes`, `-y` | Apply without the interactive confirmation. |
 | `--dry-run` | Preview setup changes using temporary plan files. Native CLI probes can initialize profile settings, backups, databases or caches. An explicit `--companion none` preview skips companion auth probes. |
 | `--help`, `-h` | Show setup options. |

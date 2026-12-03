@@ -55,7 +55,13 @@ function writeExecutable(file, contents) {
 
 function writeFakeToolchain(binDir) {
   mkdirSync(binDir, { recursive: true });
-  symlinkSync(process.execPath, path.join(binDir, 'node'));
+  writeExecutable(path.join(binDir, 'node'), `#!/bin/sh
+if [ "$1" = --test ]; then
+  printf '%s\\n' "$@" >> "$HOME/node-test.args"
+  exit "\${FAKE_TEST_EXIT:-0}"
+fi
+exec "${process.execPath}" "$@"
+`);
   symlinkSync('/usr/bin/jq', path.join(binDir, 'jq'));
   writeExecutable(path.join(binDir, 'npm'), `#!/bin/sh
 if [ "\${1:-}" = "--version" ]; then
@@ -200,7 +206,7 @@ fail('unexpected fake codex invocation: ' + args.join(' '));
 }
 
 function runSetup(sourceRoot, home, codexHome, binDir, logPath, extraEnv = {}, args = [
-  '--host', 'codex', '--companion', 'none', '--skip-tests',
+  '--host', 'codex', '--companion', 'none',
 ], terminalInput) {
   const command = ['/bin/bash', path.join(sourceRoot, 'setup.sh'), ...args];
   if (terminalInput !== undefined) {
@@ -326,34 +332,39 @@ test('Codex source setup installs and refreshes the plugin in a custom CODEX_HOM
   }
 });
 
-test('setup discovers the same test files as root discovery, including cross-cutting guards', () => {
-  const tmp = mkdtempSync(path.join(tmpdir(), 'setup-discovery-'));
-  const source = path.join(tmp, 'source'), home = path.join(tmp, 'home');
-  const bin = path.join(tmp, 'bin'), capture = path.join(tmp, 'tests.json');
-  try {
-    copySourceFixture(source);
-    mkdirSync(home);
-    writeFakeToolchain(bin);
-    rmSync(path.join(bin, 'node'));
-    writeExecutable(path.join(bin, 'node'), `#!${process.execPath}
-      import { writeFileSync } from 'node:fs';
-      import { spawnSync } from 'node:child_process';
-      const args = process.argv.slice(2);
-      if (args[0] === '--test') {
-        writeFileSync(${JSON.stringify(capture)}, JSON.stringify(args.filter(a => !a.startsWith('--'))));
-      } else {
-        const r = spawnSync(${JSON.stringify(process.execPath)}, args, { stdio: 'inherit' });
-        process.exit(r.status ?? 1);
-      }
-    `);
-    const result = runSetup(source, home, path.join(home, '.codex'), bin, path.join(tmp, 'calls'), {}, [
-      '--host', 'codex', '--companion', 'none',
-    ]);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const found = JSON.parse(readFileSync(capture)).map((f) => path.relative(realpathSync(source), f)).sort();
-    const expected = readdirSync(REPO_ROOT, { recursive: true }).filter((f) => f.endsWith('.test.mjs') && !f.startsWith('bridge-server/node_modules/')).sort();
-    assert.deepEqual(found, expected);
-  } finally { rmSync(tmp, { recursive: true, force: true }); }
+test('setup leaves unit tests off by default', t => {
+  const f = setupFixture(t);
+  const r = f.run(['--host', 'codex', '--companion', 'none']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(existsSync(path.join(f.home, 'node-test.args')), false);
+  assert.match(r.stdout, /^Dependencies: installed; tests: not run$/m);
+  assert.doesNotMatch(r.stdout, /running unit tests|skipping unit tests/i);
+});
+
+test('setup --with-tests runs the same test files as root discovery, including cross-cutting guards', t => {
+  const f = setupFixture(t);
+  const r = f.run(['--host', 'codex', '--companion', 'none', '--with-tests']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^Dependencies: installed; tests: passed$/m);
+  const args = readFileSync(path.join(f.home, 'node-test.args'), 'utf8').trimEnd().split('\n');
+  const found = args.filter(a => !a.startsWith('--')).map(file => path.relative(f.source, file)).sort();
+  const expected = readdirSync(REPO_ROOT, { recursive: true }).filter((f) => f.endsWith('.test.mjs') && !f.startsWith('bridge-server/node_modules/')).sort();
+  assert.deepEqual(found, expected);
+});
+
+test('setup --with-tests ends installation on test failure', t => {
+  const f = setupFixture(t);
+  const r = f.run(['--host', 'codex', '--companion', 'none', '--with-tests'], { FAKE_TEST_EXIT: '1' });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /Setup incomplete: unit tests/);
+  assert.match(r.stdout, /^Dependencies: installed; tests: failed or interrupted$/m);
+});
+
+test('setup refuses the removed --skip-tests flag', t => {
+  const f = setupFixture(t);
+  const r = f.run(['--skip-tests']);
+  assert.equal(r.status, 2);
+  assert.match(r.stdout, /unknown argument: --skip-tests/);
 });
 
 test('Codex source setup reports failure when effective MCP registration is wrong', () => {
@@ -427,7 +438,7 @@ test('clean setup detects the only host/companion, previews changes and preserve
   const f = setupFixture(t);
   mkdirSync(path.join(f.source, 'dist/fixture'), { recursive: true });
   writeFileSync(path.join(f.source, 'dist/fixture/output.mjs'), 'const =');
-  const first = f.run(['--skip-tests']);
+  const first = f.run([]);
   assert.match(first.stdout, /Syntax checked \d+ source files/);
   assert.equal(first.status, 0, first.stdout + first.stderr);
   assert.match(first.stdout, /detected host: codex/);
@@ -439,7 +450,7 @@ test('clean setup detects the only host/companion, previews changes and preserve
   assert.equal(f.settings().companion, 'codex');
   const time = new Date('2020-01-02T03:04:05Z');
   utimesSync(file, time, time);
-  const second = f.run(['--skip-tests']);
+  const second = f.run([]);
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.match(second.stdout, /preserve companion configuration/);
   assert.equal(statSync(file).mtimeMs, time.getTime());
@@ -456,7 +467,6 @@ for (const [outcome, input, flags, questions, jobs] of [
   test(`setup verification: ${outcome}`, t => {
     const f = setupFixture(t);
     // Substitute the adapter at the existing onboard CLI entry point in this checkout.
-    rmSync(path.join(f.bin, 'node'));
     writeExecutable(path.join(f.bin, 'node'), `#!/bin/sh
 case "$1" in
   --check) exit 0 ;;
@@ -465,7 +475,7 @@ esac
 exec "${process.execPath}" "$@"
 `);
     const reason = 'Fixture session could not open.';
-    const r = f.run(['--host', 'codex', '--companion', 'codex', '--skip-tests', ...flags],
+    const r = f.run(['--host', 'codex', '--companion', 'codex', ...flags],
       { AGENT_COMPANION_HOME: path.dirname(f.settingsFile), FIXTURE_JOB_ERROR: outcome === 'failed' ? reason : '' }, input);
     assert.equal(r.status, outcome === 'failed' ? 1 : 0, r.stdout + r.stderr);
     assert.equal(r.stderr.split("Run one small job to verify Codex CLI? It uses Codex CLI's quota. [Y/n]").length - 1, questions);
@@ -495,14 +505,14 @@ test('preflight refuses missing hosts, missing authentication and ambiguous host
   for (const scenario of ['missing host', 'authentication', 'none ready', 'both hosts']) {
     await t.test(scenario, (t) => {
       const f = setupFixture(t);
-      let args = ['--host', 'codex', '--companion', 'codex', '--skip-tests'];
+      let args = ['--host', 'codex', '--companion', 'codex'];
       const env = {};
       let message;
       if (scenario === 'missing host') {
         args = ['--host', 'claude', '--companion', 'none']; message = /claude.*not found/;
       } else if (scenario === 'authentication' || scenario === 'none ready') {
         env.FAKE_CODEX_AUTH_FAIL = '1';
-        if (scenario === 'none ready') args = ['--host', 'codex', '--skip-tests'];
+        if (scenario === 'none ready') args = ['--host', 'codex'];
         message = /authentication|codex login/;
       } else {
         writeExecutable(path.join(f.bin, 'claude'), '#!/bin/sh\n[ "$1" != plugin ] || echo \'[]\'\nexit 0\n');
@@ -538,7 +548,7 @@ test('dry-run previews a clean install and --no-companion-check explicitly defer
   assert.match(preview.stdout, /Preview only/);
   assert.match(preview.stdout, /Next: brew install --cask antigravity-cli/);
   f.assertNoInstall();
-  const deferred = f.run(['--host', 'codex', '--companion', 'codex', '--no-companion-check', '--skip-tests'], { FAKE_CODEX_AUTH_FAIL: '1' });
+  const deferred = f.run(['--host', 'codex', '--companion', 'codex', '--no-companion-check'], { FAKE_CODEX_AUTH_FAIL: '1' });
   assert.equal(deferred.status, 0, deferred.stdout + deferred.stderr);
   assert.match(deferred.stdout, /Readiness deferred/);
   assert.match(deferred.stdout, /companion: codex \(config\); needs attention/);
@@ -552,7 +562,7 @@ test('both hosts preserve the shared default and unrelated host settings', (t) =
   f.state('claude');
   const settings = path.join(f.home, '.claude/settings.json');
   writeFileSync(settings, JSON.stringify({ theme: 'dark', permissions: { allow: ['Bash(custom)'], deny: ['Bash(blocked)'] } }));
-  const result = f.run(['--host', 'both', '--skip-tests']);
+  const result = f.run(['--host', 'both']);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /companion: opencode \(config\); needs attention/);
   assert.match(result.stdout, /Claude: permissions installed; companion: opencode/);
@@ -569,7 +579,7 @@ test('setup installs dependencies without emptying the target of a linked node_m
   mkdirSync(path.join(data, 'installed-package'), { recursive: true });
   const link = path.join(f.source, 'bridge-server', 'node_modules');
   symlinkSync(data, link);
-  const run = f.run(['--skip-tests'], { FAKE_NPM_EMPTY: '1' });
+  const run = f.run([], { FAKE_NPM_EMPTY: '1' });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(readFileSync(f.npmLog, 'utf8'), /^ci /m);
   assert.deepEqual(readdirSync(data), ['installed-package']);
@@ -580,7 +590,7 @@ test('partial installation reports completed stages, preserves defaults and succ
   const f = setupFixture(t);
   writeExecutable(path.join(f.bin, 'claude'), '#!/bin/sh\n[ "$1" != plugin ] || echo \'[]\'\nexit 0\n');
   f.seedSettings({ companion: 'copilot' });
-  const args = ['--host', 'both', '--companion', 'codex', '--skip-tests'];
+  const args = ['--host', 'both', '--companion', 'codex'];
   const failed = f.run(args, { FAKE_CODEX_BAD_MCP: '1' });
   assert.equal(failed.status, 1, failed.stdout + failed.stderr);
   assert.match(failed.stdout, /Setup incomplete: Codex plugin installation/);
@@ -596,7 +606,7 @@ test('partial installation reports completed stages, preserves defaults and succ
 test('npm failure preserves the saved settings and reports the failing command', t => {
   const f = setupFixture(t);
   f.seedSettings({ companion: 'copilot' });
-  const r = f.run(['--host', 'codex', '--companion', 'codex', '--skip-tests'], { FAKE_NPM_EXIT: '1' });
+  const r = f.run(['--host', 'codex', '--companion', 'codex'], { FAKE_NPM_EXIT: '1' });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /Setup incomplete: bridge dependencies/);
   assert.match(r.stderr, /fixture npm diagnostic/);
@@ -609,7 +619,7 @@ test('npm failure preserves the saved settings and reports the failing command',
 test('readiness lost after installation is explained without replacing the previous default', (t) => {
   const f = setupFixture(t);
   f.seedSettings({ companion: 'copilot' });
-  const r = f.run(['--host', 'codex', '--companion', 'codex', '--skip-tests'], { FAKE_CODEX_AUTH_EXPIRES: '1' });
+  const r = f.run(['--host', 'codex', '--companion', 'codex'], { FAKE_CODEX_AUTH_EXPIRES: '1' });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /Setup incomplete: companion configuration/);
   assert.match(r.stdout, /Codex CLI has no configured authentication/);
@@ -635,7 +645,7 @@ test('setup accepts independent Claude host and companion selections without a s
     else if (args === 'auth status') console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' }));
     else process.exit(99);
   `);
-  const result = f.run([...args, '--skip-tests'], { CLAUDE_BIN: claude });
+  const result = f.run(args, { CLAUDE_BIN: claude });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(f.settings().companion, 'claude');
   assert.match(result.stdout, /Claude: permissions installed; companion: claude/);
@@ -659,7 +669,6 @@ test('setup rejects model arguments without an explicit companion before preflig
 test('setup passes model to plan and apply, previews intent, and clears a saved model', (t) => {
   const f = setupFixture(t);
   const capture = path.join(f.tmp, 'onboard.jsonl');
-  rmSync(path.join(f.bin, 'node'));
   writeExecutable(path.join(f.bin, 'node'), `#!${process.execPath}
     import { appendFileSync } from 'node:fs';
     import { spawnSync } from 'node:child_process';
@@ -676,7 +685,7 @@ test('setup passes model to plan and apply, previews intent, and clears a saved 
   assert.equal(existsSync(path.dirname(f.settingsFile)), false);
   f.assertNoInstall();
   for (const model of ['gpt-5.4', 'inherit']) {
-    const result = f.run([...args, '--model', model, '--skip-tests']);
+    const result = f.run([...args, '--model', model]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(f.settings().companion, 'codex');
     assert.equal(f.settings().companions?.codex?.model, model === 'inherit' ? undefined : model);
@@ -726,7 +735,7 @@ esac
   const reviewer = path.join(copilotHome, 'agents/reviewer.agent.md');
   mkdirSync(path.dirname(reviewer));
   writeFileSync(reviewer, 'user-owned reviewer');
-  const args = ['--companion', 'none', '--skip-tests'];
+  const args = ['--companion', 'none'];
   for (const extra of [['--host', 'both', '--opencode-idle-timeout=false'],
     ['--host', 'opencode', '--opencode-idle-timeout', 'wrong']]) {
     assert.equal(f.run([...args, ...extra], env).status, 2);
@@ -787,7 +796,7 @@ exit 1
 test('S2 relative CODEX_HOME uses the previewed directory through registration', t => {
   const f = setupFixture(t);
   const env = { CODEX_HOME: 'relative codex' };
-  const args = ['--host', 'codex', '--companion', 'none', '--skip-tests'];
+  const args = ['--host', 'codex', '--companion', 'none'];
   const expected = path.join(f.source, env.CODEX_HOME);
   const preview = f.run([...args, '--dry-run'], env);
   assert.equal(preview.status, 0, preview.stdout + preview.stderr);
@@ -807,7 +816,7 @@ test('S3 foreign OpenCode link refuses preview and apply before npm or launcher'
   symlinkSync(foreign, link);
   writeExecutable(path.join(f.bin, 'opencode'), '#!/bin/sh\n[ "$1" != plugin ] || echo \'[]\'\nexit 0\n');
   for (const extra of [['--dry-run'], []]) {
-    const r = f.run(['--host', 'opencode', '--companion', 'none', '--skip-tests', ...extra]);
+    const r = f.run(['--host', 'opencode', '--companion', 'none', ...extra]);
     assert.equal(r.status, 1);
     assert.ok(r.stdout.includes(foreign));
     assert.match(r.stdout, /unlink /);
@@ -869,7 +878,7 @@ test('syntax failure reports the source, line and Node diagnostic', t => {
   const f = setupFixture(t);
   // Use a source file that setup does not execute before syntax checks.
   writeFileSync(path.join(f.source, 'scripts/install-opencode-idle-timeout.mjs'), '\nconst = 1;');
-  const r = f.run(['--host', 'codex', '--companion', 'none', '--skip-tests']);
+  const r = f.run(['--host', 'codex', '--companion', 'none']);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /install-opencode-idle-timeout.mjs:2/);
   assert.match(r.stderr, /SyntaxError/);

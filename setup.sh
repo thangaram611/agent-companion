@@ -38,7 +38,7 @@ HOST=""
 COMPANION=""
 MODEL=""
 NO_COMPANION_CHECK=0
-SKIP_TESTS=0
+WITH_TESTS=0
 YES=0
 DRY_RUN=0
 UNLOAD_DELAY=""
@@ -65,7 +65,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --no-companion-check) NO_COMPANION_CHECK=1; shift ;;
-    --skip-tests)      SKIP_TESTS=1; shift ;;
+    --with-tests)     WITH_TESTS=1; shift ;;
     --yes|-y) YES=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
@@ -74,7 +74,7 @@ while [ "$#" -gt 0 ]; do
 Usage: $(basename "$0") [--host ${HOST_IDS// /|}|both|all] [--companion ${COMPANION_IDS// /|}|auto|none]
                         [--model <id|inherit>] [--codex-unload-delay <seconds|default>]
                         [--opencode-idle-timeout <duration|false|default>]
-                        [--no-companion-check] [--skip-tests] [--yes] [--dry-run]
+                        [--no-companion-check] [--with-tests] [--yes] [--dry-run]
 
   --host ${HOST_IDS// /|}|both|all   install that host surface (default: detect installed CLIs)
   --companion ${COMPANION_IDS// /|}|auto|none
@@ -91,7 +91,7 @@ Usage: $(basename "$0") [--host ${HOST_IDS// /|}|both|all] [--companion ${COMPAN
                              false keeps every directory's servers loaded until the service stops.
                              default removes the global override (OpenCode default: 60 minutes).
   --no-companion-check       select the companion without failing on not-ready
-  --skip-tests               skip the unit-test step
+  --with-tests               run the repository unit tests (off by default)
   --yes                      apply without interactive confirmation
   --dry-run                  preview setup changes; native CLI probes may initialize profiles, caches and databases
 EOF
@@ -697,35 +697,31 @@ echo ""
 
 # --- Run unit tests -------------------------------------------------
 
-if [ "$SKIP_TESTS" = 1 ]; then
-  TEST_STATUS="skipped (--skip-tests)"
-  warn "skipping unit tests (--skip-tests)"
-  echo ""
-else
-STEP="unit tests"
-TEST_STATUS="failed or interrupted"
-printf "Running unit tests...\n"
-# Single source of truth: every `*.test.mjs` under the project tree. Avoids
-# the README / inline-list drift problem (new tests were getting added but
-# this list was not updated).
-EXISTING=()
-source_files '*.test.mjs' > "$PLAN_DIR/tests"
-while IFS= read -r -d '' f; do EXISTING+=("$SCRIPT_DIR/$f"); done < "$PLAN_DIR/tests"
+if [ "$WITH_TESTS" = 1 ]; then
+  STEP="unit tests"
+  TEST_STATUS="failed or interrupted"
+  printf "Running unit tests...\n"
+  # Single source of truth: every `*.test.mjs` under the project tree. Avoids
+  # the README / inline-list drift problem (new tests were getting added but
+  # this list was not updated).
+  EXISTING=()
+  source_files '*.test.mjs' > "$PLAN_DIR/tests"
+  while IFS= read -r -d '' f; do EXISTING+=("$SCRIPT_DIR/$f"); done < "$PLAN_DIR/tests"
 
-if [ "${#EXISTING[@]}" -gt 0 ]; then
-  if node --test --test-timeout=300000 "${EXISTING[@]}" 2>/dev/null; then
-    TEST_STATUS="passed"
-    ok "unit tests passed"
+  if [ "${#EXISTING[@]}" -gt 0 ]; then
+    if node --test --test-timeout=300000 "${EXISTING[@]}" 2>/dev/null; then
+      TEST_STATUS="passed"
+      ok "unit tests passed"
+    else
+      fail "unit tests failed"
+      exit 1
+    fi
   else
-    fail "unit tests failed"
+    fail "No test files found under $SCRIPT_DIR"
     exit 1
   fi
-else
-  fail "No test files found under $SCRIPT_DIR"
-  exit 1
-fi
 
-echo ""
+  echo ""
 fi
 
 # Commit only the explicitly planned defaults after installation/checks succeed.

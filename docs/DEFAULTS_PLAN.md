@@ -420,7 +420,7 @@ with 0.170.0 it prints nothing and passes.
 
 ## After merge
 
-Run `bash setup.sh --host both --companion none --skip-tests --yes` and restart sessions.
+Run `bash setup.sh --host both --companion none --yes` and restart sessions.
 The first bridge to start migrates `default-target = codex` from both hosts.
 Then run `agent-companion defaults` on this machine.
 
