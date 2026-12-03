@@ -226,6 +226,7 @@ sys.exit(subprocess.call(sys.argv[2:], stdin=slave))`, terminalInput);
       CODEX_BIN: path.join(binDir, 'codex'), GROK_BIN: path.join(binDir, 'missing-grok'),
       OPENCODE_BIN: path.join(binDir, 'missing-opencode'), COPILOT_BIN: path.join(binDir, 'missing-copilot'),
       ANTIGRAVITY_BIN: path.join(binDir, 'missing-antigravity'), CLAUDE_BIN: path.join(binDir, 'missing-claude'),
+      AGENT_COMPANION_NPM: path.join(binDir, 'npm'),
       FAKE_CODEX_LOG: logPath,
       PATH: [binDir, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(path.delimiter),
       ...extraEnv,
@@ -702,6 +703,82 @@ test('setup shell syntax is valid', () => {
   assert.equal(r.status, 0, r.stderr);
 });
 
+function fakeCopilot(f) {
+  const copilotHome = path.join(f.tmp, 'custom Copilot home');
+  mkdirSync(copilotHome);
+  writeExecutable(path.join(f.bin, 'copilot'), `#!/bin/bash
+set -eu
+cd "$COPILOT_HOME"
+[ "$1 $2 \${3:-}" != "\${FAKE_COPILOT_FAIL:-}" ] || exit 1
+case "$*" in
+  "plugin marketplace list --help") ;;
+  "plugin marketplace list --json") if [ -f market ]; then cat market; else echo '[]'; fi ;;
+  "plugin marketplace add "*) test ! -e market; jq -n --arg src "Local: $4" '[{name:"agent-companion",source:$src}]' > market ;;
+  "config experimental true") echo '{"experimental":true}' > settings.json ;;
+  "plugin install agent-companion@agent-companion") test -f market; echo agent-companion > plugin ;;
+  "mcp get agent-bridge --json")
+    if [ ! -f plugin ] || [ "\${FAKE_ENTRY:-}" = missing ]; then
+      echo 'Error: Server "agent-bridge" not found.' >&2; exit 1
+    fi
+    root=$(jq -r '.[0].source | ltrimstr("Local: ")' market)
+    jq --arg root "$root" '.mcpServers | .["agent-bridge"] += {
+      enabled:true, source:"plugin", sourcePlugin:"agent-companion", cwd:"\${PLUGIN_ROOT}"
+    } | .["agent-bridge"].env.PLUGIN_ROOT = $root' "$root/.github/plugin/plugin.json" |
+      jq "\${FAKE_ENTRY:-.}"
+    ;;
+  *) exit 2 ;;
+esac
+`);
+  // Seed the package copied by the dependency installer (the fake npm is offline).
+  writeExecutable(path.join(f.bin, 'npm'), '#!/bin/bash\nif [ "$1" = --version ]; then echo 10; elif [ "${FAKE_MISSING_SDK:-}" = 1 ]; then exit 0; else mkdir -p node_modules/@modelcontextprotocol/sdk; echo "{}" > node_modules/@modelcontextprotocol/sdk/package.json; fi\n');
+  return copilotHome;
+}
+
+const copilotSteps = ['marketplace registered', 'dependencies ready', 'experimental mode enabled',
+  'plugin installed', 'agent-bridge MCP registration verified'];
+
+test('Copilot reports each verified step once and writes its marker', t => {
+  const f = setupFixture(t);
+  const env = { COPILOT_HOME: fakeCopilot(f) };
+  const result = f.run(['--host', 'copilot', '--companion', 'none'], env);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const lines = result.stdout.replace(/\x1b\[[0-9;]*m/g, '').split('\n');
+  assert.deepEqual(lines.filter(line => line.startsWith('[OK]   Copilot ')), copilotSteps.map(step => '[OK]   Copilot ' + step));
+  assert.ok(lines.includes('Copilot: installed'));
+  assert.equal(readFileSync(path.join(env.COPILOT_HOME, 'agent-companion/.host'), 'utf8'), 'copilot\n');
+});
+
+test('Copilot dry-run previews the five steps in order', t => {
+  const f = setupFixture(t);
+  const env = { COPILOT_HOME: fakeCopilot(f) };
+  const result = f.run(['--host', 'copilot', '--companion', 'none', '--dry-run'], env);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /local Copilot marketplace.*\n.*Copilot dependencies.*\n.*whole Copilot profile.*\n.*copilot plugin install.*\n.*copilot mcp get agent-bridge --json/);
+  assert.deepEqual(readdirSync(env.COPILOT_HOME), []);
+});
+
+for (const [step, env, message, status] of [
+  ['marketplace add', { FAKE_COPILOT_FAIL: 'plugin marketplace add' }, /marketplace registration failed.*copilot plugin marketplace add/, 'not installed this run'],
+  ['dependencies', { FAKE_MISSING_SDK: '1' }, /dependencies failed.*hooks\/install-deps.sh/, 'marketplace registered'],
+  ['experimental mode', { FAKE_COPILOT_FAIL: 'config experimental true' }, /experimental mode failed.*copilot config experimental true/, 'dependencies ready'],
+  ['plugin install', { FAKE_COPILOT_FAIL: 'plugin install agent-companion@agent-companion' }, /plugin install failed.*copilot plugin install/, 'experimental mode enabled'],
+  ['missing MCP entry', { FAKE_ENTRY: 'missing' }, /MCP verification failed.*not found/, 'plugin installed; MCP verification pending'],
+  ['missing MCP timeout', { FAKE_ENTRY: 'del(.["agent-bridge"].timeout)' }, /MCP verification failed.*"timeout":null/, 'plugin installed; MCP verification pending'],
+  ['foreign plugin root', { FAKE_ENTRY: '.["agent-bridge"].env.PLUGIN_ROOT = "/elsewhere"' }, /MCP verification failed.*"PLUGIN_ROOT":"\/elsewhere"/, 'plugin installed; MCP verification pending'],
+]) {
+  test('Copilot stops at ' + step, t => {
+    const f = setupFixture(t);
+    const copilotHome = fakeCopilot(f);
+    const result = f.run(['--host', 'copilot', '--companion', 'none'], { COPILOT_HOME: copilotHome, ...env });
+    assert.equal(result.status, 1);
+    const output = result.stdout.replace(/\x1b\[[0-9;]*m/g, '');
+    assert.match(output.split('\n').find(line => line.startsWith('[FAIL] Copilot ')) ?? '', message);
+    assert.ok(output.split('\n').includes('Copilot: ' + status));
+    assert.doesNotMatch(output, /^Copilot: installed$/m);
+    assert.equal(existsSync(path.join(copilotHome, 'agent-companion/.host')), false);
+  });
+}
+
 test('OpenCode and all register the checkout plugin and marker; both skips it', t => {
   const f = setupFixture(t);
   writeExecutable(path.join(f.bin, 'claude'), '#!/bin/sh\n[ "$1" != plugin ] || echo \'[]\'\nexit 0\n');
@@ -715,23 +792,8 @@ exit 0
 `);
   const conf = path.join(f.home, 'xdg');
   const config = path.join(conf, 'opencode/opencode.jsonc');
-  const copilotHome = path.join(f.tmp, 'custom Copilot home');
+  const copilotHome = fakeCopilot(f);
   const env = { XDG_CONFIG_HOME: conf, COPILOT_HOME: copilotHome };
-  mkdirSync(copilotHome);
-  writeExecutable(path.join(f.bin, 'copilot'), `#!/bin/bash
-set -eu
-cd "$COPILOT_HOME"
-case "$*" in
-  "plugin marketplace list --help") ;;
-  "plugin marketplace list --json") if [ -f market ]; then cat market; else echo '[]'; fi ;;
-  "plugin marketplace add "*) test ! -e market; jq -n --arg src "Local: $4" '[{name:"agent-companion",source:$src}]' > market ;;
-  "config experimental true") echo '{"experimental":true}' > settings.json ;;
-  "plugin install agent-companion@agent-companion") test -f market; echo agent-companion > plugin ;;
-  *) exit 2 ;;
-esac
-`);
-  // Seed the package copied by the dependency installer (the fake npm is offline).
-  writeExecutable(path.join(f.bin, 'npm'), '#!/bin/bash\nif [ "$1" = --version ]; then echo 10; else mkdir -p node_modules/@modelcontextprotocol/sdk; echo "{}" > node_modules/@modelcontextprotocol/sdk/package.json; fi\n');
   const reviewer = path.join(copilotHome, 'agents/reviewer.agent.md');
   mkdirSync(path.dirname(reviewer));
   writeFileSync(reviewer, 'user-owned reviewer');

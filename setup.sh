@@ -446,8 +446,11 @@ if [ "$DO_OPENCODE" = 1 ]; then
   [ -z "$OPENCODE_IDLE" ] || echo "  For an already running service, opencode reload applies the timeout to open directories after jobs finish."
 fi
 if [ "$DO_COPILOT" = 1 ]; then
-  echo "  Register this checkout as a local Copilot marketplace and enable agent-companion."
+  echo "  Register this checkout as a local Copilot marketplace if needed."
+  echo "  Install Copilot dependencies with hooks/install-deps.sh."
   echo "  Enable experimental mode for the whole Copilot profile (copilot config experimental true)."
+  echo "  Run copilot plugin install agent-companion@agent-companion."
+  echo "  Verify this checkout's bridge with copilot mcp get agent-bridge --json."
 fi
 echo "  Write diagnostic install markers after each host finishes."
 if [ "$MODEL" = inherit ]; then
@@ -665,14 +668,62 @@ if [ "$DO_OPENCODE" = 1 ]; then
 fi
 
 if [ "$DO_COPILOT" = 1 ]; then
-  STEP="Copilot plugin installation"
-  host_paths copilot "$SCRIPT_DIR"
+  STEP="Copilot marketplace registration"
+  copilot_host=copilot
+  host_paths "$copilot_host" "$SCRIPT_DIR"
   check_copilot_market
-  [ -n "$market" ] || copilot plugin marketplace add "$SCRIPT_DIR"
-  COPILOT_STATUS="marketplace registered; plugin pending"
-  AGENT_COMPANION_HOST=copilot CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR" AGENT_COMPANION_REQUIRE_DEPS=1 /bin/bash "$SCRIPT_DIR/hooks/install-deps.sh"
-  copilot config experimental true
-  copilot plugin install agent-companion@agent-companion
+  if [ -z "$market" ] && ! copilot plugin marketplace add "$SCRIPT_DIR"; then
+    fail "Copilot marketplace registration failed — rerun copilot plugin marketplace add $(printf %q "$SCRIPT_DIR")"
+    exit 1
+  fi
+  COPILOT_STATUS="marketplace registered"
+  ok "Copilot $COPILOT_STATUS"
+
+  STEP="Copilot dependencies"
+  if ! AGENT_COMPANION_HOST="$copilot_host" CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR" AGENT_COMPANION_REQUIRE_DEPS=1 /bin/bash "$SCRIPT_DIR/hooks/install-deps.sh"; then
+    fail "Copilot dependencies failed — fix the hooks/install-deps.sh error above and rerun setup"
+    exit 1
+  fi
+  COPILOT_STATUS="dependencies ready"
+  ok "Copilot $COPILOT_STATUS"
+
+  STEP="Copilot experimental mode"
+  if ! copilot config experimental true; then
+    fail "Copilot experimental mode failed — rerun copilot config experimental true"
+    exit 1
+  fi
+  COPILOT_STATUS="experimental mode enabled"
+  ok "Copilot $COPILOT_STATUS"
+
+  STEP="Copilot plugin installation"
+  if ! copilot plugin install agent-companion@agent-companion; then
+    fail "Copilot plugin install failed — rerun copilot plugin install agent-companion@agent-companion"
+    exit 1
+  fi
+  COPILOT_STATUS="plugin installed; MCP verification pending"
+  ok "Copilot plugin installed"
+
+  STEP="Copilot MCP verification"
+  if ! result=$(copilot mcp get agent-bridge --json); then
+    fail "Copilot MCP verification failed — entry not found or unreadable; rerun copilot mcp get agent-bridge --json"
+    exit 1
+  fi
+  # Report the transport fields without exposing unrelated server environment variables.
+  entry=$(jq -cse 'select(length == 1) | .[0]["agent-bridge"] | objects |
+    {enabled, source, sourcePlugin, command, args, cwd, timeout,
+     AGENT_COMPANION_HOST: .env.AGENT_COMPANION_HOST, PLUGIN_ROOT: .env.PLUGIN_ROOT}' \
+    <<< "$result" 2>/dev/null) || entry="missing or invalid agent-bridge entry"
+  root=$(jq -er --arg host "$copilot_host" 'select(.enabled == true and .source == "plugin" and .sourcePlugin == "agent-companion"
+    and .command == "/bin/bash" and .args == ["${PLUGIN_ROOT}/hooks/launch-agent-bridge.sh"]
+    and .cwd == "${PLUGIN_ROOT}" and .AGENT_COMPANION_HOST == $host and .timeout == 1320000)
+    | .PLUGIN_ROOT | strings | select(startswith("/"))' <<< "$entry" 2>/dev/null) || root=""
+  if ! [ "$root" -ef "$SCRIPT_DIR" ]; then
+    fail "Copilot MCP verification failed — found $entry; inspect copilot mcp get agent-bridge --json for checkout $SCRIPT_DIR"
+    exit 1
+  fi
+  ok "Copilot agent-bridge MCP registration verified"
+  COPILOT_STATUS="MCP verified; marker pending"
+  STEP="Copilot diagnostic marker"
   mkdir -p "$HOST_STATE_DIR"
   printf 'copilot\n' > "$HOST_STATE_DIR/.host"
   COPILOT_STATUS=installed
