@@ -11,7 +11,6 @@ test('the Copilot spawn argv carries its permission flags and model selection us
   assert.deepEqual(COPILOT.acp.args({ model: 'claude-sonnet-4.6', env: {} }), [
     '--acp',
     '--disable-mcp-server', 'agent-bridge',
-    '--no-experimental',
     '--no-ask-user',
     '--allow-all-tools',
     '--allow-all-paths',
@@ -27,7 +26,9 @@ test('the Copilot spawn argv carries its permission flags and model selection us
     assert.equal(argv.includes('--reasoning-effort'), false);
   }
   assert.equal(COPILOT.acp.clientName, 'copilot-acp-daemon');
+  assert.equal(COPILOT.acp.args({}).includes('--no-experimental'), false, 'Copilot saves that flag to the profile');
   assert.deepEqual(COPILOT.acp.env({ env: {}, paths: { otelTraces: '/x/traces.jsonl' } }), {
+    COPILOT_PLUGIN_DIR_ONLY: 'true',
     COPILOT_OTEL_ENABLED: 'true',
     COPILOT_OTEL_FILE_EXPORTER_PATH: '/x/traces.jsonl',
   });

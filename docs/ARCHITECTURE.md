@@ -684,6 +684,13 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   Copilot disables the MCP server in ACP and skips marked hooks and extensions.
   The bridge also refuses delegation from recorded companion sessions.
   [Copilot recursion measurements](COPILOT_HOST_PLAN.md)
+- **`--no-experimental` is not per process (2026-12-03).** A Copilot companion
+  job must not load the host plugin's extension, or its session never opens.
+  Turning experimental mode off for the job with the flag looked right, but
+  Copilot 1.0.119 saves the flag to the profile: `experimental` read true
+  before the job and false after, and the host lost its wake. The job's
+  environment sets `COPILOT_PLUGIN_DIR_ONLY=true`, which hides installed
+  plugins from that process and writes nothing.
 - **The main conversation can call the bridge itself (2026-11-22).** Claude
   Code 2.1.330 supplied a session id without an agent id. A 150-second OpenCode
   job returned to that lead and all owned processes exited. On Codex CLI

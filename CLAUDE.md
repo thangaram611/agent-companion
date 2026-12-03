@@ -207,13 +207,14 @@ sender, mode, state and first line, including `not_delivered` messages.
 - **Keep the job marker out of the shared launcher.** Exiting on `AGENT_COMPANION_JOB`
   stops a marked Codex companion because its bridge is required. OpenCode's plugin
   returns early. Copilot ACP gets `--disable-mcp-server agent-bridge` and
-  `--no-experimental`, and marked hooks skip startup. `RECURSION_REFUSED` is the second line.
-- **A Copilot companion job runs with experimental features off.** `--allow-all-tools`
-  approves extension launches, and Copilot 1.0.118 holds `session/new` until every
-  started extension has joined. Our notice extension does not join a marked job, so
-  with the host plugin enabled a companion job never opened its session (measured
-  2026-12-03: no answer in 45 s; 25 ms with `--no-experimental`). The flag is per
-  process. Keep it, and keep the extension's marker check as the second line.
+  `COPILOT_PLUGIN_DIR_ONLY=true`, and marked hooks skip startup. `RECURSION_REFUSED` is the second line.
+- **A Copilot companion job runs without installed plugins.** With experimental mode
+  on, Copilot 1.0.119 never answers ACP `session/new` while any extension is
+  available, and our host plugin installs one for the wake (measured 2026-12-03:
+  no answer in 30 s; 24 ms with `COPILOT_PLUGIN_DIR_ONLY=true`). The variable hides
+  installed plugins from that process only. Never pass `--no-experimental`: Copilot
+  saves it to the profile, which turned the host's wake off. A person's own
+  extension still stops the job at its start deadline.
 - **Copilot's wake needs experimental mode.** Setup runs `copilot config experimental true`
   profile-wide. Copilot hides MCP server instructions by default, so tool descriptions
   must stand alone. Plugin calls time out at 180 s by default. Our manifest sets 1,320 s.
