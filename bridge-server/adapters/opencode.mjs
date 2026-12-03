@@ -1,4 +1,6 @@
 import { Agent, request } from 'node:http';
+import { isDeepStrictEqual } from 'node:util';
+import { delay } from '../controller/clock.mjs';
 import { createTurnAccumulator, parseOpenCodeModel } from './opencode-protocol.mjs';
 import { openCodeCliMajor } from '../../lib/opencode-cli.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
@@ -126,12 +128,40 @@ class OpenCodeAdapter {
   get sessionPath() { return '/session/' + encodeURIComponent(this.sessionId); }
   get locationQuery() { return '?location[directory]=' + encodeURIComponent(this.cwd); }
 
+  // After a cold start OpenCode fills its catalog one provider at a time and
+  // answers with what it has so far. On 2.4.3, five cold starts went from
+  // empty to 28, 38 and then 40 models with gaps of at most 70 ms, and the
+  // default model changed on the way. So an answer counts once it is non-empty
+  // and has not changed for 250 ms; after 3 seconds the last answer is used.
+  // Later reads on this adapter ask once. `model.updated` on the event stream
+  // followed the full list in all five runs and could replace the quiet
+  // period if it proves too weak.
+  async _readCatalog(path, nonEmpty) {
+    const read = async () => (await this._request(path)).data?.data;
+    this.catalogDeadline ??= this.clock.monotonic() + 3000;
+    let data = await read(), stableSince = this.clock.monotonic();
+    for (;;) {
+      const now = this.clock.monotonic();
+      if (now >= this.catalogDeadline) return data;
+      if (nonEmpty(data) && now - stableSince >= 250) {
+        this.catalogDeadline = now;
+        return data;
+      }
+      await delay(this.clock, 25);
+      const next = await read();
+      if (!isDeepStrictEqual(next, data)) {
+        data = next;
+        stableSince = this.clock.monotonic();
+      }
+    }
+  }
+
   async defaultModel(query = '?directory=' + encodeURIComponent(this.cwd)) {
-    return (await this._request('/model/default' + query)).data?.data;
+    return this._readCatalog('/model/default' + query, model => model?.providerID && model.id);
   }
 
   async listModels() {
-    return (await this._request('/model?directory=' + encodeURIComponent(this.cwd))).data?.data;
+    return this._readCatalog('/model?directory=' + encodeURIComponent(this.cwd), list => Array.isArray(list) && list.length);
   }
 
   async openHistory({ historyId, model = this.model, effort }) {

@@ -191,6 +191,11 @@ sender, mode, state and first line, including `not_delivered` messages.
 - **Give OpenCode probes their own port first.** Any `opencode` command can
   start the managed service. Its fixed machine-wide port defaults to 49374.
   A test service there blocks the user's OpenCode. Stop the probe's service on exit.
+- **OpenCode answers before its catalog has loaded.** After a cold start on
+  2.4.3, `/model/default` and `/model` were empty, then held one provider's
+  models and a different default, for about half a second. The adapter reads
+  them through `_readCatalog`, which waits until the answer stops changing.
+  A new catalog read goes through it too.
 - **OpenCode can finish a turn while its shell is still running.** On 2.4.0
   both explicit background and timed-out foreground calls report tool success
   with running metadata. Use the original shell input to decide which holds the

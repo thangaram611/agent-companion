@@ -78,6 +78,10 @@ function setup(t, extra = {}) {
     promise.then(r => { result = r; done = true; }, e => { error = e; done = true; });
     await until(async () => {
       if (done) return true;
+      // Advance polling delays between responses, leaving in-flight HTTP to real I/O.
+      if (adapters.some(a => Object.keys(a.http.freeSockets).length)) {
+        if ([...clock.timers.values()].some(timer => timer.at === clock.time + 25)) await clock.advance(25);
+      }
       // Give actual child exit/reaping I/O time before advancing virtual cleanup
       // deadlines. Advancing on every yield can exhaust 500 ms before one exit.
       for (const s of supervisors) {
@@ -95,6 +99,51 @@ function setup(t, extra = {}) {
   const finish = (sent) => settle(waitForResult(controller, { thread: records.readJob(sent.jobId).thread, jobId: sent.jobId, timeoutMs: 100_000 }));
   return { dir, env, clock, provider, controller, records, adapters, supervisors, send, settle, finish, requests };
 }
+
+test('openHistory waits for the final OpenCode default before delivering', async t => {
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'staged-catalog' });
+  const start = h.clock.now();
+  const sent = await h.send();
+  assert.equal(sent.effectiveModel.id, 'first');
+  // The fourth read first saw the final default, 75 ms into the poll.
+  assert.equal(h.records.readJob(sent.jobId).deliveredAt - start, 75 + 250);
+  const result = await h.finish(sent);
+  assert.equal(result.text, 'answer: hello');
+  assert.equal(result.effectiveModel.id, 'first');
+});
+
+test('an inherited OpenCode model with explicit effort pins the final default', async t => {
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'staged-catalog' });
+  const sent = await h.send({ effort: 'low' });
+  const write = h.requests().find(r => r.method === 'POST' && r.path?.endsWith('/model'));
+  assert.deepEqual(write?.body.model, { providerID: 'fixture', id: 'first', variant: 'soft' });
+  assert.equal((await h.finish(sent)).outcome, 'completed');
+});
+
+test('listModels returns the full OpenCode catalog for effort selection', async t => {
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'staged-catalog' });
+  const sent = await h.send({ model: 'fixture/chosen', effort: 'low' });
+  assert.deepEqual(h.adapters[0].models.map(m => m.id), ['first', 'second', 'chosen', 'bare', 'transient']);
+  assert.equal((await h.finish(sent)).effectiveModel.variant, 'fast');
+});
+
+test('a permanently empty OpenCode default fails after the catalog deadline', async t => {
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'empty-catalog' });
+  const start = h.clock.now();
+  const result = await h.send();
+  assert.equal(result.detail, 'history_create_failed');
+  assert.equal(h.records.readJob(result.jobId).terminal.at - start, 3000);
+  assert.equal(h.requests().some(r => r.path?.endsWith('/prompt')), false);
+});
+
+test('a complete OpenCode catalog costs one quiet period across both reads', async t => {
+  const h = setup(t);
+  const start = h.clock.now();
+  const sent = await h.send({ effort: 'low' });
+  assert.equal(h.records.readJob(sent.jobId).deliveredAt - start, 250);
+  assert.equal(h.requests().filter(r => r.path === '/api/model').length, 1);
+  assert.equal((await h.finish(sent)).outcome, 'completed');
+});
 
 test('provider readiness is cached and never spawns; model gate and capabilities match the contract', t => {
   const h = setup(t);
@@ -378,6 +427,7 @@ for (const model of [undefined, 'fixture/chosen#fast']) test(`OpenCode without e
     assert.equal(result.effectiveEffort, null);
   }
   assert.equal(h.requests().some(r => r.path === '/api/model'), false);
+  if (model) assert.equal(h.requests().some(r => r.path === '/api/model/default'), false);
 });
 
 const intervene = (h, sent, mode, text) => h.controller.intervene({ jobId: sent.jobId, from: 'user', mode, text });
