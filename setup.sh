@@ -79,8 +79,8 @@ Usage: $(basename "$0") [--host ${HOST_IDS// /|}|both|all] [--companion ${COMPAN
   --host ${HOST_IDS// /|}|both|all   install that host surface (default: detect installed CLIs)
   --companion ${COMPANION_IDS// /|}|auto|none
                              choose a default companion (default: preserve existing config,
-                             otherwise select the only ready companion). none preserves
-                             config; auto explicitly selects the only ready companion.
+                             otherwise use auto). With several ready, auto offers a
+                             recommendation (--yes accepts it). none preserves config.
   --model <id|inherit>       save a model for an explicit companion; inherit clears it
   --codex-unload-delay <seconds|default>
                              how long Codex keeps a conversation you left loaded
@@ -394,9 +394,11 @@ plan_companion() {
 plan_companion
 CURRENT="$(jq -r '.configuration.summary' "$plan_file")"
 echo "Shared companion: $CURRENT"
-jq -r '.companions[] | "  \(.displayName): " + (if .ready then "ready" else "not ready" end), (.blockers[], .warnings[] | "    " + .message), (.nextSteps[] | "    Next: " + .)' "$plan_file"
+jq -r '.plan.recommendation as $rec | .companions[] | "  \(.displayName): " + (if .ready then "ready" else "not ready" end) + (if .id == $rec.id then " [recommended]\n    " + $rec.reason else "" end), (.blockers[], .warnings[] | "    " + .message), (.nextSteps[] | "    Next: " + .)' "$plan_file"
 if jq -e '.plan.kind == "ask"' "$plan_file" >/dev/null; then
-  read -r -p "Shared default companion [${COMPANION_IDS// /$slash}/none]: " COMPANION
+  recommended=$(jq -r '.plan.recommendation.id // empty' "$plan_file")
+  read -r -p "Shared default companion [${COMPANION_IDS// /$slash}/none${recommended:+, Enter for $recommended}]: " COMPANION
+  COMPANION=${COMPANION:-$recommended}
   ONBOARD_ARGS+=(--companion "$COMPANION" --yes)
   if jq -e --arg id "$COMPANION" '.companions[$id].capabilities.modelSelection == true' "$plan_file" >/dev/null; then
     read -r -p "Default model for $COMPANION [Enter keeps saved model, inherit clears it]: " MODEL

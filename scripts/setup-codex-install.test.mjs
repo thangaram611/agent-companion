@@ -447,8 +447,8 @@ test('setup unknown options direct the user to setup help', t => {
   assert.match(r.stdout, /bash setup.sh --help/);
 });
 
-test('preflight refuses missing hosts, missing authentication and ambiguous companions without installation', async (t) => {
-  for (const scenario of ['missing host', 'authentication', 'multiple companions', 'none ready', 'both hosts']) {
+test('preflight refuses missing hosts, missing authentication and ambiguous hosts without installation', async (t) => {
+  for (const scenario of ['missing host', 'authentication', 'none ready', 'both hosts']) {
     await t.test(scenario, (t) => {
       const f = setupFixture(t);
       let args = ['--host', 'codex', '--companion', 'codex', '--skip-tests'];
@@ -460,10 +460,6 @@ test('preflight refuses missing hosts, missing authentication and ambiguous comp
         env.FAKE_CODEX_AUTH_FAIL = '1';
         if (scenario === 'none ready') args = ['--host', 'codex', '--skip-tests'];
         message = /authentication|codex login/;
-      } else if (scenario === 'multiple companions') {
-        writeExecutable(path.join(f.bin, 'copilot'), '#!/bin/sh\necho copilot-fake\n');
-        env.COPILOT_BIN = path.join(f.bin, 'copilot');
-        args = ['--host', 'codex', '--skip-tests']; message = /multiple companions ready/;
       } else {
         writeExecutable(path.join(f.bin, 'claude'), '#!/bin/sh\n[ "$1" != plugin ] || echo \'[]\'\nexit 0\n');
         args = ['--companion', 'none', '--yes']; message = /Multiple hosts are installed/;
@@ -477,6 +473,17 @@ test('preflight refuses missing hosts, missing authentication and ambiguous comp
       assert.equal(existsSync(f.settingsFile), false);
     });
   }
+});
+
+test('setup preview prints the recommended companion and its reason under --yes', t => {
+  const f = setupFixture(t);
+  const bin = path.join(f.bin, 'copilot');
+  writeExecutable(bin, '#!/bin/sh\necho copilot-fake\n');
+  const r = f.run(['--host', 'codex', '--yes', '--dry-run'], { COPILOT_BIN: bin });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Copilot: ready and a different product from Codex, but sign-in is unverified/);
+  assert.match(r.stdout, /set default companion to copilot/);
+  f.assertNoInstall();
 });
 
 test('dry-run previews a clean install and --no-companion-check explicitly defers authentication', (t) => {

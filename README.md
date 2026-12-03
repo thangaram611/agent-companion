@@ -267,7 +267,7 @@ to the bridge. Use saved defaults or name the model in your request.
 | Setup flag | Effect |
 | --- | --- |
 | `--host` | Install for `claude`, `codex`, `opencode`, `copilot` or `all`. `both` selects Claude Code and Codex. Setup detects a sole host. With multiple hosts present, choose at the prompt or pass the flag for unattended setup. |
-| `--companion` | Choose `opencode`, `copilot`, `codex`, `antigravity`, `grok` or `claude`. Omit to preserve existing defaults. On a clean install, setup selects the only ready companion or asks you to choose. `auto` selects the only ready one. `none` installs the host and preserves defaults. |
+| `--companion` | Choose `opencode`, `copilot`, `codex`, `antigravity`, `grok` or `claude`. Omit to preserve existing defaults. On a clean install, setup selects the only ready companion. With several ready it recommends one, with its reason, and asks; `--yes` takes the recommendation. `auto` does the same explicitly. `none` installs the host and preserves defaults. |
 | `--model` | Save a model for an explicitly named companion. Use `inherit` to clear it. |
 | `--codex-unload-delay` | For `codex`, `both` or `all`, set idle seconds (zero allowed). `default` removes the setting. |
 | `--opencode-idle-timeout` | For `opencode` or `all`, set a global idle duration such as `"90 minutes"`. `false` disables idle unloading. `default` removes the setting. Omit to keep the current value. |

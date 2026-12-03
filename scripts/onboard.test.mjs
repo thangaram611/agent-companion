@@ -77,18 +77,48 @@ test('planOnboard: auto picks the single ready companion', () => {
   assert.equal(plan.autoSelected, true);
 });
 
-test('planOnboard: auto with both ready under --yes is ambiguous', () => {
-  const companions = { opencode: companion('opencode', true), copilot: companion('copilot', true) };
-  const plan = planOnboard({ options: parseArgs(['--companion', 'auto', '--yes']), companions });
-  assert.equal(plan.kind, 'error');
-  assert.equal(plan.code, 'ambiguous_companion');
-});
+const codexReason = 'Codex: ready, signed in, and a different product from Claude Code';
+
+for (const [scenario, host, reports, id, reason] of [
+  ['Claude host', 'claude', { claude: true, opencode: true, codex: true }, 'codex', codexReason],
+  ['Codex host', 'codex', { antigravity: true, opencode: true, codex: true }, 'opencode',
+    'OpenCode: ready, signed in, and a different product from Codex'],
+  ['both hosts', 'both', { claude: true, codex: true, antigravity: true }, 'antigravity',
+    'Antigravity: ready, signed in, and a different product from Claude Code and Codex'],
+  ['unverified behind verified', 'codex', { copilot: 'unknown', claude: true }, 'claude',
+    'Claude Code: ready, signed in, and a different product from Codex'],
+  ['different product fallback', 'codex', { codex: true, copilot: 'unknown', grok: true }, 'copilot',
+    'Copilot: ready and a different product from Codex, but sign-in is unverified'],
+  ['Grok credential presence', 'claude', { claude: true, grok: true }, 'grok',
+    'Grok: ready and a different product from Claude Code, but sign-in is unverified'],
+  ['same product fallback', 'both', { claude: true, codex: true }, 'codex',
+    'Codex: ready, but all ready companions are host products'],
+  ['all hosts', 'all', { codex: true, opencode: true, antigravity: true }, 'antigravity',
+    'Antigravity: ready, signed in, and a different product from the selected hosts'],
+]) {
+  test(`recommendation for ${scenario}`, () => {
+    const companions = Object.fromEntries(Object.entries(reports).map(([key, authenticated]) =>
+      [key, companion(key, true, { authenticated })]));
+    const plan = planOnboard({ options: parseArgs(['--host', host, '--yes']), companions });
+    assert.equal(plan.kind, 'chosen');
+    assert.equal(plan.id, id);
+    assert.deepEqual(plan.recommendation, { id, reason });
+  });
+}
 
 test('planOnboard: auto with none ready under --yes errors', () => {
   const companions = { opencode: companion('opencode', false), copilot: companion('copilot', false) };
   const plan = planOnboard({ options: parseArgs(['--companion', 'auto', '--yes']), companions });
   assert.equal(plan.kind, 'error');
   assert.equal(plan.code, 'no_ready_companion');
+});
+
+test('no ready companion offers no recommendation or Enter default', () => {
+  const companions = { codex: companion('codex', false, { authenticated: true }) };
+  const plan = planOnboard({ options: parseArgs([]), companions });
+  assert.equal(plan.kind, 'ask');
+  assert.deepEqual(plan.candidates, ['codex']);
+  assert.equal(plan.recommendation, null);
 });
 
 test('planOnboard: no companion, interactive → ask', () => {
@@ -126,6 +156,48 @@ function run(args, env = {}, files = {}, script = SCRIPT) {
     rmSync(home, { recursive: true, force: true });
   }
 }
+
+const severalReady = { CODEX_BIN: '/usr/bin/true', COPILOT_BIN: '/usr/bin/true' };
+
+test('several ready under --yes print the reason and save the recommendation', () => {
+  const r = run(['--host', 'claude', '--set-default', '--yes'], severalReady);
+  assert.equal(r.code, 0, r.stderr);
+  assert.ok(r.stdout.includes(`[OK] Recommended: ${codexReason}\n`));
+  assert.equal(r.settings.companion, 'codex');
+});
+
+test('recommendation is present in plan and apply JSON', () => {
+  for (const args of [['--plan'], []]) {
+    const r = run(['--host', 'claude', '--yes', '--json', ...args], severalReady);
+    const out = JSON.parse(r.stdout || '{}');
+    assert.deepEqual((out.plan ?? out).recommendation, { id: 'codex', reason: codexReason });
+  }
+});
+
+test('interactive prompt marks the recommendation and Enter accepts it', () => {
+  // Feed a terminal reply to each real readline question, including the model prompt.
+  const terminal = `
+    const { PassThrough } = await import('node:stream');
+    const input = new PassThrough();
+    input.isTTY = true;
+    Object.defineProperty(process, 'stdin', { value: input });
+    const output = process.argv.includes('--json') ? process.stderr : process.stdout;
+    const write = output.write.bind(output);
+    output.write = (chunk, ...args) => {
+      if (String(chunk).includes('Companion [') || String(chunk).includes('Model for ')) {
+        setImmediate(() => input.write('\\n'));
+      }
+      return write(chunk, ...args);
+    };
+  `;
+  const env = { ...severalReady, NODE_OPTIONS: '--import=data:text/javascript;base64,' + Buffer.from(terminal).toString('base64') };
+  const r = run(['--host', 'claude'], env);
+  assert.ok(r.stdout.includes(`[recommended]\n  ${codexReason}\n`), r.stdout + r.stderr);
+  assert.ok(r.stdout.includes('Enter for codex'));
+  assert.equal(r.settings.companion, 'codex');
+  const json = run(['--host', 'claude', '--json'], env);
+  assert.deepEqual(JSON.parse(json.stdout).recommendation, { id: 'codex', reason: codexReason });
+});
 
 function saved(companion, models = {}) {
   const companions = Object.fromEntries(Object.entries(models).map(([id, model]) => [id, { model }]));

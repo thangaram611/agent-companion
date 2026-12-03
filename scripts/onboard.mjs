@@ -13,7 +13,7 @@
 //   node scripts/onboard.mjs --companion opencode --smoke
 //
 // Exit codes: 0 ready / host-only / informational; 1 unhandled error; 2 usage error
-// (unknown companion, ambiguous --companion auto under --yes, missing companion under
+// (unknown companion, missing companion under
 // --yes); 3 companion chosen but not ready (actionable next steps printed),
 // unless --no-companion-check is passed.
 
@@ -23,7 +23,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import readline from 'node:readline/promises';
 
-import { COMPANION_IDS, getCompanionById, modelHint } from '../lib/companion-registry.mjs';
+import { RECOMMENDATION_ORDER, COMPANION_IDS, getCompanionById, modelHint } from '../lib/companion-registry.mjs';
 import {
   inspectCompanions,
   lastCompanionChecks,
@@ -74,6 +74,21 @@ export function parseArgs(argv) {
   return opts;
 }
 
+export function recommendCompanion(host, companions) {
+  const hosts = host === 'both' ? [HOSTS.claude.id, HOSTS.codex.id]
+    : host === 'all' ? Object.keys(HOSTS) : [host];
+  const ready = RECOMMENDATION_ORDER.filter(id => companions[id]?.ready);
+  if (!ready.length) return null;
+  const different = ready.filter(id => !hosts.includes(id));
+  const verified = different.find(id => companions[id].authenticated === true && !getCompanionById(id).auth.presenceOnly);
+  const id = verified ?? different[0] ?? ready[0];
+  const name = getCompanionById(id).shortName;
+  const hostName = host === 'all' ? 'the selected hosts' : hosts.map(h => HOSTS[h].displayName).join(' and ');
+  if (verified) return { id, reason: `${name}: ready, signed in, and a different product from ${hostName}` };
+  if (different.length) return { id, reason: `${name}: ready and a different product from ${hostName}, but sign-in is unverified` };
+  return { id, reason: `${name}: ready, but all ready companions are host products` };
+}
+
 // Pure planner: given parsed options + inspected companion readiness, decide the
 // outcome without performing any IO. Returns one of:
 //   { kind: 'host-only' }
@@ -120,21 +135,18 @@ export function planOnboard({ options, companions, configuration }) {
 
   // t is 'auto' or undefined → choose by readiness.
   const readyIds = Object.values(companions).filter((r) => r.ready).map((r) => r.id);
-  if (readyIds.length === 1) {
-    const id = readyIds[0];
-    return { ...planOnboard({ options: { ...options, companion: id }, companions, configuration }), autoSelected: true };
+  const recommendation = recommendCompanion(options.host ?? 'both', companions);
+  if (recommendation && (readyIds.length === 1 || options.yes)) {
+    const chosen = planOnboard({ options: { ...options, companion: recommendation.id }, companions, configuration });
+    return { ...chosen, autoSelected: true, recommendation };
   }
   if (readyIds.length === 0) {
     if (options.yes) {
       return { kind: 'error', code: 'no_ready_companion', message: 'no companion is ready. Install/authenticate one, use --companion none for host-only setup, or explicitly defer readiness with --companion <id> --no-companion-check. Run node scripts/onboard.mjs --list-companions.' };
     }
-    return { kind: 'ask', candidates: Object.keys(companions) };
+    return { kind: 'ask', candidates: Object.keys(companions), recommendation };
   }
-  // Multiple ready.
-  if (options.yes) {
-    return { kind: 'error', code: 'ambiguous_companion', message: `multiple companions ready (${readyIds.join(', ')}). Pass --companion <id>.`, candidates: readyIds };
-  }
-  return { kind: 'ask', candidates: readyIds };
+  return { kind: 'ask', candidates: readyIds, recommendation };
 }
 
 function inspectConfiguration(defaultCompanion, companions) {
@@ -145,16 +157,17 @@ function inspectConfiguration(defaultCompanion, companions) {
   return { exists: !!defaultCompanion.companion, defaultCompanion, summary };
 }
 
-function printCompanionReport(report, { json } = {}) {
-  if (json) return; // JSON mode prints the whole object once at the end.
-  console.log(`\n${report.displayName} — ${companionReadinessSummary(report)}`);
-  if (report.defaultModel) console.log(`  default model: ${report.defaultModel.model || 'inherit'} (${report.defaultModel.source})`);
-  if (report.binary) console.log(`  binary: ${report.binary}${report.version ? ` (${report.version})` : ''}`);
-  for (const b of report.blockers || []) console.log(`  ✗ ${b.message}`);
-  for (const w of report.warnings || []) console.log(`  ! ${w.message}`);
+function printCompanionReport(report, recommendation, print = console.log) {
+  const recommended = recommendation?.id === report.id;
+  print(`\n${report.displayName} — ${companionReadinessSummary(report)}${recommended ? ' [recommended]' : ''}`);
+  if (recommended) print(`  ${recommendation.reason}`);
+  if (report.defaultModel) print(`  default model: ${report.defaultModel.model || 'inherit'} (${report.defaultModel.source})`);
+  if (report.binary) print(`  binary: ${report.binary}${report.version ? ` (${report.version})` : ''}`);
+  for (const b of report.blockers || []) print(`  ✗ ${b.message}`);
+  for (const w of report.warnings || []) print(`  ! ${w.message}`);
   if (report.nextSteps?.length) {
-    console.log('  next steps:');
-    for (const s of report.nextSteps) console.log(`    - ${s}`);
+    print('  next steps:');
+    for (const s of report.nextSteps) print(`    - ${s}`);
   }
 }
 
@@ -231,6 +244,7 @@ async function main() {
     configuration.defaultModel = readDefaultModel(defaultCompanion.companion, env, console.warn, settings);
   }
   let plan = planOnboard({ options, companions, configuration });
+  const { recommendation } = plan;
   if (options.model !== undefined && plan.kind === 'error' && (!options.plan || options.listCompanions)) {
     console.error(`[FAIL] ${plan.code}: ${plan.message}`);
     process.exit(2);
@@ -259,7 +273,7 @@ async function main() {
     else {
       console.log(`Current companion: ${configuration.summary}`);
       console.log(`Plan: ${plan.kind === 'chosen' ? `${plan.writeDefault ? 'set default to' : 'check'} ${plan.id}; ${modelIntent(plan.model)}` : plan.message || 'preserve configuration'}`);
-      for (const report of Object.values(companions)) printCompanionReport(report);
+      for (const report of Object.values(companions)) printCompanionReport(report, recommendation);
     }
     process.exit(ok ? 0 : plan.kind === 'chosen' ? 3 : 2);
   }
@@ -270,10 +284,12 @@ async function main() {
       console.error(`[FAIL] no --companion given and not a tty; pass --companion ${[...COMPANION_IDS].join('|')}|none.`);
       process.exit(2);
     }
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    console.log('Select a companion:');
-    for (const r of Object.values(companions)) printCompanionReport(r);
-    const ans = (await rl.question(`\nCompanion [${plan.candidates.join('/')}/none]: `)).trim().toLowerCase();
+    const rl = readline.createInterface({ input: process.stdin, output: options.json ? process.stderr : process.stdout });
+    const print = options.json ? console.error : console.log;
+    print('Select a companion:');
+    for (const r of Object.values(companions)) printCompanionReport(r, recommendation, print);
+    const hint = recommendation ? `, Enter for ${recommendation.id}` : '';
+    const ans = (await rl.question(`\nCompanion [${plan.candidates.join('/')}/none${hint}]: `)).trim().toLowerCase() || recommendation?.id || '';
     let model;
     if (companions[ans]?.capabilities.modelSelection) {
       const answer = (await rl.question(`Model for ${ans} [Enter keeps saved model, inherit clears it]: `)).trim();
@@ -292,7 +308,7 @@ async function main() {
 
   if (plan.kind === 'host-only' || plan.kind === 'preserved') {
     const msg = `configuration preserved; companion: ${configuration.summary}.`;
-    if (options.json) console.log(JSON.stringify({ ok: true, host: options.host, companion: null, wroteDefault: false,
+    if (options.json) console.log(JSON.stringify({ ok: true, host: options.host, companion: null, recommendation, wroteDefault: false,
       model: plan.model, configuration, note: msg }, null, 2));
     else console.log(`[OK] ${msg}`);
     process.exit(0);
@@ -336,9 +352,10 @@ async function main() {
   const model = { ...plan.model, current: defaultModel.model, source: defaultModel.source };
   report.defaultModel = defaultModel;
   if (options.json) {
-    console.log(JSON.stringify({ ok: report.ready && smoke?.passed !== false, host: options.host, companion: id, wroteDefault: wrote, model, autoSelected: !!plan.autoSelected, configuration: current, report, smoke }, null, 2));
+    console.log(JSON.stringify({ ok: report.ready && smoke?.passed !== false, host: options.host, companion: id, recommendation, wroteDefault: wrote, model, autoSelected: !!plan.autoSelected, configuration: current, report, smoke }, null, 2));
   } else {
-    if (plan.autoSelected) console.log(`[OK] auto-selected the only ready companion: ${id}`);
+    if (plan.autoSelected && Object.values(companions).some(r => r.ready && r.id !== id)) console.log(`[OK] Recommended: ${recommendation.reason}`);
+    else if (plan.autoSelected) console.log(`[OK] auto-selected the only ready companion: ${id}`);
     printCompanionReport(report);
     if (wrote) console.log(`\n[OK] wrote default companion: ${id}`);
     if (wroteModel) console.log(plan.model.action === 'set' ? `[OK] wrote default model for ${id}: ${plan.model.requested}` : `[OK] cleared saved default model for ${id}`);
