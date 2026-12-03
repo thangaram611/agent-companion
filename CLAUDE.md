@@ -153,7 +153,8 @@ sender, mode, state and first line, including `not_delivered` messages.
 | `bridge-server/ui/model.mjs` | Live-view state, keys, message boxes and frame composition; `app.mjs` is only the Ink layer and the `ui` entry point. |
 | `bridge-server/ui/inbox.mjs` | The views' job writes: atomic 0600 inbox request files, deleting each outcome read, and `send` (`launch-ui.sh send`) for the Claude pane's message box. |
 | `hooks/mod.ts` | Claude's running-thread band above the prompt and the `/companion` pane. A card opens its thread's latest job. |
-| `hooks/launch-ui.sh`, `scripts/install-ui-launcher.mjs` | The `~/.local/bin/agent-companion` launcher, the live view and its package-free `defaults`, `jobs`, `follow` and `send` commands. |
+| `lib/ui-launcher.mjs` | The `~/.local/bin/agent-companion` launcher file: its body, ownership line and atomic write. `scripts/install-ui-launcher.mjs` is its command for `setup.sh`. |
+| `hooks/launch-ui.sh` | The live view and its package-free `defaults`, `jobs`, `follow` and `send` commands. |
 
 ## Things that will bite you
 
