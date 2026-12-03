@@ -232,7 +232,7 @@ test('Enter runs one verification job before saving the named companion and mode
   const r = runWithJob(chooseCodex, terminalEnv(''));
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.stdout.split(jobQuestion).length - 1, 1);
-  assert.equal(r.stderr.trim(), 'fixture job started');
+  assert.equal(r.stderr.trim(), 'fixture job started model=gpt-5.4 effort=-');
   assert.equal(r.settings.companion, 'codex');
   assert.equal(r.settings.companions.codex.model, 'gpt-5.4');
   assert.match(r.stdout, /\[OK\] Codex CLI verified\./);
@@ -246,9 +246,25 @@ test('a failed verification prints the job reason and leaves settings and eviden
     'companion-checks.json': JSON.stringify({ codex: { verifiedAt: '2026-12-01T12:00:00.000Z' } }) };
   const r = runWithJob(chooseCodex, { ...terminalEnv('yes'), FIXTURE_JOB_ERROR: reason }, files);
   assert.equal(r.code, 3, r.stderr);
-  assert.equal(r.stderr.trim(), 'fixture job started');
+  assert.equal(r.stderr.trim(), 'fixture job started model=gpt-5.4 effort=-');
   assert.ok(r.stdout.includes('[FAIL] ' + reason), r.stdout);
   assert.deepEqual(r.stored, files);
+});
+
+// A first send to a new thread uses the saved model and effort, so the job that
+// verifies the default must start with them too.
+test('the verification job starts with the model and effort a first send would use', () => {
+  const files = { 'settings.json': JSON.stringify({ companions: { codex: { model: 'saved-model', effort: 'low' } } }) };
+  const choose = ['--set-default', '--companion', 'codex'];
+  for (const [args, started] of [
+    [choose, 'model=saved-model effort=low'],
+    [[...choose, '--model', 'gpt-5.4'], 'model=gpt-5.4 effort=low'],
+    [[...choose, '--model', 'inherit'], 'model=- effort=low'],
+  ]) {
+    const r = runWithJob(args, terminalEnv(''), files);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stderr.trim(), 'fixture job started ' + started);
+  }
 });
 
 test('declining the job on the sole recommendation saves it and explains how to verify later', () => {
@@ -278,7 +294,7 @@ test('--smoke explicitly runs one job without a question and records it even wit
   for (const flags of [['--yes'], []]) {
     const r = runWithJob(['--companion', 'codex', '--smoke', ...flags], terminalEnv('n'));
     assert.equal(r.code, 0, r.stderr);
-    assert.equal(r.stderr.trim(), 'fixture job started');
+    assert.equal(r.stderr.trim(), 'fixture job started model=- effort=-');
     assert.ok(!r.stdout.includes('[y/N]') && !r.stdout.includes('[Y/n]'));
     assert.deepEqual(r.settings, {});
     assert.ok(Number.isFinite(Date.parse(r.checks?.codex.verifiedAt)));

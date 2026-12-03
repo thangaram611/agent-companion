@@ -32,7 +32,7 @@ import {
   probeCommand,
 } from '../lib/companion-diagnostics.mjs';
 import { writeDefaultCompanion, readDefaultCompanion, writeCompanionChecks,
-  readDefaultModel, writeDefaultModel, clearDefaultModel, isModelAllowedFor } from '../lib/state.mjs';
+  readDefaultModel, readDefaultEffort, writeDefaultModel, clearDefaultModel, isModelAllowedFor } from '../lib/state.mjs';
 import { loadSettings, readSettings, settingsPath } from '../lib/settings.mjs';
 import { Controller } from '../bridge-server/controller/controller.mjs';
 import { createProviders } from '../bridge-server/providers.mjs';
@@ -182,7 +182,7 @@ function modelIntent(model) {
 }
 
 // Opt-in smoke: one controller-owned job, with a two-minute budget.
-export async function runSmoke(id, env, controllerOptions = {}) {
+export async function runSmoke(id, env, controllerOptions = {}, selection = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agent-onboard-smoke-')));
   const controller = new Controller({ env, records: new Records({ dir: join(dir, 'state') }),
     providers: createProviders(env),
@@ -192,7 +192,7 @@ export async function runSmoke(id, env, controllerOptions = {}) {
   const thread = `onboard-${process.pid}`;
   let jobId;
   try {
-    ({ jobId } = await controller.send({ thread, companion: id, cwd: dir,
+    ({ jobId } = await controller.send({ thread, companion: id, cwd: dir, ...selection,
       text: 'Reply with the single word: ready', signal: abort.signal }));
     await controller.wait({ thread, jobId, timeoutMs: 120_000, signal: abort.signal });
     const result = controller.status({ jobId })?.result;
@@ -353,7 +353,11 @@ export async function main(controllerOptions) {
       detail: `${report.displayName} is not verified by this run. To verify later, run agent-companion setup --companion ${id} --smoke.` };
   }
   if (runJob) {
-    smoke = report.ready ? await runSmoke(id, env, controllerOptions)
+    // The job runs as a first send would once this run has saved its choices.
+    const model = plan.model.action === 'set' ? plan.model.requested
+      : plan.model.action === 'clear' ? null : readDefaultModel(id, env).model;
+    const { effort } = readDefaultEffort(id, env);
+    smoke = report.ready ? await runSmoke(id, env, controllerOptions, { ...(model && { model }), ...(effort && { effort }) })
       : { supported: false, passed: null, detail: 'companion not ready; skipping smoke.' };
   }
 

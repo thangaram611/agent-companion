@@ -3,11 +3,11 @@ import { fakeAdapter } from '../controller/helpers.mjs';
 import { main } from '../../scripts/onboard.mjs';
 
 const adapter = fakeAdapter({
-  start() { console.error('fixture job started'); },
+  start({ model, effort }) { console.error(`fixture job started model=${model ?? '-'} effort=${effort ?? '-'}`); },
   historyError: process.env.FIXTURE_JOB_ERROR,
 });
 adapter.terminal.resolve({ outcome: 'completed', text: 'ready' });
 await main({
-  providers: { codex: { ready: true, enabled: true, create: () => adapter } },
+  providers: { codex: { ready: true, enabled: true, modelAllowed: () => true, create: () => adapter } },
   createSupervisor: () => ({ terminate: async () => ({ gone: true }) }),
 });
