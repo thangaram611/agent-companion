@@ -149,7 +149,10 @@ class OpenCodeAdapter {
         if (!parsed) throw failure('ModelNotAllowed');
         const [id, variant] = parsed.modelID.split('#');
         resolved = { providerID: parsed.providerID, id, ...(variant ? { variant } : {}) };
-      } else resolved = session.model || await this.defaultModel(this.locationQuery);
+      } else {
+        resolved = session.model || await this.defaultModel(this.locationQuery);
+        if (resolved == null) throw new Error('OpenCode has no default model. Pass model on the send or save a default with agent-companion defaults opencode model=provider/model.');
+      }
       if (effort !== undefined) {
         this.models = await this.listModels();
         const name = `${resolved?.providerID}/${resolved?.id}`;
@@ -164,8 +167,6 @@ class OpenCodeAdapter {
         if (ack.status !== 204) throw failure('ModelSelectionUnacknowledged');
         session = (await this._request(this.sessionPath)).data?.data;
         resolved = session?.model;
-      } else if (resolved == null) {
-        throw new Error('OpenCode has no default model. Pass model on the send or save a default with agent-companion defaults opencode model=provider/model.');
       }
       this._model(resolved);
       return { historyId: this.sessionId, effectiveModel: this.effectiveModel, effectiveEffort: this.effectiveEffort };

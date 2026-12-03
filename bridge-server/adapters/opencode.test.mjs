@@ -158,9 +158,9 @@ for (const [label, extra, args] of [
   assert.deepEqual(calls.find(r => r.path?.endsWith('/model') && r.method === 'POST').body, { model: { providerID: 'fixture', id: 'chosen', variant: 'fast' } });
 });
 
-test('OpenCode without a model tells the lead how to pass or save one', async t => {
+for (const effort of [undefined, 'low']) test(`OpenCode without a model tells the lead how to pass or save one (effort ${effort})`, async t => {
   const h = setup(t, { FAKE_OPENCODE_MODE: 'no-default-model' });
-  const result = await h.settle(callTool({ action: 'send', companion: 'opencode', cwd: h.dir, task: 'hello' }, { controller: h.controller }));
+  const result = await h.settle(callTool({ action: 'send', companion: 'opencode', cwd: h.dir, task: 'hello', effort }, { controller: h.controller }));
   assert.equal(result.meta.detail, 'history_create_failed');
   assert.equal(result.content, 'OpenCode has no default model. Pass model on the send or save a default with agent-companion defaults opencode model=provider/model.');
   assert.equal(h.requests().some(r => r.path?.endsWith('/prompt')), false);
