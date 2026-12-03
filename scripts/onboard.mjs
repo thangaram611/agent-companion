@@ -210,6 +210,11 @@ Without --set-default, model changes are previewed only.
 Defaults are written only after readiness/smoke succeeds; --no-companion-check explicitly
 allows an unready companion, but never overrides a failed smoke.`;
 
+function saveCompanionChecks(companions, env) {
+  writeCompanionChecks(Object.fromEntries(Object.entries(companions).map(([id, check]) =>
+    [id, { ...check, checkedAt: new Date().toISOString() }])), env);
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const env = process.env;
@@ -244,12 +249,14 @@ async function main() {
   if (options.doctor) {
     const { inspectDoctor, renderDoctorReport } = await import('../lib/doctor.mjs');
     const report = await inspectDoctor({ env });
+    saveCompanionChecks(report.companions, env);
     console.log(options.json ? JSON.stringify(report, null, 2) : renderDoctorReport(report));
     process.exit(report.ok ? 0 : 1);
   }
 
   // --list-companions: readiness for every supported companion.
   if (options.listCompanions) {
+    saveCompanionChecks(companions, env);
     if (options.json) {
       console.log(JSON.stringify({ defaultCompanion, companions }, null, 2));
     } else {
@@ -340,8 +347,7 @@ async function main() {
     if (plan.model.action === 'set') writeDefaultModel(plan.model.requested, id);
     if (plan.model.action === 'clear') clearDefaultModel(id);
     wroteModel = plan.model.action !== 'none';
-    writeCompanionChecks(Object.fromEntries(Object.entries(companions).map(([id, check]) =>
-      [id, { ...check, checkedAt: new Date().toISOString() }])));
+    saveCompanionChecks(companions, env);
   }
   const current = inspectConfiguration(readDefaultCompanion(env), companions);
   const defaultModel = readDefaultModel(id, env);

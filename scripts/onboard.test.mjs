@@ -118,7 +118,9 @@ function run(args, env = {}, files = {}) {
     ]));
     const file = join(home, 'settings.json');
     const settings = existsSync(file) ? JSON.parse(readFileSync(file)) : {};
-    return { code: r.status, stdout: r.stdout, stderr: r.stderr, stored, settings };
+    const checksFile = join(home, 'companion-checks.json');
+    const checks = existsSync(checksFile) ? JSON.parse(readFileSync(checksFile)) : null;
+    return { code: r.status, stdout: r.stdout, stderr: r.stderr, stored, settings, checks };
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -141,6 +143,22 @@ test('CLI --list-companions --json exits 0 with companion readiness', () => {
   assert.equal(Object.keys(out.companions).length, 6);
   assert.equal(out.defaultCompanion.companion, null);
 });
+
+for (const flag of ['--list-companions', '--doctor']) {
+  test(`CLI ${flag} saves each reported check beside settings.json`, () => {
+    const r = run([flag, '--json'], {}, saved('codex'));
+    assert.equal(r.code, flag === '--doctor' ? 1 : 0, r.stderr);
+    const { companions } = JSON.parse(r.stdout);
+    assert.equal(Object.keys(companions).length, 6);
+    assert.ok(r.checks, 'missing companion-checks.json beside settings.json');
+    assert.deepEqual(Object.keys(r.checks).sort(), Object.keys(companions).sort());
+    for (const [id, report] of Object.entries(companions)) {
+      const { checkedAt, ...check } = r.checks[id];
+      assert.ok(Number.isFinite(Date.parse(checkedAt)), id);
+      assert.deepEqual(check, report);
+    }
+  });
+}
 
 test('CLI --companion none --yes is host-only and exits 0', () => {
   const r = run(['--companion', 'none', '--yes', '--json']);
