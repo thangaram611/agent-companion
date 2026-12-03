@@ -43,7 +43,7 @@ fi
 # session's jobs through `jobs` and sends a message or cancel through `send`;
 # none imports packages.
 case "${1:-}" in
-  setup) shift; exec "$NODE_BIN" "$ROOT/scripts/onboard.mjs" "$@" ;;
+  setup) shift; exec "$NODE_BIN" "$ROOT/scripts/onboard.mjs" --set-default "$@" ;;
   doctor) shift; exec "$NODE_BIN" "$ROOT/scripts/doctor.mjs" "$@" ;;
   defaults) shift; exec "$NODE_BIN" "$ROOT/bridge-server/ui/defaults.mjs" "$@" ;;
   follow) shift; exec "$NODE_BIN" "$ROOT/bridge-server/ui/follow.mjs" "$@" ;;

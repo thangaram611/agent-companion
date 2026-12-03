@@ -4,11 +4,12 @@ import '../test/sandbox-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { COMPANIONS } from '../lib/companion-registry.mjs';
 import { ensureUiLauncher } from '../lib/ui-launcher.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -130,6 +131,72 @@ for (const [command, script] of [['setup', 'onboard'], ['doctor', 'doctor']]) {
     assert.match(invalid.stderr, /unknown argument: --invalid argument/i);
   });
 }
+
+function setupFixture(t, ready) {
+  const f = fixture(t);
+  const bins = {};
+  for (const { id, binaryEnv } of Object.values(COMPANIONS)) {
+    const bin = path.join(f.dir, id);
+    bins[binaryEnv] = bin;
+    if (ready.includes(id)) writeFileSync(bin, '#!/bin/sh\necho fixture\n', { mode: 0o700 });
+  }
+  const config = path.join(f.dir, 'config');
+  mkdirSync(config);
+  return {
+    settings: path.join(config, 'settings.json'),
+    checks: path.join(config, 'companion-checks.json'),
+    run: (...args) => f.run({ ...bins, PATH: '/usr/bin:/bin', AGENT_COMPANION_NODE: process.execPath,
+      AGENT_COMPANION_HOME: config }, ['setup', ...args], path.join(HERE, 'launch-ui.sh')),
+  };
+}
+
+for (const [name, ready, args, chosen] of [
+  ['--yes saves the recommendation', ['codex', 'copilot'], ['--yes'], 'copilot'],
+  ['saves an explicit choice', ['codex', 'copilot'], ['--companion', 'codex'], 'codex'],
+  ['saves the only ready companion', ['codex'], [], 'codex'],
+]) {
+  test(`setup ${name}`, t => {
+    const f = setupFixture(t, ready);
+    const r = f.run(...args);
+    assert.equal(r.status, 0, r.stderr);
+    if (args.includes('--yes')) assert.match(r.stdout, /Recommended: Copilot:/);
+    assert.ok(existsSync(f.settings), 'missing settings.json');
+    assert.equal(JSON.parse(readFileSync(f.settings)).companion, chosen);
+    assert.ok(r.stdout.includes(`[OK] wrote default companion: ${chosen}`));
+  });
+}
+
+test('setup refuses an unready companion without writing', t => {
+  const f = setupFixture(t, []);
+  const r = f.run('--companion', 'codex');
+  assert.equal(r.status, 3, r.stderr);
+  assert.equal(existsSync(f.settings), false);
+  assert.equal(existsSync(f.checks), false);
+});
+
+test('setup --plan previews the save without writing', t => {
+  const f = setupFixture(t, ['codex']);
+  const r = f.run('--plan');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(existsSync(f.settings), false);
+  assert.equal(existsSync(f.checks), false);
+  assert.match(r.stdout, /Plan: set default to codex/);
+});
+
+test('setup keeps the saved default and shows the choices and change command', t => {
+  const f = setupFixture(t, ['codex', 'copilot']);
+  const saved = '{"companion":"codex"}';
+  writeFileSync(f.settings, saved);
+  const r = f.run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(f.settings, 'utf8'), saved);
+  assert.equal(existsSync(f.checks), false);
+  for (const { displayName } of Object.values(COMPANIONS)) {
+    assert.ok(r.stdout.includes(`\n${displayName} — `), `missing row: ${displayName}`);
+  }
+  assert.match(r.stdout, /companion: codex \(config\)/);
+  assert.match(r.stdout, /agent-companion setup --companion <id>/);
+});
 
 test('installed CLI help lists every command before resolving Node or UI packages', t => {
   const f = fixture(t);

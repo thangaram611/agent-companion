@@ -206,6 +206,7 @@ export async function runSmoke(id, env, controllerOptions = {}) {
 }
 const HELP = `agent-companion onboarding
 
+  agent-companion setup [--companion <id|auto|none>] [--yes] [--plan]
   node scripts/onboard.mjs --companion ${[...VALID_COMPANION_OPTS].join('|')} [--host ${[...VALID_HOSTS].join('|')}]
                            [--model <id|inherit>] [--set-default] [--yes] [--json] [--plan] [--smoke] [--no-companion-check]
   node scripts/onboard.mjs --list-companions [--json]
@@ -215,7 +216,8 @@ asks for or stores provider secrets — authenticate with the vendor tools.
 With no --companion, existing configuration is preserved. --companion none also preserves it.
 --plan previews selection without changing defaults. Native CLI probes can initialize profiles, caches or databases.
 --model requires an explicit companion; inherit clears its saved default.
-Without --set-default, model changes are previewed only.
+agent-companion setup saves the selected default and any requested model change.
+When running the script directly, pass --set-default to save a noninteractive choice.
 Defaults are written only after readiness/smoke succeeds; --no-companion-check explicitly
 allows an unready companion, but never overrides a failed smoke.`;
 
@@ -310,7 +312,15 @@ async function main() {
     const msg = `configuration preserved; companion: ${configuration.summary}.`;
     if (options.json) console.log(JSON.stringify({ ok: true, host: options.host, companion: null, recommendation, wroteDefault: false,
       model: plan.model, configuration, note: msg }, null, 2));
-    else console.log(`[OK] ${msg}`);
+    else {
+      const showChoices = plan.kind === 'preserved' && defaultCompanion.source === 'config';
+      if (showChoices) {
+        const suggested = recommendCompanion(options.host, companions);
+        for (const report of Object.values(companions)) printCompanionReport(report, suggested);
+      }
+      console.log(`[OK] ${msg}`);
+      if (showChoices) console.log('Change the default with agent-companion setup --companion <id>.');
+    }
     process.exit(0);
   }
 
