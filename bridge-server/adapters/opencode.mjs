@@ -136,8 +136,7 @@ class OpenCodeAdapter {
   // Later reads on this adapter ask once. `model.updated` on the event stream
   // followed the full list in all five runs and could replace the quiet
   // period if it proves too weak.
-  async _readCatalog(path, nonEmpty) {
-    const read = async () => (await this._request(path)).data?.data;
+  async _readCatalog(read, nonEmpty) {
     this.catalogDeadline ??= this.clock.monotonic() + 3000;
     let data = await read(), stableSince = this.clock.monotonic();
     for (;;) {
@@ -157,11 +156,11 @@ class OpenCodeAdapter {
   }
 
   async defaultModel(query = '?directory=' + encodeURIComponent(this.cwd)) {
-    return this._readCatalog('/model/default' + query, model => model?.providerID && model.id);
+    return this._readCatalog(async () => (await this._request('/model/default' + query)).data?.data, model => model?.providerID && model.id);
   }
 
   async listModels() {
-    return this._readCatalog('/model?directory=' + encodeURIComponent(this.cwd), list => Array.isArray(list) && list.length);
+    return this._readCatalog(async () => (await this._request('/model?directory=' + encodeURIComponent(this.cwd))).data?.data, list => Array.isArray(list) && list.length);
   }
 
   async openHistory({ historyId, model = this.model, effort }) {
