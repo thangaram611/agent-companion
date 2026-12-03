@@ -81,7 +81,7 @@ test('missing dependencies or Node fail with what to do, without starting the UI
   let result = f.run();
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
-  assert.match(result.stderr, /dependencies \(ink, react\) are not installed .*Start a Claude Code or Codex session .*or rerun setup\.sh/);
+  assert.match(result.stderr, /dependencies \(ink, react\) are not installed .*Start a session in the host that has the plugin \(Claude Code, Codex or Copilot\) .*from a clone, run setup\.sh/);
   f.pkg(path.join(f.root, 'bridge-server/node_modules'), 'LOCAL-INK');
   result = f.run({ FAKE_NODE: '' });
   assert.equal(result.status, 1);

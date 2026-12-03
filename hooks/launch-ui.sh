@@ -63,5 +63,5 @@ fi
 if [ -r "$HOST_PLUGIN_DATA/bridge-server/node_modules/ink/package.json" ]; then
   PLUGIN_DATA="$HOST_PLUGIN_DATA" exec "$NODE_BIN" --import "$HOST_BRIDGE_IMPORT" "$UI" "$@"
 fi
-echo "agent-companion: the UI's dependencies (ink, react) are not installed for $ROOT. Start a Claude Code or Codex session so its SessionStart hook installs them, or rerun setup.sh." >&2
+echo "agent-companion: the UI's dependencies (ink, react) are not installed for $ROOT. Start a session in the host that has the plugin (Claude Code, Codex or Copilot) so it installs them; from a clone, run setup.sh." >&2
 exit 1
