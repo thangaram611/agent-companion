@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { writeCompanionDefaults, writeCompanionChecks } from '../lib/state.mjs';
 import { hookAnswer, wakeNotice, toolName } from '../bridge-server/delivery.mjs';
 import { decodeTool } from './tool-call.mjs';
+import { listCompanionIds } from '../lib/companion-registry.mjs';
 import { HOSTS } from '../lib/hosts/index.mjs';
 import { setupController, diskSnapshot, deferred } from './controller/helpers.mjs';
 import { tools, dispatch, createBridgeController, recoverController } from '../bridge-server/tools.mjs';
@@ -691,4 +692,30 @@ test('identity, routing and history refusals tell the lead how to recover', asyn
     assert.deepEqual(diagnostics.diagnostics.companions.claude, { ready: false, blockers: [{ code: 'auth', message: 'Sign-in required' }], nextSteps: ['Sign in again'] });
     assert.ok(!JSON.stringify(diagnostics).includes('unprojected'));
   } finally { writeCompanionChecks({}); }
+});
+
+test('bridge catalog, diagnostics and recovery ignore a missing CLI check once the executable resolves', async t => {
+  const h = fixture();
+  const bin = join(h.dir, 'claude');
+  h.controller.env.PATH = h.dir;
+  h.controller.providers.claude.ready = false;
+  const checks = Object.fromEntries(listCompanionIds().map(id => [id, { ready: true }]));
+  checks.claude = { ready: false, installed: false, checkedAt: 'cached', blockers: [{ message: 'Missing CLI' }] };
+  writeCompanionChecks(checks);
+  t.after(() => writeCompanionChecks({}));
+
+  const before = await h.call('catalog');
+  assert.equal(before.readiness_check, undefined);
+  assert.equal(before.companions.find(c => c.id === 'claude').readiness.summary, 'Missing CLI');
+  writeFileSync(bin, '', { mode: 0o700 });
+  const after = await h.call('catalog');
+  assert.deepEqual(after.companions.find(c => c.id === 'claude').readiness,
+    { ready: null, summary: 'not checked', checked_at: null });
+  assert.match(after.readiness_check, /--list-companions/);
+  assert.equal((await h.call('status', { diagnostics: true })).diagnostics.companions.claude, undefined);
+  const refusal = await h.send();
+  assert.equal(refusal.code, 'CAPABILITY_UNAVAILABLE');
+  assert.doesNotMatch(refusal.error, /Missing CLI/);
+  rmSync(bin);
+  assert.deepEqual((await h.call('catalog')).companions, before.companions);
 });

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { detectHost, HOSTS } from '../lib/hosts/index.mjs';
 import { readDefaultModel, readDefaultEffort, readSettings, settingsPath, isModelAllowedFor, readDefaultCompanion } from '../lib/state.mjs';
-import { lastCompanionChecks, probePermission } from '../lib/companion-diagnostics.mjs';
+import { currentCompanionChecks, probePermission } from '../lib/companion-diagnostics.mjs';
 import { defaultCompanionInfo, getCompanion, COMPANIONS, modelHint, listCompanionIds } from '../lib/companion-registry.mjs';
 import { lastRuns } from './last-runs.mjs';
 import { getCodexContractStatus } from './adapters/codex.mjs';
@@ -116,7 +116,7 @@ function catalogLastRun(run, field) {
 }
 
 function handleCatalog(args, { env }) {
-  const checks = lastCompanionChecks();
+  const checks = currentCompanionChecks(env);
   const settings = readSettings(settingsPath(env)) ?? {};
   const defaultCompanion = readDefaultCompanion(env, undefined, settings);
   const last = lastRuns(env);
@@ -214,7 +214,7 @@ function handleStatus({ job_id, diagnostics, lead }, active) {
     response = { ok: true, action: 'status', default_companion: defaultCompanionInfo(active.env), threads };
   }
   if (diagnostics) {
-    const checks = lastCompanionChecks();
+    const checks = currentCompanionChecks(active.env);
     response.diagnostics = { companions: Object.fromEntries(Object.entries(checks).map(([id, report]) => {
       const { ready, checkedAt, version, blockers, nextSteps } = report;
       return [id, { ready, checkedAt, version, blockers: blockers?.map(({ code, message }) => ({ code, message })), nextSteps }];
@@ -436,7 +436,7 @@ export async function dispatch(params, { controller: active, host = detectHost()
   } catch (err) {
     if (!err.code) throw err;
     if (err.code === 'job_not_controlled') return notControlled(action, { thread: args.thread, jobId: args.job_id }, host);
-    const checked = err.code === 'CAPABILITY_UNAVAILABLE' ? lastCompanionChecks()[err.companion] : null;
+    const checked = err.code === 'CAPABILITY_UNAVAILABLE' ? currentCompanionChecks(active.env)[err.companion] : null;
     const recovery = {
       CAPABILITY_UNAVAILABLE: [checked?.blockers?.[0]?.message ?? `Companion ${err.companion ?? 'provider'} is unavailable.`,
         checked?.nextSteps?.[0] ?? readinessCheck].join(' '),
