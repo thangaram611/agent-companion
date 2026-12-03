@@ -16,17 +16,18 @@ fail() { printf "${RED}[FAIL]${NC} %s\n" "$1"; }
 . "$SCRIPT_DIR/hooks/host-paths.sh"
 . "$SCRIPT_DIR/hooks/node-tools.sh"
 
+# Node comes from the hooks' resolver, so setup runs wherever the installed
+# plugin does. PATH changes only when its `node` is another binary: a wrapper
+# or shim that already runs the resolved one keeps its own `npm` beside it.
+if ! NODE_BIN="$(resolve_node)"; then
+  node_requirement_error
+  exit 1
+fi
+if [ "$(node -p process.execPath 2>/dev/null)" != "$NODE_BIN" ]; then
+  export PATH="$(dirname "$NODE_BIN"):$PATH"
+fi
+
 read_registry_ids() {
-  if ! command -v node >/dev/null 2>&1; then
-    node_requirement_error ''
-    exit 1
-  fi
-  NODE_VERSION=$(node --version)
-  NODE_VER="${NODE_VERSION#v}"
-  if [ "${NODE_VER%%.*}" -lt 26 ] 2>/dev/null; then
-    node_requirement_error "$NODE_VERSION"
-    exit 1
-  fi
   COMPANION_IDS=$(node -p '[...require(process.argv[1]).COMPANION_IDS].join(" ")' "$SCRIPT_DIR/lib/companion-registry.mjs")
   HOST_IDS=$(node -p 'Object.keys(require(process.argv[1]).HOSTS).join(" ")' "$SCRIPT_DIR/lib/hosts/index.mjs")
 }

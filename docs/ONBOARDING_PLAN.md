@@ -175,6 +175,7 @@ Baseline (2026-12-03, before any change): the ten affected suites pass,
 | --- | --- | --- |
 | F1 | Tests run only with `--with-tests`; `--skip-tests` is removed along with its uses in the host probes and docs | A default run starts no test process; `--with-tests` does; "a failed install keeps the old default" stays green |
 | F2 | Copilot's steps print pass or fail and verify the MCP entry | A failed Copilot step ends setup with its message |
+| F3 | `setup.sh` picks Node through the hooks' resolver. Found 2026-12-03: it took the first `node` on PATH and refused an old one while the installed plugin ran on a newer Node elsewhere | An old `node` first on PATH with a qualifying Node elsewhere reaches the usage text; with none, the shared refusal |
 
 ### G. Native installs, by hand
 

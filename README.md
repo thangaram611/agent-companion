@@ -303,7 +303,7 @@ finish with “ready” for the check to pass. A failed check blocks the save. R
 | `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `GEMINI_HOME` | Locate native histories. Defaults are `~/.codex`, `~/.claude`, `~/.copilot` and `~/.gemini`. |
 | `OPENCODE_DB`, `XDG_DATA_HOME` | Set the OpenCode transcript database or its data root. |
 | `AGENT_RUNTIME_DIR`, `AGENT_BRIDGE_LOG_FILE` | Override the runtime directory or bridge log path reported for each host. |
-| `AGENT_COMPANION_NODE`, `AGENT_COMPANION_NPM` | Select Node and npm executables for the hooks. |
+| `AGENT_COMPANION_NODE`, `AGENT_COMPANION_NPM` | Select Node and npm executables for the hooks. `setup.sh` also honors `AGENT_COMPANION_NODE`. |
 | `AGENT_COMPANION_HOST`, `CLAUDE_PLUGIN_DATA`, `PLUGIN_DATA` | The registration selects the host descriptor. The data variables locate installed dependencies. |
 | `CLAUDE_PLUGIN_ROOT`, `PLUGIN_ROOT` | Locate the plugin for the dependency installer. The host or bridge launcher supplies the path. |
 | `AGENT_COMPANION_LOCK_WAIT_SEC`, `AGENT_COMPANION_REQUIRE_DEPS` | Dependency installation waits 45 seconds for the lock by default (override 1–54). The bridge launcher sets the second to `1` to retry on contention. |

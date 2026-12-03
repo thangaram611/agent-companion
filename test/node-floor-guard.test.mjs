@@ -12,7 +12,6 @@ test('all Node floor declarations agree with bridge-server engines.node', () => 
   const sites = [
     ['hooks/node-tools.sh', /major < (\d+)/g],
     ['hooks/node-tools.sh', /Node\.js (\d+) or newer/g],
-    ['setup.sh', /-lt (\d+)/g],
     ['lib/doctor.mjs', /ok: major >= (\d+)/g],
     ['lib/doctor.mjs', /required: '>=(\d+)'/g],
     ['lib/doctor.mjs', /Node\.js (\d+) or newer/g],

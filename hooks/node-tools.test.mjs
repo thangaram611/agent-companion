@@ -74,3 +74,30 @@ for (const script of ['install-deps.sh', 'launch-agent-bridge.sh']) {
     });
   }
 }
+
+test('setup.sh --help uses a qualifying override ahead of an old PATH node', (t) => {
+  const dir = fixture(t);
+  fakeNode(dir, 'node', '24.22.3');
+  const result = spawnSync('/bin/bash', [join(HERE, '../setup.sh'), '--help'], {
+    env: { HOME: dir, PATH: `${dir}:/usr/bin:/bin`, AGENT_COMPANION_NODE: process.execPath },
+    encoding: 'utf8', timeout: 10_000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^Usage: setup\.sh \[--host /);
+});
+
+test('setup.sh --help prints the shared refusal when resolution is exhausted', (t) => {
+  const dir = fixture(t);
+  const hooks = join(dir, 'hooks');
+  mkdirSync(hooks);
+  copyFileSync(join(HERE, '../setup.sh'), join(dir, 'setup.sh'));
+  copyFileSync(join(HERE, 'host-paths.sh'), join(hooks, 'host-paths.sh'));
+  writeFileSync(join(hooks, 'node-tools.sh'), readFileSync(join(HERE, 'node-tools.sh'), 'utf8') + '\nresolve_node() { return 1; }\n');
+  fakeNode(dir, 'node', '24.22.3');
+  const result = spawnSync('/bin/bash', [join(dir, 'setup.sh'), '--help'], {
+    env: { HOME: dir, PATH: `${dir}:/usr/bin:/bin` }, encoding: 'utf8', timeout: 10_000,
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'agent-companion: Node.js 26 or newer is required (found v24.22.3). Upgrade with `brew upgrade node`, or install the current LTS from https://nodejs.org.\n');
+});
