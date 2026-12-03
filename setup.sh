@@ -175,6 +175,7 @@ CODEX_STATUS="not installed this run"
 OPENCODE_STATUS="not installed this run"
 COPILOT_STATUS="not installed this run"
 CURRENT="not inspected"
+VERIFICATION=""
 TEST_STATUS="not run"
 STEP="preflight"
 APPLY_STARTED=0
@@ -217,7 +218,7 @@ finish() {
     echo "Copilot: $COPILOT_STATUS"
     [ "$COPILOT_STATUS" != installed ] || echo "  Start a fresh Copilot session and approve agent-bridge when prompted."
   fi
-  echo "Unverified: live delegation and provider/model access (no quota-spending smoke run)."
+  echo "${VERIFICATION:-Unverified: live delegation and provider/model access (no quota-spending smoke run).}"
 }
 trap finish EXIT
 
@@ -730,14 +731,22 @@ fi
 # Commit only the explicitly planned defaults after installation/checks succeed.
 STEP="companion configuration"
 if [ "$CHOICE" != none ]; then
-  ONBOARD_ARGS=(--host "$HOST" --companion "$CHOICE" --set-default --yes --json)
+  ONBOARD_ARGS=(--host "$HOST" --companion "$CHOICE" --set-default --json)
+  if [ ! -t 0 ] || [ "$YES" = 1 ]; then ONBOARD_ARGS+=(--yes); fi
   [ -z "$MODEL" ] || ONBOARD_ARGS+=(--model "$MODEL")
   [ "$NO_COMPANION_CHECK" = 0 ] || ONBOARD_ARGS+=(--no-companion-check)
-  if node "$SCRIPT_DIR/scripts/onboard.mjs" "${ONBOARD_ARGS[@]}" > "$PLAN_DIR/result.json"; then
-    CURRENT="$(jq -r '.configuration.summary' "$PLAN_DIR/result.json")"
-    jq -r 'if .ok then empty else "Companion readiness deferred; fix prerequisites before delegating." end' "$PLAN_DIR/result.json"
+  result_file="$PLAN_DIR/result.json"
+  code=0
+  node "$SCRIPT_DIR/scripts/onboard.mjs" "${ONBOARD_ARGS[@]}" > "$result_file" || code=$?
+  VERIFICATION="$(jq -r 'select(.smoke != null) |
+    if .smoke.passed then "\(.report.displayName) verified."
+    elif .smoke.passed == false then "Verification failed: \(.smoke.detail)"
+    else .smoke.detail end' "$result_file" 2>/dev/null || true)"
+  if [ "$code" = 0 ]; then
+    CURRENT="$(jq -r '.configuration.summary' "$result_file")"
+    jq -r 'if .ok then empty else "Companion readiness deferred; fix prerequisites before delegating." end' "$result_file"
   else
-    jq -r '(.report.blockers[]?.message), (.report.nextSteps[]? | "Next: " + .)' "$PLAN_DIR/result.json" 2>/dev/null || true
+    jq -r '(.report.blockers[]?.message), (.report.nextSteps[]? | "Next: " + .)' "$result_file" 2>/dev/null || true
     fail "Companion configuration failed; previous configuration preserved. Fix prerequisites and rerun."
     exit 1
   fi

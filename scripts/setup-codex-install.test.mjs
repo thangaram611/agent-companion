@@ -201,19 +201,25 @@ fail('unexpected fake codex invocation: ' + args.join(' '));
 
 function runSetup(sourceRoot, home, codexHome, binDir, logPath, extraEnv = {}, args = [
   '--host', 'codex', '--companion', 'none', '--skip-tests',
-]) {
-  return spawnSync('/bin/bash', [
-    path.join(sourceRoot, 'setup.sh'),
-    ...args,
-  ], {
+], terminalInput) {
+  const command = ['/bin/bash', path.join(sourceRoot, 'setup.sh'), ...args];
+  if (terminalInput !== undefined) {
+    // Give Bash and onboard the same terminal stdin while capturing stderr separately.
+    command.unshift('python3', '-c', `import os, pty, subprocess, sys
+master, slave = pty.openpty()
+os.write(master, sys.argv[1].encode() + b'\\x04')
+sys.exit(subprocess.call(sys.argv[2:], stdin=slave))`, terminalInput);
+  }
+  return spawnSync(command[0], command.slice(1), {
     cwd: sourceRoot,
     env: {
       NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT,
       HOME: home,
       CODEX_HOME: codexHome,
       AGENT_RUNTIME_DIR: path.join(home, 'runtime'),
-      OPENCODE_BIN: '/missing-opencode', COPILOT_BIN: '/missing-copilot',
-      ANTIGRAVITY_BIN: '/missing-antigravity', CLAUDE_BIN: '/missing-claude',
+      CODEX_BIN: path.join(binDir, 'codex'), GROK_BIN: path.join(binDir, 'missing-grok'),
+      OPENCODE_BIN: path.join(binDir, 'missing-opencode'), COPILOT_BIN: path.join(binDir, 'missing-copilot'),
+      ANTIGRAVITY_BIN: path.join(binDir, 'missing-antigravity'), CLAUDE_BIN: path.join(binDir, 'missing-claude'),
       FAKE_CODEX_LOG: logPath,
       PATH: [binDir, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(path.delimiter),
       ...extraEnv,
@@ -401,8 +407,8 @@ function setupFixture(t) {
       mkdirSync(path.dirname(this.settingsFile), { recursive: true });
       writeFileSync(this.settingsFile, JSON.stringify(settings));
     },
-    run(args, env = {}) {
-      return runSetup(source, home, codexHome, bin, log, { FAKE_NPM_LOG: npmLog, ...env }, args);
+    run(args, env = {}, terminalInput) {
+      return runSetup(source, home, codexHome, bin, log, { FAKE_NPM_LOG: npmLog, ...env }, args, terminalInput);
     },
     state(host = 'codex') {
       const dir = path.join(host === 'codex' ? codexHome : path.join(home, '.claude'), 'agent-companion');
@@ -439,6 +445,44 @@ test('clean setup detects the only host/companion, previews changes and preserve
   assert.equal(statSync(file).mtimeMs, time.getTime());
   assert.ok(readCalls(f.log).every(({ args }) => !['exec', 'app-server'].includes(args[0])));
 });
+
+for (const [outcome, input, flags, questions, jobs] of [
+  ['finished', 'y\ny\n', [], 1, 1],
+  ['failed', 'y\ny\n', [], 1, 1],
+  ['declined', 'y\nn\n', [], 1, 0],
+  ['--yes', 'y\n', ['--yes'], 0, 0],
+  ['without a terminal', undefined, [], 0, 0],
+]) {
+  test(`setup verification: ${outcome}`, t => {
+    const f = setupFixture(t);
+    // Substitute the adapter at the existing onboard CLI entry point in this checkout.
+    rmSync(path.join(f.bin, 'node'));
+    writeExecutable(path.join(f.bin, 'node'), `#!/bin/sh
+case "$1" in
+  --check) exit 0 ;;
+  */scripts/onboard.mjs) shift; set -- "$PWD/test/fixtures/onboard-job.mjs" "$@" ;;
+esac
+exec "${process.execPath}" "$@"
+`);
+    const reason = 'Fixture session could not open.';
+    const r = f.run(['--host', 'codex', '--companion', 'codex', '--skip-tests', ...flags],
+      { AGENT_COMPANION_HOME: path.dirname(f.settingsFile), FIXTURE_JOB_ERROR: outcome === 'failed' ? reason : '' }, input);
+    assert.equal(r.status, outcome === 'failed' ? 1 : 0, r.stdout + r.stderr);
+    assert.equal(r.stderr.split("Run one small job to verify Codex CLI? It uses Codex CLI's quota. [Y/n]").length - 1, questions);
+    assert.equal(r.stderr.split('fixture job started').length - 1, jobs);
+    if (outcome === 'failed') {
+      assert.ok(r.stdout.includes(reason));
+      assert.match(r.stdout, /Setup incomplete: companion configuration/);
+      assert.equal(existsSync(f.settingsFile), false);
+    } else {
+      assert.equal(f.settings().companion, 'codex');
+      const summary = r.stdout.split('=== Setup complete')[1];
+      if (outcome === 'finished') assert.match(summary, /Codex CLI verified/);
+      else if (outcome === 'declined') assert.match(summary, /Codex CLI is not verified/);
+      else assert.match(summary, /no quota-spending smoke run/);
+    }
+  });
+}
 
 test('setup unknown options direct the user to setup help', t => {
   const f = setupFixture(t);
