@@ -66,6 +66,8 @@ were proposed with the plan and approved with it on 2026-12-03.
 | Doctor fails without jq, which only `setup.sh` needs | `lib/doctor.mjs` |
 | The README has no clone command and no native commands for Codex or Copilot | README |
 | No host has a post-install hook or puts plugin files on the user's shell PATH | Vendor docs for all five |
+| An installed companion can count as ready and still be unable to start: OpenCode with no default model failed in 3 s with `ModelSelectionUnverified`; Copilot on an account without Copilot access; neither job told the lead why | Two real jobs from another session, 2026-12-03: bridge records and Copilot's own log |
+| With our Copilot host plugin enabled, a Copilot companion job never opened its session on Copilot 1.0.118 (25 ms without the plugin, no answer in 45 s with it). Fixed on its own branch with `--no-experimental` | Throwaway home, local Ollama, 2026-12-03 |
 
 Not measured: a first real session on a native Codex or Copilot install (hook
 trust, lead identity, wake). Chunk G2 measures it.
@@ -150,6 +152,8 @@ Baseline (2026-12-03, before any change): the ten affected suites pass,
 | Chunk | Change | Check |
 | --- | --- | --- |
 | E1 | Refusals, hints and doctor name a command that exists in every install; the "no default" refusal lists what was ready at the last check | Each text asserted with and without a launcher; no `scripts/onboard.mjs` in a user-facing string |
+
+| E2 | A job that fails before its first turn says why and what to do. Found 2026-12-03: an OpenCode job with no default model and a Copilot job that never opened its session both reached the lead as `history_create_failed` with no next step | OpenCode without a model names the missing model and how to pass or save one; a companion that does not answer session creation in time says so and names the limit; a sign-in refusal keeps its steps |
 
 ### F. `setup.sh`
 
