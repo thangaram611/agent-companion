@@ -120,6 +120,7 @@ Baseline (2026-12-03, before any change): the ten affected suites pass,
 | --- | --- | --- |
 | A1 | Readiness evidence is one file beside `settings.json`, read by every host's bridge | A process running as Codex reads what a process running as Claude wrote |
 | A2 | `--list-companions` and `--doctor` write what they checked | The file exists after each, with a check time |
+| A2b | One doctor command: `scripts/doctor.mjs` saves what it checked, and `onboard.mjs --doctor` is removed. Found in review of A2: the README's doctor command saved nothing and the other one probed every companion twice | The documented doctor command writes the file; no second copy of the saved shape remains |
 | A3 | A cached "not installed" verdict gives way once the CLI is on the PATH | That case sends; a cached sign-in blocker still refuses; "catalog spawns no process" stays green, unchanged |
 
 ### B. Launcher
