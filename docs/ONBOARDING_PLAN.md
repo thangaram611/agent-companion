@@ -154,6 +154,7 @@ Baseline (2026-12-03, before any change): the ten affected suites pass,
 | C4 | Guided setup asks before running one small job on the chosen default (the existing `--smoke` check), and saves the default only when that job finishes | Yes runs the job and saves on success; a failed job saves nothing and prints the job's reason; no runs nothing and says the default is not verified; `--yes` never runs it |
 | C4b | `setup.sh` in a terminal asks the same question, through the same code | A terminal run of `setup.sh` without `--yes` reaches the question; `--yes` and a run without a terminal never do |
 | C5 | Doctor and the catalog say "not verified" for a companion that has never started a job, and "verified" with the time of its last finished job | A companion with a finished job reads verified; one with only an install and sign-in check reads not verified |
+| C5b | A ready companion whose sign-in cannot be checked without a job reads "installed, sign-in not checked" in the doctor, the catalog and guided setup, until a job has finished on it. Found 2026-12-03: Grok and Copilot read "ready" in a home with no sign-in | Unknown sign-in and no finished job shows the new words; a finished job, or a known sign-in, keeps today's text |
 
 ### D. First use
 

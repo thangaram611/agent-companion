@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { detectHost, HOSTS } from '../lib/hosts/index.mjs';
 import { readDefaultModel, readDefaultEffort, readSettings, settingsPath, isModelAllowedFor, readDefaultCompanion, saveFirstDefaultCompanion } from '../lib/state.mjs';
-import { lastCompanionChecks, currentCompanionChecks, probePermission } from '../lib/companion-diagnostics.mjs';
+import { lastCompanionChecks, currentCompanionChecks, readyLabel, probePermission } from '../lib/companion-diagnostics.mjs';
 import { defaultCompanionInfo, getCompanion, COMPANIONS, modelHint, listCompanionIds } from '../lib/companion-registry.mjs';
 import { lastRuns, lastVerifiedTimes, verificationSummary } from './last-runs.mjs';
 import { getCodexContractStatus } from './adapters/codex.mjs';
@@ -164,7 +164,8 @@ function handleCatalog(args, { env }) {
           .map((key) => [key, companion.capabilities[key]])),
         readiness: {
           ready: checked?.ready ?? null,
-          summary: checked?.ready ? 'ready at last check — ' + verificationSummary(verifiedAt)
+          summary: checked?.ready ? readyLabel({ ...checked, verifiedAt },
+            { when: ' at last check', verification: ' — ' + verificationSummary(verifiedAt) })
             : checked ? checked.blockers?.[0]?.message || 'not ready' : 'not checked',
           checked_at: checked?.checkedAt || null,
           verified: verifiedAt !== null,

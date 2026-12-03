@@ -8,6 +8,6 @@ const adapter = fakeAdapter({
 });
 adapter.terminal.resolve({ outcome: 'completed', text: 'ready' });
 await main({
-  providers: { codex: { ready: true, enabled: true, modelAllowed: () => true, create: () => adapter } },
+  providers: { [process.env.FIXTURE_JOB_COMPANION || 'codex']: { ready: true, enabled: true, modelAllowed: () => true, create: () => adapter } },
   createSupervisor: () => ({ terminate: async () => ({ gone: true }) }),
 });

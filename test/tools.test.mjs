@@ -819,3 +819,18 @@ for (const installed of [false, true]) {
     assert.ok((await h.send()).error.endsWith(refresh));
   });
 }
+
+test('catalog sign-in wording follows authentication and finished jobs', async t => {
+  const h = fixture();
+  t.after(() => writeCompanionChecks({}));
+  const at = '2026-12-01T12:00:00.000Z';
+  for (const [authenticated, verifiedAt, expected] of [
+    ['unknown', null, 'installed at last check, sign-in not checked'],
+    ['unknown', at, 'ready at last check — verified ' + at],
+    [true, null, 'ready at last check — not verified'],
+  ]) {
+    writeCompanionChecks({ grok: { ready: true, authenticated, verifiedAt } });
+    const entry = (await h.call('catalog')).companions.find(c => c.id === 'grok');
+    assert.equal(entry.readiness.summary, expected);
+  }
+});

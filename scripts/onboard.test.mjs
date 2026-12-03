@@ -342,7 +342,7 @@ for (const [command, args, status] of [
       const { checkedAt, ...check } = r.checks[id];
       assert.ok(Number.isFinite(Date.parse(checkedAt)), id);
       const { capabilities, defaultModel, ...diagnostics } = report;
-      assert.deepEqual(diagnostics, command === 'doctor.mjs' ? { ...check, verified: false, verifiedAt: null } : check);
+      assert.deepEqual(diagnostics, { ...check, verified: false, verifiedAt: null });
       assert.equal(Object.hasOwn(check, 'verified'), false);
       assert.equal(Object.hasOwn(check, 'verifiedAt'), false);
     }
@@ -587,3 +587,24 @@ for (const installed of [false, true]) {
     assert.ok(skipped.stdout.includes('To verify later, run ' + cli + ' setup --companion codex --smoke.'));
   });
 }
+
+test('setup sign-in wording follows authentication and finished jobs', () => {
+  for (const [verifiedAt, key, expected] of [
+    [null, '', 'installed, sign-in not checked'],
+    ['2026-12-01T12:00:00.000Z', '', 'ready'],
+    [null, 'fixture', 'ready'],
+  ]) {
+    const r = run(['--plan', '--yes', '--host', 'claude'], { GROK_BIN: '/usr/bin/true', XAI_API_KEY: key },
+      { 'companion-checks.json': JSON.stringify({ grok: { verifiedAt } }) });
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout.split('\n').find(line => line.startsWith('Grok Build:')), 'Grok Build: ' + expected + ' [recommended]');
+  }
+});
+
+test('setup prints ready for an unchecked sign-in once its verification job passes', () => {
+  const r = run(['--companion', 'grok', '--smoke', '--yes'], { GROK_BIN: '/usr/bin/true', XAI_API_KEY: '', FIXTURE_JOB_COMPANION: 'grok', ...terminalEnv('n') },
+    undefined, join(HERE, '../test/fixtures/onboard-job.mjs'));
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /\[OK\] Grok Build verified\./);
+  assert.equal(r.stdout.split('\n').findLast(line => line.startsWith('Grok Build:')), 'Grok Build: ready');
+});

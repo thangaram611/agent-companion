@@ -26,7 +26,7 @@ import readline from 'node:readline/promises';
 
 import { RECOMMENDATION_ORDER, COMPANION_IDS, getCompanionById, modelHint } from '../lib/companion-registry.mjs';
 import {
-  inspectCompanions,
+  readyLabel,
   lastCompanionChecks,
   memoizeProbe,
   probeCommand,
@@ -36,7 +36,7 @@ import { writeDefaultCompanion, readDefaultCompanion, writeCompanionChecks,
 import { loadSettings, readSettings, settingsPath } from '../lib/settings.mjs';
 import { Controller } from '../bridge-server/controller/controller.mjs';
 import { createProviders } from '../bridge-server/providers.mjs';
-import { inspectHosts, hostInUse } from '../lib/doctor.mjs';
+import { inspectHosts, hostInUse, inspectCompanionsWithVerification } from '../lib/doctor.mjs';
 import { HOSTS } from '../lib/hosts/index.mjs';
 import { Records } from '../bridge-server/controller/records.mjs';
 const VALID_HOSTS = new Set([...Object.keys(HOSTS), 'both', 'all']);
@@ -162,7 +162,7 @@ function inspectConfiguration(defaultCompanion, companions) {
 
 function printCompanionReport(report, recommendation, print = console.log) {
   const recommended = recommendation?.id === report.id;
-  print(`\n${report.displayName}: ${report.ready ? 'ready' : 'not ready'}${recommended ? ' [recommended]' : ''}`);
+  print(`\n${report.displayName}: ${report.ready ? readyLabel(report) : 'not ready'}${recommended ? ' [recommended]' : ''}`);
   if (recommended) print(`  ${recommendation.reason}`);
   if (report.defaultModel) print(`  default model: ${report.defaultModel.model || 'inherit'} (${report.defaultModel.source})`);
   if (report.binary) print(`  binary: ${report.binary}${report.version ? ` (${report.version})` : ''}`);
@@ -242,7 +242,7 @@ export async function main(controllerOptions) {
   const defaultCompanion = readDefaultCompanion(env, console.warn, settings);
   const run = memoizeProbe(probeCommand);
   const hostOnlyPreview = options.plan && options.companion === 'none' && !options.listCompanions;
-  const companions = hostOnlyPreview ? {} : inspectCompanions({ env, run, configuredCompanion: defaultCompanion.companion });
+  const companions = hostOnlyPreview ? {} : inspectCompanionsWithVerification({ env, run, configuredCompanion: defaultCompanion.companion });
   for (const [id, report] of Object.entries(companions)) {
     report.capabilities = getCompanionById(id).capabilities;
     report.defaultModel = readDefaultModel(id, env, console.warn, settings);
@@ -375,7 +375,11 @@ export async function main(controllerOptions) {
   }
   if (saveDefault || smoke?.passed) {
     const checks = lastCompanionChecks();
-    if (smoke?.passed) checks[id] = { ...checks[id], verifiedAt: new Date().toISOString() };
+    if (smoke?.passed) {
+      report.verifiedAt = new Date().toISOString();
+      report.verified = true;
+      checks[id] = { ...checks[id], verifiedAt: report.verifiedAt };
+    }
     writeCompanionChecks(checks);
   }
   const current = inspectConfiguration(readDefaultCompanion(env), companions);
