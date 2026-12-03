@@ -11,6 +11,7 @@ test('the Copilot spawn argv carries its permission flags and model selection us
   assert.deepEqual(COPILOT.acp.args({ model: 'claude-sonnet-4.6', env: {} }), [
     '--acp',
     '--disable-mcp-server', 'agent-bridge',
+    '--no-experimental',
     '--no-ask-user',
     '--allow-all-tools',
     '--allow-all-paths',
