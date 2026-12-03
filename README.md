@@ -15,9 +15,27 @@ You can keep working, then follow up on the same thread.
 ## Quick start
 
 You need Node.js `>= 26`, npm, your host CLI and, for delegation, a companion ready to use.
-For host-only setup, pass `--companion none` to preserve defaults. Source setup also needs jq. Sign in through the companion's own CLI, which handles your credentials.
+Sign in through the companion's own CLI, which handles your credentials.
 
-From the checkout root, run the command for your host.
+**Install from your host.** Claude Code, Codex CLI and GitHub Copilot CLI install the plugin with their own commands.
+
+| Host | Install | First session |
+| --- | --- | --- |
+| Claude Code | `claude plugin marketplace add thangaram611/agent-companion`<br>`claude plugin install agent-companion@agent-companion` | Open a fresh session and approve the bridge tools when Claude asks. |
+| Codex CLI | `codex plugin marketplace add thangaram611/agent-companion`<br>`codex plugin add agent-companion@agent-companion` | Open a fresh session. Codex asks once to review the plugin's hooks. Trust them. |
+| GitHub Copilot CLI | `copilot plugin marketplace add thangaram611/agent-companion`<br>`copilot plugin install agent-companion@agent-companion`<br>`copilot config experimental true` | Open a fresh session. Copilot asks to trust the folder, to launch the notice extension and, at the first call, to use the bridge's tool. |
+
+Copilot's experimental mode applies to the whole profile. It lets a finished job wake your session. Without it the lead waits with a tool.
+The bridge installs its packages when it first starts and adds the `agent-companion` command to `~/.local/bin`.
+Run `agent-companion doctor` to check the install and `agent-companion setup` to choose a default companion.
+
+**Or install from a clone.** OpenCode installs this way and the other hosts can. Source setup also needs jq.
+
+```bash
+git clone https://github.com/thangaram611/agent-companion.git
+cd agent-companion
+bash setup.sh --host opencode
+```
 
 | Host | Source setup | After setup |
 | --- | --- | --- |
@@ -26,8 +44,7 @@ From the checkout root, run the command for your host.
 | OpenCode | `bash setup.sh --host opencode` | The next service launch loads the plugin. If the service is running, restart it after jobs finish. |
 | GitHub Copilot CLI | `bash setup.sh --host copilot` | Open a fresh session and approve agent-bridge. |
 
-For a Claude marketplace install, run `claude plugin marketplace add thangaram611/agent-companion`
-and `claude plugin install agent-companion@agent-companion`, then open a fresh session.
+For host-only setup, pass `--companion none` to preserve defaults.
 
 From your lead, try “Ask Codex to review the staged changes in /abs/path.”
 Use the absolute path to your repo. A running acknowledgement includes the thread and job IDs. A job that ends before acknowledgement can return its terminal result immediately.
@@ -57,7 +74,7 @@ With an armed wake you can end your turn or continue other work. On Claude Code,
 Codex and Copilot, hooks check for results at session start, at your next prompt
 and after a tool call. OpenCode delivers the wake as a prompt, and the lead then
 calls `companion_read` to get the answer. Claude inbox wakes
-need Claude Code 2.1.228 or later. A relocated `CODEX_HOME` prevents the Codex wake from reaching the lead.
+need Claude Code 2.1.228 or later. With a relocated `CODEX_HOME` the Codex wake does not reach the lead ([Hosts](#hosts)).
 A lead inside a native subagent also uses wait. Each wait defaults to 480 seconds
 and allows up to 1,200. If a message from the live view returns `user_intervened`,
 wait again for the answer.
@@ -118,6 +135,9 @@ thought levels. Measured on 1.0.114 with local Ollama on
 The bridge reapplies the model override after load. Empty replay fails the job
 with `history_unavailable`. Queue is the default. Steer is unavailable because a
 second prompt cancels the running turn. Interrupt cancels, then sends the new text.
+A companion job runs without your installed Copilot plugins, so their tools, hooks and
+MCP servers are absent in it. With experimental mode on, an extension of your own in
+`$COPILOT_HOME/extensions/` stops the job at its 10-second start deadline (measured on 1.0.119).
 
 **Codex CLI.** Use `codex login` or configure API-key login. Inherit the configured
 model or request one explicitly. Codex checks effort for listed models. For an
@@ -159,6 +179,9 @@ sessions after updates to load the new tools.
 **Codex CLI.** Setup builds the marketplace, refreshes the installed plugin even at
 the same version and checks bridge registration. Re-trust the hooks in a fresh
 session after each update. Codex desktop qualification remains open.
+Codex starts the bridge without a relocated `CODEX_HOME`. The bridge then keeps its
+packages and records under `~/.codex`, checks a Codex companion's sign-in there, and
+its wake does not reach the lead (measured on 0.173.0).
 
 Codex requires `agent-bridge` before its first turn. If Codex reports “required MCP
 servers failed to initialize”, rerun the [Codex setup command](#quick-start). To open
@@ -179,13 +202,24 @@ language servers loaded until the service stops. Use `default` to remove the
 global override. To apply a timeout change to an already running service, wait for
 its jobs to finish, then run `opencode reload`. This rebuilds its open directories.
 
-**GitHub Copilot CLI.** Run `bash setup.sh --host copilot` from the checkout. Setup enables experimental mode for the whole Copilot profile so the notice extension can join your session. Approve the bridge when prompted or launch with `--allow-tool=agent-bridge`. A root gets a completion message in its own session. Subagents and sessions without a live extension use `companion_wait`. Doctor reports the profile setting and live registrations.
+**GitHub Copilot CLI.** Install with Copilot's own commands or run `bash setup.sh --host copilot` from a clone. Setup enables experimental mode for the whole Copilot profile so the notice extension can join your session. On a native install, run `copilot config experimental true` yourself. Approve the bridge when prompted or launch with `--allow-tool=agent-bridge`. A root gets a completion message in its own session. Subagents and sessions without a live extension use `companion_wait`. Doctor reports the profile setting and live registrations.
 
 **Google Antigravity** hosting is planned with a permitted wake command and wait as the fallback. [Host plan](docs/THREAD_PLAN.md#hosts-built-later-1)
 
+## Update
+
+| Host | Native install | Clone |
+| --- | --- | --- |
+| Claude Code | `claude plugin marketplace update agent-companion`, then `claude plugin update agent-companion@agent-companion`. The second command alone finds nothing new. | `git pull`, then `bash setup.sh --host claude`. |
+| Codex CLI | `codex plugin marketplace upgrade agent-companion`. It also replaces the installed plugin. | `git pull`, then `bash setup.sh --host codex`. |
+| GitHub Copilot CLI | `copilot plugin update agent-companion@agent-companion`. | `git pull`, then `bash setup.sh --host copilot`. |
+| OpenCode | Not available. | `git pull`, then `bash setup.sh --host opencode`. |
+
+Open a fresh session afterwards. Re-trust Codex's hooks when it asks. Restart a running OpenCode service after its jobs finish.
+
 ## Removal
 
-Close active sessions after their jobs finish. Use the same host profile you installed into, including `CLAUDE_CONFIG_DIR` for a Claude marketplace install. From the original checkout, use the steps for each host you want to remove.
+Close active sessions after their jobs finish. Use the same host profile you installed into, including `CLAUDE_CONFIG_DIR` for a Claude marketplace install. The commands are the same for a native install and a clone unless the row says otherwise. Run OpenCode's from the original checkout.
 
 | Host | Remove the plugin |
 | --- | --- |
@@ -210,7 +244,7 @@ or revert the individual settings you changed.
 ## Live view
 
 `agent-companion ui` lists jobs from all installed hosts, running first, then the last 24 hours.
-Setup installs the launcher in `~/.local/bin`. If that directory is off your PATH,
+Setup, or the bridge when it first starts, installs the launcher in `~/.local/bin`. If that directory is off your PATH,
 run `~/.local/bin/agent-companion ui` or `bash hooks/launch-ui.sh ui` from the checkout.
 
 Each card shows the title, companion and project. Open it for the host and lead session,
@@ -283,10 +317,10 @@ and prints the command to resolve the registration. Its final summary reports de
 the launcher and each selected host. After a partial install, fix the reported stage and rerun.
 Setup also reports when an environment override masks a choice.
 
-For onboarding without installation, run `node scripts/onboard.mjs --list-companions`.
+`agent-companion setup` chooses and saves a default companion from any install.
 It accepts the same host, companion, model, readiness, confirmation and help flags.
-Use `--plan --json` to preview, `node scripts/doctor.mjs` for diagnostics or `--set-default` to save
-a selection. `--smoke` requests a live check and can spend quota. The companion must
+Use `--list-companions` to see readiness and `--plan --json` to preview; neither saves.
+`agent-companion doctor` gives diagnostics. `--smoke` requests a live check and can spend quota. The companion must
 finish with “ready” for the check to pass. A failed check blocks the save. Run it separately from preview.
 
 | Environment variable | Effect where the process receives it |
@@ -310,15 +344,18 @@ finish with “ready” for the check to pass. A failed check blocks the save. R
 
 ## Troubleshooting
 
-Run `node scripts/doctor.mjs` from the checkout. Add `--json` for machine-readable
-output. Doctor checks prerequisites, companion readiness and the host install marker.
-For Codex and Copilot it also checks the native plugin list. For OpenCode it checks
-the local package. Claude source loading belongs to each session. Doctor starts no model work.
+Run `agent-companion doctor`. If the command is off your PATH, run
+`bash hooks/launch-ui.sh doctor` from the plugin folder. Add `--json` for machine-readable
+output. Doctor checks prerequisites and reports each host: whether its CLI is found, whether
+the plugin is installed, what the host still needs and the install commands when the plugin
+is absent. It lists each companion's readiness and the last job that verified it.
+A companion whose sign-in cannot be checked without a job reads “installed, sign-in not
+checked” until one has finished. Doctor starts no model work.
 For the companion’s explanation of a failed job, read its answer. Job status shows the cause and detail code.
 For a Codex job, request status with `diagnostics: true` for the last schema check (`match`, `drift` or `unverified`).
 
 - Claude Code keeps bridge records in `~/.claude/agent-companion/`. Its permissions and native transcripts follow `CLAUDE_CONFIG_DIR` when set.
-- Codex CLI uses `$CODEX_HOME/agent-companion/` (default `~/.codex/agent-companion/`).
+- Codex CLI uses `$CODEX_HOME/agent-companion/` (default `~/.codex/agent-companion/`). The bridge Codex starts always uses the default ([Hosts](#hosts)).
 - OpenCode uses `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/agent-companion/`.
 - Copilot CLI uses `$COPILOT_HOME/agent-companion/` (default `~/.copilot/agent-companion/`).
 - In each home, `.host` records a completed source setup and can survive native removal. Look for `bridge.startup` in `runtime/agent-bridge.log`. [State paths, overrides and recovery](docs/ARCHITECTURE.md#state)
