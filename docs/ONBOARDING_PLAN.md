@@ -74,7 +74,7 @@ rest were proposed with the plan and approved with it on 2026-12-03.
 | The README has no clone command and no native commands for Codex or Copilot | README |
 | No host has a post-install hook or puts plugin files on the user's shell PATH | Vendor docs for all five |
 | An installed companion can count as ready and still be unable to start: OpenCode with no default model failed in 3 s with `ModelSelectionUnverified`; Copilot on an account without Copilot access; neither job told the lead why | Two real jobs from another session, 2026-12-03: bridge records and Copilot's own log |
-| With our Copilot host plugin enabled, a Copilot companion job never opened its session on Copilot 1.0.118 (25 ms without the plugin, no answer in 45 s with it). Fixed on its own branch with `--no-experimental` | Throwaway home, local Ollama, 2026-12-03 |
+| With our Copilot host plugin enabled and experimental mode on, a Copilot companion job never opened its session on Copilot 1.0.118 and 1.0.119 (24 ms with no extension, no answer in 30 s with one; a plain user extension without our plugin does the same). The first fix, `--no-experimental`, was saved to the profile and turned the host's wake off. Fixed on main in `aaa80fe`: the job's environment sets `COPILOT_PLUGIN_DIR_ONLY=true`, which hides installed plugins from that process | Throwaway homes, local Ollama, 2026-12-03 |
 
 Not measured: a first real session on a native Codex or Copilot install (hook
 trust, lead identity, wake). Chunk G2 measures it.
