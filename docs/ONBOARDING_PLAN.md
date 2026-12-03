@@ -10,8 +10,8 @@ any install path, and every path runs the same code.
 
 ## Decisions
 
-Decisions 1 to 6 and 9 are the user's (2026-12-02 and 2026-12-03). The rest
-were proposed with the plan and approved with it on 2026-12-03.
+Decisions 1 to 6, 9 and 13 are the user's (2026-12-02 and 2026-12-03). The
+rest were proposed with the plan and approved with it on 2026-12-03.
 
 1. **Onboarding comes before the next release**, and before the Antigravity host.
 2. **Two install paths are first-class:** each host's own install from GitHub,
@@ -47,6 +47,13 @@ were proposed with the plan and approved with it on 2026-12-03.
     install is a stage 2 question.
 12. **No migration.** A readiness file in the old place is ignored; one
     `agent-companion doctor` rewrites it.
+13. **Ready means a job has started.** (The user's, 2026-12-03: "Verify with
+    one real start".) An installed CLI with a passing sign-in check is not
+    proof: on 2026-12-03 two companions that counted as ready could not start
+    a job. Guided setup asks before running one small job on the chosen
+    default, then saves it. The job uses that companion's quota, so setup
+    never runs it unasked. Doctor and the catalog say "not verified" for a
+    companion that has not started a job yet.
 
 ## Evidence (measured 2026-12-02, throwaway profiles)
 
@@ -141,6 +148,9 @@ Baseline (2026-12-03, before any change): the ten affected suites pass,
 | C2 | `agent-companion setup` and `agent-companion doctor` exist; doctor no longer needs jq | Both run from the launcher; doctor passes without jq; the command list test is updated |
 | C3 | Doctor reports each host: plugin installed, what the host still needs, and the native install commands when the plugin is absent | A host without the plugin shows its two commands; Copilot without experimental mode is reported |
 
+| C4 | Guided setup asks before running one small job on the chosen default (the existing `--smoke` check), and saves the default only when that job finishes | Yes runs the job and saves on success; a failed job saves nothing and prints the job's reason; no runs nothing and says the default is not verified; `--yes` never runs it |
+| C5 | Doctor and the catalog say "not verified" for a companion that has never started a job, and "verified" with the time of its last finished job | A companion with a finished job reads verified; one with only an install and sign-in check reads not verified |
+
 ### D. First use
 
 | Chunk | Change | Check |
@@ -185,6 +195,19 @@ A to F are coding jobs. G and H are done by hand.
   `agent-companion setup --host <id>` are one implementation. OpenCode's
   native install is decided there.
 - **Cut:** an npm package. Revisit when users ask and a name is chosen.
+- **Backlog, found 2026-12-03:**
+  - The upgrade check's live pass runs Copilot with our host plugin enabled.
+    The session-creation hang on Copilot 1.0.118 passed that check because
+    its throwaway home has no plugin.
+  - Copilot's `403 ... not authorized to use this Copilot feature` at session
+    creation is reported as a sign-in refusal with its steps. Today only the
+    protocol's own sign-in code is.
+  - A Copilot login without Copilot access can still run a local model, but
+    only with `COPILOT_OFFLINE=true` in the companion's environment. Decide
+    whether the bridge should carry per-companion environment.
+  - The Copilot host flow on 1.0.118 is rerun: in ACP mode our extension did
+    not join even without the job marker (throwaway home, not the host's own
+    interactive mode).
 
 ## After merge
 
