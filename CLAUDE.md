@@ -85,7 +85,7 @@ model qualification still hits this account's `session/new` 403. The isolated
 free-backend harness is in `probes/free-backends/`; never use the operator's live
 homes for it. Send acknowledgements expose the job, thread, companion,
 selected/effective model and effort, resolved permission mode and which wake is
-armed; effective effort is null unless the companion reports it. Status adds
+armed, with `default_saved` carrying the companion ID when a first named send saves the default; effective effort is null unless the companion reports it. Status adds
 activity (thinking, responding, running a command or retrying for Claude)
 without retaining thinking content. For a thread or job it also returns
 `transcript`, the companion's native history location (`kind` `jsonl` or

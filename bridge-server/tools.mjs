@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { detectHost, HOSTS } from '../lib/hosts/index.mjs';
-import { readDefaultModel, readDefaultEffort, readSettings, settingsPath, isModelAllowedFor, readDefaultCompanion } from '../lib/state.mjs';
+import { readDefaultModel, readDefaultEffort, readSettings, settingsPath, isModelAllowedFor, readDefaultCompanion, saveFirstDefaultCompanion } from '../lib/state.mjs';
 import { lastCompanionChecks, currentCompanionChecks, probePermission } from '../lib/companion-diagnostics.mjs';
 import { defaultCompanionInfo, getCompanion, COMPANIONS, modelHint, listCompanionIds } from '../lib/companion-registry.mjs';
 import { lastRuns, lastVerifiedTimes, verificationSummary } from './last-runs.mjs';
@@ -332,8 +332,16 @@ async function handleSend(args, active, request, threadRecord) {
     return refuse('send', sent.error ?? 'bridge_loss', { thread, job_id: sent.jobId, status: sent.state,
       hint: `Check ${toolName(lead.host, 'status')}({ job_id: ${JSON.stringify(sent.jobId)} }) before retrying.` });
   }
-  if (sent.outcome) return terminalResponse(active.records, active.records.readJob(sent.jobId), sent, 'send', request);
-  return asJson({ ok: true, status: 'still_running', thread, job_id: sent.jobId, companion, delivery: await sendDelivery(lead, active.env, { thread, jobId: sent.jobId }),
+  let default_saved;
+  if (!threadRecord && args.companion && (!sent.outcome || sent.outcome === 'completed')) {
+    try {
+      if (saveFirstDefaultCompanion(companion, active.env)) default_saved = companion;
+    } catch (err) {
+      console.warn(`Could not save default companion ${companion}: ${err.message}`);
+    }
+  }
+  if (sent.outcome) return terminalResponse(active.records, active.records.readJob(sent.jobId), sent, 'send', request, default_saved);
+  return asJson({ ok: true, status: 'still_running', thread, job_id: sent.jobId, companion, default_saved, delivery: await sendDelivery(lead, active.env, { thread, jobId: sent.jobId }),
     selected_model: sent.selectedModel ?? null, selected_effort: sent.selectedEffort ?? null,
     effective_model: sent.effectiveModel ?? null, effective_effort: sent.effectiveEffort ?? null, permission_mode: sent.permissionMode ?? null });
 }
@@ -535,7 +543,7 @@ function compact(value) {
   return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
-function terminalResponse(records, job, result, action, { signal }) {
+function terminalResponse(records, job, result, action, { signal }, default_saved) {
   const status = jobStatus(result);
   const evidence = result.stopEvidence;
   const meta = {
@@ -551,7 +559,7 @@ function terminalResponse(records, job, result, action, { signal }) {
   const { text, delivered_by } = toolAnswer(records, result, signal);
   if (delivered_by) meta.delivered_by = delivered_by;
   const refused = action === 'send' && result.outcome === 'failed' && job.deliveredAt == null;
-  const metadata = { ok: !refused, action, status, thread: result.thread, job_id: result.jobId, companion: job.companion,
+  const metadata = { ok: !refused, action, status, default_saved, thread: result.thread, job_id: result.jobId, companion: job.companion,
     ...(refused && { error: result.text || result.detail || result.cause }), meta: compact(meta) };
   return { ...(refused && { isError: true }), content: [{ type: 'text', text }, { type: 'text', text: JSON.stringify(metadata) }] };
 }

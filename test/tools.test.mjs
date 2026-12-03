@@ -57,7 +57,7 @@ const scenarios = {
     const sent = await h.send();
     assert.match(sent.thread, /^th-[a-f0-9]{10}$/);
     assert.deepEqual(sent, { ok: true, status: 'still_running', thread: sent.thread, job_id: sent.job_id,
-      companion: 'claude', selected_model: null, selected_effort: null, effective_model: 'effective-model',
+      companion: 'claude', default_saved: 'claude', selected_model: null, selected_effort: null, effective_model: 'effective-model',
       effective_effort: null, permission_mode: 'bypassPermissions', delivery: { wake: null, reason: 'missing_socket', fallback: 'mcp__plugin_agent-companion_agent-bridge__companion_wait' } });
     assert.deepEqual(h.adapters[0].calls.filter(([name]) => name === 'deliver').map(([, input]) => input.text), [task]);
   },
@@ -231,7 +231,8 @@ const scenarios = {
     const h = fixture();
     const sent = await h.send({ model: 'a', effort: 'low' });
     const follow = args => h.call('send', { thread: sent.thread, task, ...args });
-    assert.deepEqual(await follow({}), sent);
+    const { default_saved, ...reattached } = sent;
+    assert.deepEqual(await follow({}), reattached);
     for (const change of [{ model: 'b' }, { effort: 'max', task: 'different' }]) assert.equal((await follow(change)).code, 'thread_busy');
     for (const mode of [undefined, 'steer', 'queue', 'interrupt']) {
       const text = 'exact new text\n' + mode;
@@ -388,6 +389,76 @@ const scenarios = {
   },
 };
 for (const [name, scenario] of Object.entries(scenarios)) test(name, scenario);
+
+test('first accepted named send saves only its companion once across bridges', async () => {
+  const h = fixture();
+  const file = join(h.dir, 'settings.json');
+  const first = await h.send({ model: 'a', effort: 'low' });
+  assert.equal(first.default_saved, 'claude');
+  assert.deepEqual(JSON.parse(readFileSync(file)), { companion: 'claude' });
+  const before = statSync(file);
+  const other = fixture({ dir: h.dir, companion: 'codex' });
+  const second = await other.send({ companion: 'codex' });
+  assert.equal(second.status, 'still_running');
+  assert.ok(!Object.hasOwn(second, 'default_saved'));
+  assert.equal(statSync(file).ino, before.ino);
+  const unnamed = await h.call('send', { cwd: h.dir, task });
+  assert.equal(unnamed.companion, 'claude');
+  assert.ok(!Object.hasOwn(unnamed, 'default_saved'));
+  assert.equal(statSync(file).ino, before.ino);
+});
+
+test('environment default suppresses saving even when a send names another companion', async () => {
+  const h = fixture({ env: { AGENT_COMPANION_DEFAULT_COMPANION: 'codex' } });
+  const sent = await h.send();
+  assert.equal(sent.status, 'still_running');
+  assert.ok(!Object.hasOwn(sent, 'default_saved'));
+  assert.ok(!existsSync(join(h.dir, 'settings.json')));
+});
+
+test('a routing refusal and a failed start leave the default unset', async () => {
+  const h = fixture({ startCrash: true });
+  for (const [args, status] of [[{ companion: 'absent' }, 'COMPANION_UNSUPPORTED'], [{}, 'failed']]) {
+    const sent = await h.send(args);
+    assert.equal(sent.status, status);
+    assert.ok(!sent.ok && !Object.hasOwn(sent, 'default_saved'));
+    assert.ok(!existsSync(join(h.dir, 'settings.json')));
+  }
+});
+
+test('a named follow-up with no default leaves it unset', async () => {
+  const h = fixture({ env: { AGENT_COMPANION_DEFAULT_COMPANION: 'claude' } });
+  const first = await h.send();
+  await h.finish(first.job_id);
+  delete h.controller.env.AGENT_COMPANION_DEFAULT_COMPANION;
+  const follow = await h.send({ thread: first.thread });
+  assert.equal(follow.status, 'still_running');
+  assert.ok(!Object.hasOwn(follow, 'default_saved'));
+  assert.ok(!existsSync(join(h.dir, 'settings.json')));
+});
+
+test('a completed-at-return send reports the first default alongside the answer', async () => {
+  const h = fixture();
+  const send = h.controller.send.bind(h.controller);
+  h.controller.send = async args => h.finish((await send(args)).jobId);
+  const sent = await h.send();
+  assert.equal(sent.status, 'completed');
+  assert.equal(sent.content, 'answer');
+  assert.equal(sent.default_saved, 'claude');
+  assert.deepEqual(JSON.parse(readFileSync(join(h.dir, 'settings.json'))), { companion: 'claude' });
+});
+
+test('a settings write failure warns and preserves the accepted send', async t => {
+  const h = fixture();
+  const file = join(h.dir, 'settings.json');
+  writeFileSync(file, '{bad');
+  const warn = t.mock.method(console, 'warn', () => {});
+  const sent = await h.send({ model: 'a', effort: 'low' });
+  assert.equal(sent.status, 'still_running');
+  assert.ok(!Object.hasOwn(sent, 'default_saved'));
+  assert.ok(warn.mock.calls.some(call => /could not save default companion/i.test(call.arguments.join(' '))));
+  assert.equal(readFileSync(file, 'utf8'), '{bad');
+});
 
 test('read pages stay anchored as the cursor advances, and never claim delivery', async () => {
   const h = fixture();
