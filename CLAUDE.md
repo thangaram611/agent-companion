@@ -287,7 +287,7 @@ sender, mode, state and first line, including `not_delivered` messages.
 | `docs/DIRECTION_ASSESSMENT.md` | Active redesign direction, review evidence and upgrade checks. |
 | `docs/LIVE_VIEW_PLAN.md` | Live transcript view and interventions: agreed decisions, measured native-transcript evidence, steps with checks. |
 | `docs/DEFAULTS_PLAN.md` | User model/effort defaults: agreed decisions, measured companion and host facts, steps with checks. |
-| `docs/ONBOARDING_PLAN.md` | Onboarding (approved, building): decisions, measured install facts per host, steps with checks; stage 2 and npm deferred. |
+| `docs/ONBOARDING_PLAN.md` | Onboarding (approved, building): decisions, measured install facts per host, small chunks each with one check; stage 2 and npm deferred. |
 | `docs/CODE_MODE_PLAN.md` | Code Mode and browser parameters for companions (backlog): decisions, measurements across companions and browsers, open decisions, steps with checks. |
 | [Claude host report](probes/host-qualification/claude/REPORT-2026-11-05.md) | Claude 2.1.318 owner, stop/loss, cwd and per-call-wall measurements. |
 | [Codex host report](probes/host-qualification/codex/REPORT-2026-11-05.md) | Codex 0.166.0 equivalent measurements; desktop and operator-only gaps remain unqualified. |

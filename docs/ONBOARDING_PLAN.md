@@ -68,7 +68,7 @@ were proposed with the plan and approved with it on 2026-12-03.
 | No host has a post-install hook or puts plugin files on the user's shell PATH | Vendor docs for all five |
 
 Not measured: a first real session on a native Codex or Copilot install (hook
-trust, lead identity, wake). Step 7 measures it.
+trust, lead identity, wake). Chunk G2 measures it.
 
 ## Design
 
@@ -100,99 +100,78 @@ each host (CLI found, plugin installed, what the host still needs, such as
 Copilot's experimental mode) and each companion, prints the native install
 commands for a host without the plugin, and writes the evidence.
 
-**First named companion.** The controller saves it where it already saves a
-thread's overrides: after the adapter accepts the job. It saves only when no
-default exists and no environment override is set. The acknowledgement gains
-`default_saved`.
+**First named companion.** The bridge saves it once the companion has
+accepted the job, and only when no default exists and no environment override
+is set. The acknowledgement gains `default_saved`.
 
-## Steps
+## Chunks
 
-Each step starts with a failing test and ends with its module's suites green.
+The work is cut into small chunks. Each chunk is one change with its own
+check, sized for one coding job and one review. A chunk starts with a failing
+test, ends with its suites green, and is committed before the next begins.
+The order matters: a later chunk uses what an earlier one added.
 
-### Step 0: Baseline
+Baseline (2026-12-03, before any change): the ten affected suites pass,
+163 tests, no failures.
 
-- Run the affected suites and record the counts.
-- Check: `scripts/onboard.test.mjs`, `scripts/setup-codex-install.test.mjs`,
-  `scripts/install-ui-launcher.test.mjs`, `lib/doctor.test.mjs`,
-  `test/tools.test.mjs`, `bridge-server/conversation.test.mjs`,
-  `hooks/launch-ui.test.mjs`, `hooks/launch-agent-bridge.test.mjs` pass.
+### A. Readiness evidence
 
-### Step 1: Shared readiness evidence
+| Chunk | Change | Check |
+| --- | --- | --- |
+| A1 | Readiness evidence is one file beside `settings.json`, read by every host's bridge | A process running as Codex reads what a process running as Claude wrote |
+| A2 | `--list-companions` and `--doctor` write what they checked | The file exists after each, with a check time |
+| A3 | A cached "not installed" verdict gives way once the CLI is on the PATH | That case sends; a cached sign-in blocker still refuses; "catalog spawns no process" stays green, unchanged |
 
-- Store `companion-checks.json` in the shared config directory.
-- `--list-companions` and `doctor` write what they checked.
-- A cached "not installed" verdict yields when the binary resolves.
-- Checks: a bridge started as Codex reads evidence that onboarding wrote; the
-  list command writes it; the stale verdict yields; "catalog is ownerless,
-  spawns no process" stays green unchanged.
+### B. Launcher
 
-### Step 2: Messages every install can follow
+| Chunk | Change | Check |
+| --- | --- | --- |
+| B1 | The launcher writer moves into `lib/`; setup's behaviour is unchanged | Existing launcher and setup suites pass without edits to their assertions, except the sentinel text |
+| B2 | The bridge writes the launcher at start: when missing, when its target is gone, or when its target is older | Each case, plus: same version elsewhere is left alone, a newer target is left alone, a foreign file is kept, a companion job writes nothing, stdout stays empty, a path under the real home throws under test |
+| B3 | `agent-companion ui` finds its packages on every host | The launcher names the packages folder; the UI starts from a copy whose packages live outside it |
 
-- Add the helper; use it in `COMPANION_UNCONFIGURED`, the readiness hint, the
-  catalog and doctor.
-- Checks: each text is asserted; a guard fails on `node scripts/` in any
-  user-facing string under `bridge-server/` and `lib/`.
+### C. Guided setup
 
-### Step 3: The plugin writes the launcher
+| Chunk | Change | Check |
+| --- | --- | --- |
+| C1 | Recommendation: a rank in the registry; the planner takes it under `--yes` and shows it when it asks | Several ready companions give a choice and a printed reason, not exit 2; a failed readiness check still saves nothing |
+| C2 | `agent-companion setup` and `agent-companion doctor` exist; doctor no longer needs jq | Both run from the launcher; doctor passes without jq; the command list test is updated |
+| C3 | Doctor reports each host: plugin installed, what the host still needs, and the native install commands when the plugin is absent | A host without the plugin shows its two commands; Copilot without experimental mode is reported |
 
-- Move the writer into `lib/`; `scripts/install-ui-launcher.mjs` becomes its
-  command-line entry. Call it from bridge start.
-- Checks: missing, target gone, older target, same version (no write), a
-  file without the sentinel (kept), a companion job (skipped), no stdout
-  output. Under `node --test`, a write beneath the real home throws.
-- Live check: `agent-companion defaults` and `agent-companion ui` run from a
-  native Codex install and a native Copilot install in throwaway homes.
+### D. First use
 
-### Step 4: `setup` and `doctor`
+| Chunk | Change | Check |
+| --- | --- | --- |
+| D1 | With no default saved, the first accepted send that names a companion saves it; the acknowledgement says so | Saved once; a second send changes nothing; an environment override saves nothing; a failed start saves nothing |
 
-- Add both commands to `hooks/launch-ui.sh`.
-- Add the rank to the registry, and the rule and the table to the planner.
-- Remove jq from doctor's verdict; add the per-host section.
-- Checks: several ready companions give a recommendation, not exit 2; the
-  reason is printed; a failed readiness check saves nothing (existing tests
-  stay); doctor passes without jq; the command list test is updated.
+### E. Messages
 
-### Step 5: First named companion becomes the default
+| Chunk | Change | Check |
+| --- | --- | --- |
+| E1 | Refusals, hints and doctor name a command that exists in every install; the "no default" refusal lists what was ready at the last check | Each text asserted with and without a launcher; no `scripts/onboard.mjs` in a user-facing string |
 
-- Save after the adapter accepts; add `default_saved`; list known readiness in
-  the refusal.
-- Checks: saved once; a second send changes nothing; an environment override
-  saves nothing; a failed start saves nothing; the exact acknowledgement test
-  is updated first.
-- Live check: an isolated Codex host with the scripted model writes the
-  shared settings file. Codex's sandbox refused a model-run write there
-  ([Defaults plan](DEFAULTS_PLAN.md)); the bridge is a different process and
-  this must be seen.
+### F. `setup.sh`
 
-### Step 6: `setup.sh`
+| Chunk | Change | Check |
+| --- | --- | --- |
+| F1 | Tests run only with `--with-tests`; `--skip-tests` is removed along with its uses in the host probes and docs | A default run starts no test process; `--with-tests` does; "a failed install keeps the old default" stays green |
+| F2 | Copilot's steps print pass or fail and verify the MCP entry | A failed Copilot step ends setup with its message |
 
-- Tests run only with `--with-tests`. Remove `--skip-tests` and update the two
-  host probes and the docs that pass it.
-- Copilot steps print pass or fail and verify the MCP entry.
-- Checks: the default run starts no `node --test`; `--with-tests` does; the
-  three "failed install keeps the old default" tests stay green.
+### G. Native installs, by hand
 
-### Step 7: Native installs documented and qualified
+| Chunk | Change | Check |
+| --- | --- | --- |
+| G1 | README Quick start: native commands for Claude, Codex and Copilot; the clone command for all four; update and removal for both paths; what each host asks on first use | Every command in it was run in a throwaway profile |
+| G2 | Qualify a native Codex install (scripted model) and a native Copilot install (local Ollama): bridge starts, lead identified, send acknowledged, wake, default saved | Recorded in [Release readiness](RELEASE_READINESS.md) |
+| G3 | Claude marketplace: validate, isolated install, first-start packages. A real session uses the owner's login and is asked for first | Recorded in [Release readiness](RELEASE_READINESS.md) |
 
-- README Quick start: native commands for Claude, Codex and Copilot; clone
-  with its command for all four; update and removal for both paths; what each
-  host asks on first use.
-- Qualify by hand, in throwaway homes, at no cost: Codex native install with
-  the scripted model; Copilot native install on local Ollama. Each must show
-  the bridge starting, the lead identified, a send acknowledged and the wake.
-- Claude marketplace: `claude plugin validate .`, an isolated install and
-  first-start packages. A real session uses the owner's login, so it is asked
-  for first.
-- Check: results recorded in [Release readiness](RELEASE_READINESS.md).
+### H. Docs
 
-### Step 8: Docs
+| Chunk | Change | Check |
+| --- | --- | --- |
+| H1 | [Architecture](ARCHITECTURE.md), [Live view plan](LIVE_VIEW_PLAN.md), [Defaults plan](DEFAULTS_PLAN.md), `CLAUDE.md` and the [tracker](MVP_TRACKER.md) say what the code now does | A read of each changed claim against the code |
 
-- [Architecture](ARCHITECTURE.md): where readiness lives and who writes it;
-  the bridge writes the launcher; the default saved on a first named send.
-- [Live view plan](LIVE_VIEW_PLAN.md): the launcher is no longer setup's alone.
-- [Defaults plan](DEFAULTS_PLAN.md): the bridge is a second writer of settings,
-  once, when no default exists.
-- `CLAUDE.md` module table and [tracker](MVP_TRACKER.md).
+A to F are coding jobs. G and H are done by hand.
 
 ## Later
 
@@ -213,8 +192,9 @@ Each step starts with a failing test and ends with its module's suites green.
   default exists, through the same atomic edit the command uses. A person
   saving at the same instant can still lose one of the two writes.
 - **A plugin writing outside its folder.** The launcher is three lines in
-  `~/.local/bin`, announced once, documented under removal.
+  `~/.local/bin`, logged when written, shown by doctor and documented under
+  removal.
 - **The recommendation is a judgement.** The rank lives in the registry and
   each row prints its reason, so a user can disagree and pick another row.
-- **Native installs depend on each vendor's install command.** Step 7's
+- **Native installs depend on each vendor's install command.** Chunk G's
   checks rerun after each host upgrade, beside the upgrade check.
