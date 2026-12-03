@@ -80,8 +80,10 @@ test('listing reads shared settings, resolves both native defaults and shows env
   assert.deepEqual(h.rpc().map(m => m.method), ['initialize', 'initialized', 'config/read', 'model/list', 'model/list']);
   assert.deepEqual(h.rpc()[2].params, { cwd: h.root });
   assert.equal(readFileSync(h.env.CODEX_FAKE_TRACE + '.home', 'utf8'), h.env.CODEX_HOME);
-  assert.deepEqual(h.http().filter(r => r.path).map(r => [r.method, r.path, new URLSearchParams(r.query).get('directory')]),
-    [['GET', '/api/info', null], ['GET', '/api/model/default', h.root]]);
+  const [info, ...reads] = h.http().filter(r => r.path).map(r => [r.method, r.path, new URLSearchParams(r.query).get('directory')]);
+  assert.deepEqual(info, ['GET', '/api/info', null]);
+  assert.ok(reads.length > 1, 'the default must be observed across the quiet period');
+  for (const read of reads) assert.deepEqual(read, ['GET', '/api/model/default', h.root]);
   assert.equal(h.supervisors.length, 2);
 });
 

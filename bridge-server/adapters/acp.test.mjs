@@ -838,7 +838,8 @@ test('Antigravity default steer joins the controller turn and sums both prompt a
   assert.equal(ack.accepted, true); assert.equal(ack.confirmed, true);
   assert.equal(h.records.readJob(sent.jobId).interventions[0].state, 'joined');
   assert.deepEqual(h.frames('session/prompt')[1].params, { sessionId: 'fake-sess-1', prompt: [{ type: 'text', text }] });
-  assert.equal(h.frames('_agent_companion/received').length, 2);
+  // A session update acknowledges the steer before the agent has logged its receipt frame.
+  await until(() => h.frames('_agent_companion/received').length === 2, 'the steer prompt receipt');
   const adapter = h.adapters[0];
   assert.equal(adapter.turn.finished, false);
   assert.equal(adapter.clock.timers.size, 0, 'the superseded end_turn cannot start a follow-on wait');

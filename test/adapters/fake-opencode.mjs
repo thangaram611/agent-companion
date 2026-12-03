@@ -36,6 +36,10 @@ if (process.argv[2] === 'tool') {
   const auth = 'Basic ' + Buffer.from('opencode:' + password).toString('base64');
   const streams = new Set();
   const defaults = { providerID: 'fixture', id: process.env.FAKE_OPENCODE_DEFAULT || 'first', variant: 'default' };
+  const earlyDefault = { providerID: 'early', id: 'transient', variant: 'default' };
+  const earlyModel = { ...earlyDefault, variants: [{ id: 'low' }] };
+  let catalogReads = 0;
+  const currentDefault = () => mode === 'staged-catalog' && catalogReads <= 3 ? earlyDefault : defaults;
   let active, tool, selectionWritten = false;
   const emit = (type, data) => {
     const frame = `data: ${JSON.stringify({ type, data })}\r\n\r\n`;
@@ -86,14 +90,21 @@ if (process.argv[2] === 'tool') {
     log({ path, query: url.search, method: req.method, body });
     if (path === '/api/info') return reply(200, { version: '2.2.5', pid: process.pid });
     if (path === '/api/model' && (req.method !== 'GET' || url.searchParams.get('directory') !== process.cwd())) return reply(400, { error: 'model enumeration requires GET and directory' });
+    if (path === '/api/model' || path === '/api/model/default') {
+      catalogReads++;
+      if (mode === 'empty-catalog' || (mode === 'staged-catalog' && catalogReads === 1))
+        return reply(200, { data: path === '/api/model' ? [] : null });
+      if (mode === 'staged-catalog' && catalogReads <= 3)
+        return reply(200, { data: path === '/api/model' ? [earlyModel] : currentDefault() });
+    }
     if (path === '/api/model' && mode === 'models-unavailable') return reply(503, {});
     if (path === '/api/model') return reply(200, { data: JSON.parse(process.env.FAKE_OPENCODE_MODELS || 'null') ||
       ['first', 'second', 'chosen', 'bare'].map(id => ({ providerID: 'fixture', id, variants: id === 'bare' ? [] : [
         { id: id === 'chosen' ? 'fast' : 'soft', settings: { reasoningEffort: 'low' } },
         { id: 'default', settings: { reasoningEffort: 'medium' } },
         { id: 'high', settings: { reasoningEffort: 'high' } },
-      ] })) });
-    if (path === '/api/model/default') return reply(200, { data: mode === 'no-default-model' ? null : defaults });
+      ] })).concat(mode === 'staged-catalog' ? [earlyModel] : []) });
+    if (path === '/api/model/default') return reply(200, { data: defaults });
     if (path === '/api/fixture/finish' && mode === 'interventions') {
       finish(body?.outcome || 'succeeded');
       return reply(200, {});
@@ -170,7 +181,7 @@ if (process.argv[2] === 'tool') {
         delivery: process.env.FAKE_OPENCODE_STEER_DELIVERY || 'steer' } });
     }
     session.messages.push(user); save();
-    const assistant = { id: 'msg_' + randomUUID(), type: 'assistant', model: { ...(session.model || defaults) }, content: [] };
+    const assistant = { id: 'msg_' + randomUUID(), type: 'assistant', model: { ...(session.model || currentDefault()) }, content: [] };
     if (mode === 'execution-mismatch') assistant.model.id = 'different';
     session.messages.push(assistant);
     active = { session, assistant, user };

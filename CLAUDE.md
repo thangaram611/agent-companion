@@ -192,6 +192,11 @@ sender, mode, state and first line, including `not_delivered` messages.
 - **Give OpenCode probes their own port first.** Any `opencode` command can
   start the managed service. Its fixed machine-wide port defaults to 49374.
   A test service there blocks the user's OpenCode. Stop the probe's service on exit.
+- **OpenCode answers before its catalog has loaded.** After a cold start on
+  2.4.3, `/model/default` and `/model` were empty, then held one provider's
+  models and a different default, for about half a second. The adapter reads
+  them through `_readCatalog`, which waits until the answer stops changing.
+  A new catalog read goes through it too.
 - **OpenCode can finish a turn while its shell is still running.** On 2.4.0
   both explicit background and timed-out foreground calls report tool success
   with running metadata. Use the original shell input to decide which holds the
@@ -202,8 +207,14 @@ sender, mode, state and first line, including `not_delivered` messages.
   unloaded with the control. Set `setup.sh --opencode-idle-timeout` and run `opencode reload`.
 - **Keep the job marker out of the shared launcher.** Exiting on `AGENT_COMPANION_JOB`
   stops a marked Codex companion because its bridge is required. OpenCode's plugin
-  returns early. Copilot ACP gets `--disable-mcp-server agent-bridge`, and marked
-  hooks and extensions skip startup. `RECURSION_REFUSED` is the second line.
+  returns early. Copilot ACP gets `--disable-mcp-server agent-bridge` and
+  `--no-experimental`, and marked hooks skip startup. `RECURSION_REFUSED` is the second line.
+- **A Copilot companion job runs with experimental features off.** `--allow-all-tools`
+  approves extension launches, and Copilot 1.0.118 holds `session/new` until every
+  started extension has joined. Our notice extension does not join a marked job, so
+  with the host plugin enabled a companion job never opened its session (measured
+  2026-12-03: no answer in 45 s; 25 ms with `--no-experimental`). The flag is per
+  process. Keep it, and keep the extension's marker check as the second line.
 - **Copilot's wake needs experimental mode.** Setup runs `copilot config experimental true`
   profile-wide. Copilot hides MCP server instructions by default, so tool descriptions
   must stand alone. Plugin calls time out at 180 s by default. Our manifest sets 1,320 s.
