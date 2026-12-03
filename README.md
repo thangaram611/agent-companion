@@ -285,7 +285,7 @@ Setup also reports when an environment override masks a choice.
 
 For onboarding without installation, run `node scripts/onboard.mjs --list-companions`.
 It accepts the same host, companion, model, readiness, confirmation and help flags.
-Use `--plan --json` to preview, `--doctor` for diagnostics or `--set-default` to save
+Use `--plan --json` to preview, `node scripts/doctor.mjs` for diagnostics or `--set-default` to save
 a selection. `--smoke` requests a live check and can spend quota. The companion must
 finish with “ready” for the check to pass. A failed check blocks the save. Run it separately from preview.
 

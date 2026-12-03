@@ -10,11 +10,9 @@
 // Usage:
 //   node scripts/onboard.mjs --host <host|both> --companion <id|auto|none> [--model <id|inherit>] [--set-default] [--yes] [--json]
 //   node scripts/onboard.mjs --list-companions [--json]
-//   node scripts/onboard.mjs --doctor [--json]
 //   node scripts/onboard.mjs --companion opencode --smoke
 //
-// Exit codes: 0 ready / host-only / informational; 1 --doctor reported not-ok,
-// or an unhandled error; 2 usage error
+// Exit codes: 0 ready / host-only / informational; 1 unhandled error; 2 usage error
 // (unknown companion, ambiguous --companion auto under --yes, missing companion under
 // --yes); 3 companion chosen but not ready (actionable next steps printed),
 // unless --no-companion-check is passed.
@@ -28,6 +26,7 @@ import readline from 'node:readline/promises';
 import { COMPANION_IDS, getCompanionById, modelHint } from '../lib/companion-registry.mjs';
 import {
   inspectCompanions,
+  lastCompanionChecks,
   companionReadinessSummary,
   memoizeProbe,
   probeCommand,
@@ -51,7 +50,6 @@ export function parseArgs(argv) {
     json: false,
     smoke: false,
     listCompanions: false,
-    doctor: false,
     noCompanionCheck: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -68,7 +66,6 @@ export function parseArgs(argv) {
       case '--plan': opts.plan = true; break;
       case '--smoke': opts.smoke = true; break;
       case '--list-companions': opts.listCompanions = true; break;
-      case '--doctor': opts.doctor = true; break;
       case '--no-companion-check': opts.noCompanionCheck = true; break;
       case '-h': case '--help': opts.help = true; break;
       default: opts.unknown = a; break;
@@ -199,7 +196,6 @@ const HELP = `agent-companion onboarding
   node scripts/onboard.mjs --companion ${[...VALID_COMPANION_OPTS].join('|')} [--host ${[...VALID_HOSTS].join('|')}]
                            [--model <id|inherit>] [--set-default] [--yes] [--json] [--plan] [--smoke] [--no-companion-check]
   node scripts/onboard.mjs --list-companions [--json]
-  node scripts/onboard.mjs --doctor [--json]
 
 Attach your companion. Supported now: ${new Intl.ListFormat('en').format([...COMPANION_IDS])}. Onboarding never
 asks for or stores provider secrets — authenticate with the vendor tools.
@@ -209,11 +205,6 @@ With no --companion, existing configuration is preserved. --companion none also 
 Without --set-default, model changes are previewed only.
 Defaults are written only after readiness/smoke succeeds; --no-companion-check explicitly
 allows an unready companion, but never overrides a failed smoke.`;
-
-function saveCompanionChecks(companions, env) {
-  writeCompanionChecks(Object.fromEntries(Object.entries(companions).map(([id, check]) =>
-    [id, { ...check, checkedAt: new Date().toISOString() }])), env);
-}
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
@@ -229,7 +220,7 @@ async function main() {
   const settings = readSettings(settingsPath(env)) ?? {};
   const defaultCompanion = readDefaultCompanion(env, console.warn, settings);
   const run = memoizeProbe(probeCommand);
-  const hostOnlyPreview = options.plan && options.companion === 'none' && !options.listCompanions && !options.doctor;
+  const hostOnlyPreview = options.plan && options.companion === 'none' && !options.listCompanions;
   const companions = hostOnlyPreview ? {} : inspectCompanions({ env, run, configuredCompanion: defaultCompanion.companion });
   for (const [id, report] of Object.entries(companions)) {
     report.capabilities = getCompanionById(id).capabilities;
@@ -240,23 +231,14 @@ async function main() {
     configuration.defaultModel = readDefaultModel(defaultCompanion.companion, env, console.warn, settings);
   }
   let plan = planOnboard({ options, companions, configuration });
-  if (options.model !== undefined && plan.kind === 'error' && (!options.plan || options.listCompanions || options.doctor)) {
+  if (options.model !== undefined && plan.kind === 'error' && (!options.plan || options.listCompanions)) {
     console.error(`[FAIL] ${plan.code}: ${plan.message}`);
     process.exit(2);
   }
 
-  // --doctor: full environment report.
-  if (options.doctor) {
-    const { inspectDoctor, renderDoctorReport } = await import('../lib/doctor.mjs');
-    const report = await inspectDoctor({ env });
-    saveCompanionChecks(report.companions, env);
-    console.log(options.json ? JSON.stringify(report, null, 2) : renderDoctorReport(report));
-    process.exit(report.ok ? 0 : 1);
-  }
-
   // --list-companions: readiness for every supported companion.
   if (options.listCompanions) {
-    saveCompanionChecks(companions, env);
+    writeCompanionChecks(lastCompanionChecks());
     if (options.json) {
       console.log(JSON.stringify({ defaultCompanion, companions }, null, 2));
     } else {
@@ -347,7 +329,7 @@ async function main() {
     if (plan.model.action === 'set') writeDefaultModel(plan.model.requested, id);
     if (plan.model.action === 'clear') clearDefaultModel(id);
     wroteModel = plan.model.action !== 'none';
-    saveCompanionChecks(companions, env);
+    writeCompanionChecks(lastCompanionChecks());
   }
   const current = inspectConfiguration(readDefaultCompanion(env), companions);
   const defaultModel = readDefaultModel(id, env);

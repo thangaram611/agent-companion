@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { listCompanionIds } from '../lib/companion-registry.mjs';
 import { parseArgs, planOnboard } from './onboard.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -99,11 +100,11 @@ test('planOnboard: no companion, interactive → ask', () => {
 
 // --- CLI exit-code paths (subprocess) ---
 
-function run(args, env = {}, files = {}) {
+function run(args, env = {}, files = {}, script = SCRIPT) {
   const home = mkdtempSync(join(tmpdir(), 'agent-onboard-home-'));
   try {
     for (const [name, bytes] of Object.entries(files)) writeFileSync(join(home, name), bytes);
-    const r = spawnSync(process.execPath, [SCRIPT, ...args], {
+    const r = spawnSync(process.execPath, [script, ...args], {
       encoding: 'utf8',
       env: {
         HOME: home, CODEX_HOME: join(home, '.codex'), AGENT_COMPANION_HOME: home,
@@ -140,25 +141,35 @@ test('CLI --list-companions --json exits 0 with companion readiness', () => {
   assert.ok(out.companions.codex);
   assert.ok(out.companions.claude);
   assert.deepEqual(out.companions.antigravity.nextSteps, ['brew install --cask antigravity-cli']);
-  assert.equal(Object.keys(out.companions).length, 6);
+  assert.equal(Object.keys(out.companions).length, listCompanionIds().length);
   assert.equal(out.defaultCompanion.companion, null);
 });
 
-for (const flag of ['--list-companions', '--doctor']) {
-  test(`CLI ${flag} saves each reported check beside settings.json`, () => {
-    const r = run([flag, '--json'], {}, saved('codex'));
-    assert.equal(r.code, flag === '--doctor' ? 1 : 0, r.stderr);
+for (const [command, args, status] of [
+  ['onboard.mjs', ['--list-companions'], 0],
+  ['doctor.mjs', [], 1],
+]) {
+  test(`CLI ${[command, ...args].join(' ')} saves each reported check beside settings.json`, () => {
+    const r = run([...args, '--json'], {}, saved('codex'), join(HERE, command));
+    assert.equal(r.code, status, r.stderr);
     const { companions } = JSON.parse(r.stdout);
-    assert.equal(Object.keys(companions).length, 6);
+    assert.deepEqual(Object.keys(companions).sort(), listCompanionIds().sort());
     assert.ok(r.checks, 'missing companion-checks.json beside settings.json');
     assert.deepEqual(Object.keys(r.checks).sort(), Object.keys(companions).sort());
     for (const [id, report] of Object.entries(companions)) {
       const { checkedAt, ...check } = r.checks[id];
       assert.ok(Number.isFinite(Date.parse(checkedAt)), id);
-      assert.deepEqual(check, report);
+      const { capabilities, defaultModel, ...diagnostics } = report;
+      assert.deepEqual(check, diagnostics);
     }
   });
 }
+
+test('CLI onboard.mjs rejects --doctor as an unknown argument', () => {
+  const r = run(['--doctor']);
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /unknown argument: --doctor/);
+});
 
 test('CLI --companion none --yes is host-only and exits 0', () => {
   const r = run(['--companion', 'none', '--yes', '--json']);

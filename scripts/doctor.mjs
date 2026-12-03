@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Environment diagnostics for agent-companion.
 
+import { lastCompanionChecks } from '../lib/companion-diagnostics.mjs';
+import { writeCompanionChecks } from '../lib/state.mjs';
 import { inspectDoctor, renderDoctorReport } from '../lib/doctor.mjs';
 
 const args = process.argv.slice(2);
@@ -16,6 +18,7 @@ if (args.includes('--help') || args.includes('-h')) {
 }
 const asJson = args.includes('--json');
 const report = await inspectDoctor();
+writeCompanionChecks(lastCompanionChecks());
 
 if (asJson) {
   console.log(JSON.stringify(report, null, 2));
