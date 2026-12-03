@@ -93,7 +93,7 @@ if (process.argv[2] === 'tool') {
         { id: 'default', settings: { reasoningEffort: 'medium' } },
         { id: 'high', settings: { reasoningEffort: 'high' } },
       ] })) });
-    if (path === '/api/model/default') return reply(200, { data: defaults });
+    if (path === '/api/model/default') return reply(200, { data: mode === 'no-default-model' ? null : defaults });
     if (path === '/api/fixture/finish' && mode === 'interventions') {
       finish(body?.outcome || 'succeeded');
       return reply(200, {});

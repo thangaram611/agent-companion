@@ -164,6 +164,8 @@ class OpenCodeAdapter {
         if (ack.status !== 204) throw failure('ModelSelectionUnacknowledged');
         session = (await this._request(this.sessionPath)).data?.data;
         resolved = session?.model;
+      } else if (resolved == null) {
+        throw new Error('OpenCode has no default model. Pass model on the send or save a default with agent-companion defaults opencode model=provider/model.');
       }
       this._model(resolved);
       return { historyId: this.sessionId, effectiveModel: this.effectiveModel, effectiveEffort: this.effectiveEffort };
