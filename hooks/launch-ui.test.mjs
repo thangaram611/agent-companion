@@ -153,7 +153,7 @@ fi
     dir: f.dir,
     settings: path.join(config, 'settings.json'),
     checks: path.join(config, 'companion-checks.json'),
-    run: (...args) => f.run({ ...bins, PATH: f.dir + ':/usr/bin:/bin', AGENT_COMPANION_NODE: process.execPath,
+    run: (...args) => f.run({ ...bins, PATH: '/usr/bin:/bin', AGENT_COMPANION_NODE: process.execPath,
       AGENT_COMPANION_HOME: config }, ['setup', ...args], path.join(HERE, 'launch-ui.sh')),
   };
 }
