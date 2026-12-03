@@ -492,6 +492,8 @@ stores the companion and per-companion model and effort there. Environment overr
 apply to companion and model.
 Settings writes atomically replace the private file. Unreadable or invalid settings
 produce a warning and block updates.
+`companion-checks.json` sits beside it: the last explicit readiness evidence.
+Every host's catalog and status read it without probing.
 
 `AGENT_COMPANION_HOME` overrides the state home. Otherwise each host keeps
 records under `agent-companion/` in its config directory. The defaults are
@@ -501,7 +503,6 @@ and `COPILOT_HOME` respectively.
 
 | Path | Meaning |
 | --- | --- |
-| `companion-checks.json` | Last explicit readiness evidence; catalog/status read it without probing. |
 | `threads/<thread>.json` | `thread`, `companion`, latest `jobId`, lead (`host`, `session`, optional agent id), title, canonical cwd, model/effort overrides, native history and generation. The title defaults to the first task line. |
 | `jobs/<id>.json` | `thread`, `jobId`, `companion`, task, interventions, turns, native references, snapshots, process identities, progress and writer authority. |
 | `results/<id>.json` | `thread`, `jobId`, `companion`, immutable answer, outcome, usage, work summary and cleanup evidence. |
