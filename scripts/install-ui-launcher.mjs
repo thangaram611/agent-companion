@@ -16,7 +16,7 @@ import { writeUiLauncher } from '../lib/ui-launcher.mjs';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 const at = args.indexOf('--bin-dir');
-if (at >= 0 && !args[at + 1]) { console.error('[FAIL] --bin-dir requires a value'); process.exit(2); }
+if (at >= 0 && (!args[at + 1] || args[at + 1].startsWith('--'))) { console.error('[FAIL] --bin-dir requires a value'); process.exit(2); }
 const binDir = path.resolve(at >= 0 ? args[at + 1] : path.join(homedir(), '.local', 'bin'));
 const dryRun = args.includes('--dry-run');
 const { outcome, launcher } = writeUiLauncher(binDir, ROOT, dryRun);
