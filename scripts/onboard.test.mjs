@@ -339,7 +339,9 @@ for (const [command, args, status] of [
       const { checkedAt, ...check } = r.checks[id];
       assert.ok(Number.isFinite(Date.parse(checkedAt)), id);
       const { capabilities, defaultModel, ...diagnostics } = report;
-      assert.deepEqual(check, diagnostics);
+      assert.deepEqual(diagnostics, command === 'doctor.mjs' ? { ...check, verified: false, verifiedAt: null } : check);
+      assert.equal(Object.hasOwn(check, 'verified'), false);
+      assert.equal(Object.hasOwn(check, 'verifiedAt'), false);
     }
   });
 }

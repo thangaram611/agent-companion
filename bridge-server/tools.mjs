@@ -2,9 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { detectHost, HOSTS } from '../lib/hosts/index.mjs';
 import { readDefaultModel, readDefaultEffort, readSettings, settingsPath, isModelAllowedFor, readDefaultCompanion } from '../lib/state.mjs';
-import { currentCompanionChecks, probePermission } from '../lib/companion-diagnostics.mjs';
+import { lastCompanionChecks, currentCompanionChecks, probePermission } from '../lib/companion-diagnostics.mjs';
 import { defaultCompanionInfo, getCompanion, COMPANIONS, modelHint, listCompanionIds } from '../lib/companion-registry.mjs';
-import { lastRuns } from './last-runs.mjs';
+import { lastRuns, lastVerifiedTimes, verificationSummary } from './last-runs.mjs';
 import { getCodexContractStatus } from './adapters/codex.mjs';
 import { jobStatus, publish, needsStartupWake, toolAnswer, wakeNotice, readCall, postHeader, threadPosts, toolName } from './delivery.mjs';
 import { Controller } from './controller/controller.mjs';
@@ -116,7 +116,9 @@ function catalogLastRun(run, field) {
 }
 
 function handleCatalog(args, { env }) {
-  const checks = currentCompanionChecks(env);
+  const savedChecks = lastCompanionChecks();
+  const verifiedTimes = lastVerifiedTimes(env, savedChecks);
+  const checks = currentCompanionChecks(env, savedChecks);
   const settings = readSettings(settingsPath(env)) ?? {};
   const defaultCompanion = readDefaultCompanion(env, undefined, settings);
   const last = lastRuns(env);
@@ -132,6 +134,7 @@ function handleCatalog(args, { env }) {
       const { nativeDefault: native, modelNote, modelEnumeration } = companion.runtime;
       const permission = probePermission(companion, env);
       const checked = checks[companion.id];
+      const verifiedAt = verifiedTimes.get(companion.id) ?? null;
       return {
         id: companion.id,
         display_name: companion.displayName,
@@ -153,8 +156,11 @@ function handleCatalog(args, { env }) {
           .map((key) => [key, companion.capabilities[key]])),
         readiness: {
           ready: checked?.ready ?? null,
-          summary: checked ? (checked.ready ? 'ready at last check' : checked.blockers?.[0]?.message || 'not ready') : 'not checked',
+          summary: checked?.ready ? 'ready at last check — ' + verificationSummary(verifiedAt)
+            : checked ? checked.blockers?.[0]?.message || 'not ready' : 'not checked',
           checked_at: checked?.checkedAt || null,
+          verified: verifiedAt !== null,
+          verified_at: verifiedAt,
         },
         installed_version: checked?.version || null,
       };

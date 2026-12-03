@@ -710,7 +710,7 @@ test('bridge catalog, diagnostics and recovery ignore a missing CLI check once t
   writeFileSync(bin, '', { mode: 0o700 });
   const after = await h.call('catalog');
   assert.deepEqual(after.companions.find(c => c.id === 'claude').readiness,
-    { ready: null, summary: 'not checked', checked_at: null });
+    { ready: null, summary: 'not checked', checked_at: null, verified: false, verified_at: null });
   assert.match(after.readiness_check, /--list-companions/);
   assert.equal((await h.call('status', { diagnostics: true })).diagnostics.companions.claude, undefined);
   const refusal = await h.send();
