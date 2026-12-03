@@ -541,7 +541,11 @@ test('list-companions reports per-companion model and source in JSON and text', 
   assert.deepEqual(companions.claude.defaultModel, { model: 'haiku', source: 'config' });
   assert.deepEqual(companions.codex.defaultModel, { model: null, source: 'unset' });
   assert.equal(companions.claude.capabilities.modelSelection, true);
-  assert.match(run(['--list-companions'], {}, files).stdout, /default model: haiku \(config\)/);
+  const text = run(['--list-companions'], {}, files).stdout;
+  assert.match(text, /default model: haiku \(config\)/);
+  // A row names its companion once and leaves each blocker to its own line.
+  assert.doesNotMatch(text, / — /);
+  assert.match(text, /\nClaude Code: (ready|not ready)\n/);
   const overridden = run(['--plan', '--companion', 'claude', '--model', 'inherit', '--no-companion-check', '--json'],
     { AGENT_COMPANION_CLAUDE_MODEL: 'opus' }, files);
   assert.equal(JSON.parse(overridden.stdout).model.source, 'env');

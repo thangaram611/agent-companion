@@ -28,7 +28,6 @@ import { RECOMMENDATION_ORDER, COMPANION_IDS, getCompanionById, modelHint } from
 import {
   inspectCompanions,
   lastCompanionChecks,
-  companionReadinessSummary,
   memoizeProbe,
   probeCommand,
 } from '../lib/companion-diagnostics.mjs';
@@ -163,7 +162,7 @@ function inspectConfiguration(defaultCompanion, companions) {
 
 function printCompanionReport(report, recommendation, print = console.log) {
   const recommended = recommendation?.id === report.id;
-  print(`\n${report.displayName} — ${companionReadinessSummary(report)}${recommended ? ' [recommended]' : ''}`);
+  print(`\n${report.displayName}: ${report.ready ? 'ready' : 'not ready'}${recommended ? ' [recommended]' : ''}`);
   if (recommended) print(`  ${recommendation.reason}`);
   if (report.defaultModel) print(`  default model: ${report.defaultModel.model || 'inherit'} (${report.defaultModel.source})`);
   if (report.binary) print(`  binary: ${report.binary}${report.version ? ` (${report.version})` : ''}`);

@@ -242,7 +242,7 @@ test('setup keeps the saved default and shows the choices and change command', t
   assert.equal(readFileSync(f.settings, 'utf8'), saved);
   assert.equal(existsSync(f.checks), false);
   for (const { displayName } of Object.values(COMPANIONS)) {
-    assert.ok(r.stdout.includes(`\n${displayName} — `), `missing row: ${displayName}`);
+    assert.equal(r.stdout.split(`\n${displayName}: `).length, 2, `one row for ${displayName}: ${r.stdout}`);
   }
   assert.match(r.stdout, /companion: codex \(config\)/);
   assert.ok(r.stdout.includes('bash "' + path.join(HERE, 'launch-ui.sh') + '" setup --companion <id>'));
