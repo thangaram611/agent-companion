@@ -512,7 +512,7 @@ test('preflight refuses missing hosts, missing authentication and ambiguous host
       assert.notEqual(r.status, 0, r.stdout + r.stderr);
       assert.match(r.stdout, message);
       if (scenario === 'both hosts') assert.match(r.stdout, /installed: claude codex\. Select --host claude\|codex\|both\./);
-      if (scenario === 'none ready') assert.match(r.stdout, /node scripts\/onboard.mjs --list-companions/);
+      if (scenario === 'none ready') assert.ok(r.stdout.includes('bash "' + path.join(realpathSync(f.source), 'hooks/launch-ui.sh') + '" setup --list-companions'));
       f.assertNoInstall();
       assert.equal(existsSync(f.settingsFile), false);
     });

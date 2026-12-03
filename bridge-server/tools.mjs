@@ -1,3 +1,4 @@
+import { launcherCommand } from '../lib/ui-launcher.mjs';
 import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { detectHost, HOSTS } from '../lib/hosts/index.mjs';
@@ -22,9 +23,16 @@ export function clampWaitSec(input) {
 function iso(ts) { return ts ? new Date(ts).toISOString() : null; }
 // --- Companion routing and capability gate ------------------------------------
 
-const UNCONFIGURED_SEND_ERROR =
-  'No default companion is configured. Pass a companion ID from catalog, or choose a default with node scripts/onboard.mjs.';
-const readinessCheck = 'Run node scripts/onboard.mjs --list-companions from the checkout.';
+const readinessCheck = env => `Run ${launcherCommand('doctor', env)} to refresh readiness checks.`;
+
+function unconfiguredSend(env) {
+  const checks = currentCompanionChecks(env);
+  const ready = Object.keys(checks).filter(id => checks[id].ready);
+  const summary = ready.length ? `Ready at the last check: ${ready.join(', ')}.`
+    : Object.keys(checks).length ? 'None were ready at the last check.' : `No saved readiness checks. ${readinessCheck(env)}`;
+  return { ok: false, code: 'COMPANION_UNCONFIGURED', ready_companions: ready,
+    error: `No default companion is configured. ${summary} Naming a companion in the send saves it as the default. Or run ${launcherCommand('setup', env)}.` };
+}
 
 function effortRefusal(descriptor, effort) {
   if (!descriptor || effort == null) return null;
@@ -49,7 +57,7 @@ function resolveEffort(descriptor, requested, env, newThread) {
 
 export function resolveRouting({ companion: requested = null, model = null, effort = null } = {}, env = process.env, newThread = true) {
   const companion = requested ? String(requested).trim().toLowerCase() : readDefaultCompanion(env).companion;
-  if (!companion) return { ok: false, code: 'COMPANION_UNCONFIGURED', error: UNCONFIGURED_SEND_ERROR };
+  if (!companion) return unconfiguredSend(env);
   const descriptor = getCompanion(companion, env);
   if (!descriptor?.implemented || !descriptor.capabilities?.send) {
     return { ok: false, code: 'COMPANION_UNSUPPORTED', companion,
@@ -126,7 +134,7 @@ function handleCatalog(args, { env }) {
     ok: true, action: 'catalog',
     default_companion: defaultCompanion,
     inheritance: 'On a new thread an omitted model uses the environment override, then the saved model, then the native default. Omitted effort uses the saved effort, then native configuration. A follow-up keeps the last accepted selections.',
-    ...(listCompanionIds().some(id => !checks[id]) && { readiness_check: readinessCheck }),
+    ...(listCompanionIds().some(id => !checks[id]) && { readiness_check: readinessCheck(env) }),
     companions: Object.values(COMPANIONS).filter((t) => t.implemented).map((companion) => {
       const model = readDefaultModel(companion.id, env, undefined, settings);
       const saved = settings.companions?.[companion.id];
@@ -224,7 +232,7 @@ function handleStatus({ job_id, diagnostics, lead }, active) {
     response.diagnostics = { companions: Object.fromEntries(Object.entries(checks).map(([id, report]) => {
       const { ready, checkedAt, version, blockers, nextSteps } = report;
       return [id, { ready, checkedAt, version, blockers: blockers?.map(({ code, message }) => ({ code, message })), nextSteps }];
-    })), readiness_check: readinessCheck };
+    })), readiness_check: readinessCheck(active.env) };
   }
   return asJson(response);
 }
@@ -453,7 +461,7 @@ export async function dispatch(params, { controller: active, host = detectHost()
     const checked = err.code === 'CAPABILITY_UNAVAILABLE' ? currentCompanionChecks(active.env)[err.companion] : null;
     const recovery = {
       CAPABILITY_UNAVAILABLE: [checked?.blockers?.[0]?.message ?? `Companion ${err.companion ?? 'provider'} is unavailable.`,
-        checked?.nextSteps?.[0] ?? readinessCheck].join(' '),
+        checked?.nextSteps?.[0], readinessCheck(active.env)].filter(Boolean).join(' '),
       previous_job_unverified: 'Inspect the previous job and verify cleanup before starting more work.',
       FOLLOWUP_UNSUPPORTED: 'Start a new thread and include the context it needs.',
       bridge_loss: 'Reconnect to the owning session and check status before retrying.',

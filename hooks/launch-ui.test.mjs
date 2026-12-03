@@ -4,13 +4,13 @@ import '../test/sandbox-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { COMPANIONS } from '../lib/companion-registry.mjs';
-import { ensureUiLauncher } from '../lib/ui-launcher.mjs';
+import { ensureUiLauncher, writeUiLauncher } from '../lib/ui-launcher.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 function fixture(t) {
@@ -30,7 +30,8 @@ node_requirement_error() { echo 'agent-companion: Node.js 26 or newer is require
     writeFileSync(path.join(dir, 'ink/index.mjs'), `export default ${JSON.stringify(name)};`);
   };
   const run = (env = {}, args = ['ui'], script = path.join(root, 'hooks/launch-ui.sh')) => spawnSync('/bin/bash', [script, ...args], {
-    env: { PATH: process.env.PATH, HOME: dir, CODEX_HOME: path.join(dir, 'codex home'), FAKE_NODE: process.execPath, ...env }, encoding: 'utf8' });
+    env: { ...Object.fromEntries(Object.values(COMPANIONS).map(({ binaryEnv }) => [binaryEnv, path.join(dir, 'absent')])),
+      PATH: process.env.PATH, HOME: dir, CODEX_HOME: path.join(dir, 'codex home'), FAKE_NODE: process.execPath, ...env }, encoding: 'utf8' });
   return { dir, root, pkg, run };
 }
 
@@ -114,7 +115,7 @@ test('defaults forwards the companion, edits and --json without UI packages on e
   }
 });
 
-for (const [command, script] of [['setup', 'onboard'], ['doctor', 'doctor']]) {
+for (const command of ['setup', 'doctor']) {
   test(`${command} runs its installed script without packages and forwards arguments and exit codes`, t => {
     const f = fixture(t);
     for (const dir of ['lib', 'bridge-server', 'scripts']) {
@@ -122,13 +123,20 @@ for (const [command, script] of [['setup', 'onboard'], ['doctor', 'doctor']]) {
         recursive: true, filter: source => path.basename(source) !== 'node_modules',
       });
     }
-    const run = args => f.run({ PATH: '/usr/bin:/bin' }, [command, ...args]);
-    const help = run(['--help']);
-    assert.equal(help.status, 0, help.stderr);
-    assert.ok(help.stdout.includes('node scripts/' + script + '.mjs'));
-    const invalid = run(['--invalid argument']);
-    assert.equal(invalid.status, 2, invalid.stderr);
-    assert.match(invalid.stderr, /unknown argument: --invalid argument/i);
+    const bin = path.join(f.dir, '.local/bin');
+    for (const installed of [false, true]) {
+      const script = installed ? writeUiLauncher(bin, f.root).launcher : path.join(f.root, 'hooks/launch-ui.sh');
+      const run = args => f.run({ PATH: bin + ':/usr/bin:/bin' }, [command, ...args], script);
+      const help = run(['--help']);
+      assert.equal(help.status, 0, help.stderr);
+      const cli = installed ? 'agent-companion' : 'bash "' + path.join(realpathSync(f.root), 'hooks/launch-ui.sh') + '"';
+      const lines = command === 'doctor' ? [' [--json] [--help]']
+        : [' [--companion', ' --companion', ' --list-companions [--json]', ' saves the selected default'];
+      for (const suffix of lines) assert.ok(help.stdout.includes(cli + ' ' + command + suffix), help.stdout);
+      const invalid = run(['--invalid argument']);
+      assert.equal(invalid.status, 2, invalid.stderr);
+      assert.match(invalid.stderr, /unknown argument: --invalid argument/i);
+    }
   });
 }
 
@@ -237,7 +245,7 @@ test('setup keeps the saved default and shows the choices and change command', t
     assert.ok(r.stdout.includes(`\n${displayName} — `), `missing row: ${displayName}`);
   }
   assert.match(r.stdout, /companion: codex \(config\)/);
-  assert.match(r.stdout, /agent-companion setup --companion <id>/);
+  assert.ok(r.stdout.includes('bash "' + path.join(HERE, 'launch-ui.sh') + '" setup --companion <id>'));
 });
 
 test('installed CLI help lists every command before resolving Node or UI packages', t => {

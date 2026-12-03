@@ -17,6 +17,7 @@
 // --yes); 3 companion chosen but not ready (actionable next steps printed),
 // unless --no-companion-check is passed.
 
+import { launcherCommand } from '../lib/ui-launcher.mjs';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -145,7 +146,7 @@ export function planOnboard({ options, companions, configuration }) {
   }
   if (readyIds.length === 0) {
     if (options.yes) {
-      return { kind: 'error', code: 'no_ready_companion', message: 'no companion is ready. Install/authenticate one, use --companion none for host-only setup, or explicitly defer readiness with --companion <id> --no-companion-check. Run node scripts/onboard.mjs --list-companions.' };
+      return { kind: 'error', code: 'no_ready_companion', message: 'no companion is ready. Install/authenticate one, use --companion none for host-only setup, or explicitly defer readiness with --companion <id> --no-companion-check.' };
     }
     return { kind: 'ask', candidates: Object.keys(companions), recommendation };
   }
@@ -207,19 +208,19 @@ export async function runSmoke(id, env, controllerOptions = {}, selection = {}) 
     rmSync(dir, { recursive: true, force: true });
   }
 }
-const HELP = `agent-companion onboarding
+const help = setup => `agent-companion onboarding
 
-  agent-companion setup [--companion <id|auto|none>] [--yes] [--plan]
-  node scripts/onboard.mjs --companion ${[...VALID_COMPANION_OPTS].join('|')} [--host ${[...VALID_HOSTS].join('|')}]
-                           [--model <id|inherit>] [--set-default] [--yes] [--json] [--plan] [--smoke] [--no-companion-check]
-  node scripts/onboard.mjs --list-companions [--json]
+  ${setup} [--companion <id|auto|none>] [--yes] [--plan]
+  ${setup} --companion ${[...VALID_COMPANION_OPTS].join('|')} [--host ${[...VALID_HOSTS].join('|')}]
+      [--model <id|inherit>] [--yes] [--json] [--plan] [--smoke] [--no-companion-check]
+  ${setup} --list-companions [--json]
 
 Attach your companion. Supported now: ${new Intl.ListFormat('en').format([...COMPANION_IDS])}. Onboarding never
 asks for or stores provider secrets — authenticate with the vendor tools.
 With no --companion, existing configuration is preserved. --companion none also preserves it.
 --plan previews selection without changing defaults. Native CLI probes can initialize profiles, caches or databases.
 --model requires an explicit companion; inherit clears its saved default.
-agent-companion setup saves the selected default and any requested model change.
+${setup} saves the selected default and any requested model change.
 In a terminal, setup offers one verification job before saving. It uses the companion's quota.
 --yes skips the offer. --smoke explicitly requests the job without prompting.
 When running the script directly, pass --set-default to save a noninteractive choice.
@@ -230,7 +231,8 @@ export async function main(controllerOptions) {
   const options = parseArgs(process.argv.slice(2));
   const env = process.env;
 
-  if (options.help) { console.log(HELP); process.exit(0); }
+  const setup = launcherCommand('setup', env);
+  if (options.help) { console.log(help(setup)); process.exit(0); }
   if (options.unknown) { console.error(`[FAIL] unknown argument: ${options.unknown}`); process.exit(2); }
   if (Object.hasOwn(options, 'host') && !VALID_HOSTS.has(options.host)) { console.error(`[FAIL] --host must be ${[...VALID_HOSTS].join('|')} (got ${options.host})`); process.exit(2); }
   if (options.plan && options.smoke) {
@@ -256,6 +258,7 @@ export async function main(controllerOptions) {
     options.hosts = Object.entries(inspectHosts(env, run)).filter(([, facts]) => hostInUse(facts)).map(([id]) => id);
   }
   let plan = planOnboard({ options, companions, configuration });
+  if (plan.code === 'no_ready_companion') plan.message += ` Run ${setup} --list-companions.`;
   const { recommendation } = plan;
   if (options.model !== undefined && plan.kind === 'error' && (!options.plan || options.listCompanions)) {
     console.error(`[FAIL] ${plan.code}: ${plan.message}`);
@@ -329,7 +332,7 @@ export async function main(controllerOptions) {
         for (const report of Object.values(companions)) printCompanionReport(report, suggested);
       }
       console.log(`[OK] ${msg}`);
-      if (showChoices) console.log('Change the default with agent-companion setup --companion <id>.');
+      if (showChoices) console.log(`Change the default with ${setup} --companion <id>.`);
     }
     process.exit(0);
   }
@@ -350,7 +353,7 @@ export async function main(controllerOptions) {
     rl.close();
     runJob = ['', 'y', 'yes'].includes(answer);
     if (!runJob) smoke = { supported: true, passed: null,
-      detail: `${report.displayName} is not verified by this run. To verify later, run agent-companion setup --companion ${id} --smoke.` };
+      detail: `${report.displayName} is not verified by this run. To verify later, run ${setup} --companion ${id} --smoke.` };
   }
   if (runJob) {
     // The job runs as a first send would once this run has saved its choices.

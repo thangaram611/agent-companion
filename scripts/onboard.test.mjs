@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { writeUiLauncher } from '../lib/ui-launcher.mjs';
 import { listCompanionIds } from '../lib/companion-registry.mjs';
 import { parseArgs, planOnboard } from './onboard.mjs';
 
@@ -138,15 +139,17 @@ test('planOnboard: no companion, interactive → ask', () => {
 
 // --- CLI exit-code paths (subprocess) ---
 
-function run(args, env = {}, files = {}, script = SCRIPT) {
+function run(args, env = {}, files = {}, script = SCRIPT, installed = false) {
   const home = mkdtempSync(join(tmpdir(), 'agent-onboard-home-'));
   try {
     for (const [name, bytes] of Object.entries(files)) writeFileSync(join(home, name), bytes);
+    const bin = join(home, '.local/bin');
+    if (installed) writeUiLauncher(bin, join(HERE, '..'));
     const r = spawnSync(process.execPath, [script, ...args], {
       encoding: 'utf8',
       env: {
         HOME: home, TMPDIR: home, CODEX_HOME: join(home, '.codex'), AGENT_COMPANION_HOME: home,
-        AGENT_RUNTIME_DIR: join(home, 'runtime'), PATH: '/usr/bin:/bin',
+        AGENT_RUNTIME_DIR: join(home, 'runtime'), PATH: bin + ':/usr/bin:/bin',
         NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT,
         OPENCODE_BIN: '/missing-opencode', COPILOT_BIN: '/missing-copilot',
         GROK_BIN: '/missing-grok', CODEX_BIN: '/missing-codex', ANTIGRAVITY_BIN: '/missing-antigravity', CLAUDE_BIN: '/missing-claude', ...env,
@@ -212,7 +215,7 @@ test('interactive prompt marks the recommendation and Enter accepts it', () => {
   const json = run(['--host', 'claude', '--json'], env);
   assert.deepEqual(JSON.parse(json.stdout).recommendation, { id: 'codex', reason: codexReason });
   assert.equal(json.stderr.split(jobQuestion).length - 1, 1);
-  assert.match(JSON.parse(json.stdout).smoke.detail, /not verified.*agent-companion setup/);
+  assert.match(JSON.parse(json.stdout).smoke.detail, /not verified.*launch-ui\.sh" setup/);
 });
 
 function saved(companion, models = {}) {
@@ -274,7 +277,7 @@ test('declining the job on the sole recommendation saves it and explains how to 
   assert.equal(r.stderr, '');
   assert.equal(r.settings.companion, 'codex');
   assert.equal(r.checks.codex.verifiedAt, undefined);
-  assert.match(r.stdout, /Codex CLI is not verified.*agent-companion setup --companion codex --smoke/);
+  assert.match(r.stdout, /Codex CLI is not verified.*launch-ui\.sh" setup --companion codex --smoke/);
 });
 
 test('setup skips the verification question and job under --yes, without a terminal, in preview, or when unready', () => {
@@ -566,3 +569,17 @@ test('each companion saves its model in shared settings and keeps environment pr
   assert.equal(r.settings.companions?.claude?.model, undefined);
   assert.deepEqual(JSON.parse(r.stdout).model, { requested: 'inherit', action: 'clear', current: 'opus', source: 'env' });
 });
+
+for (const installed of [false, true]) {
+  test('setup recovery messages, launcher installed=' + installed, () => {
+    const cli = installed ? 'agent-companion' : 'bash "' + join(HERE, '../hooks/launch-ui.sh') + '"';
+    const invoke = (args, env, files) => run(args, env, files, SCRIPT, installed);
+    const missing = invoke(['--host', 'codex', '--yes']);
+    assert.equal(missing.code, 2);
+    assert.ok(missing.stderr.includes('Run ' + cli + ' setup --list-companions.'), missing.stderr);
+    const preserved = invoke([], readyCodex, saved('codex'));
+    assert.ok(preserved.stdout.includes('Change the default with ' + cli + ' setup --companion <id>.'));
+    const skipped = invoke(chooseCodex, { ...readyCodex, ...terminalEnv('n') });
+    assert.ok(skipped.stdout.includes('To verify later, run ' + cli + ' setup --companion codex --smoke.'));
+  });
+}

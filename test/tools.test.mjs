@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { symlinkSync, realpathSync, readFileSync, writeFileSync, mkdirSync, existsSync, statSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeUiLauncher } from '../lib/ui-launcher.mjs';
 import { writeCompanionDefaults, writeCompanionChecks } from '../lib/state.mjs';
 import { hookAnswer, wakeNotice, toolName } from '../bridge-server/delivery.mjs';
 import { decodeTool } from './tool-call.mjs';
@@ -782,7 +783,7 @@ test('bridge catalog, diagnostics and recovery ignore a missing CLI check once t
   const after = await h.call('catalog');
   assert.deepEqual(after.companions.find(c => c.id === 'claude').readiness,
     { ready: null, summary: 'not checked', checked_at: null, verified: false, verified_at: null });
-  assert.match(after.readiness_check, /--list-companions/);
+  assert.match(after.readiness_check, /doctor to refresh readiness checks/);
   assert.equal((await h.call('status', { diagnostics: true })).diagnostics.companions.claude, undefined);
   const refusal = await h.send();
   assert.equal(refusal.code, 'CAPABILITY_UNAVAILABLE');
@@ -790,3 +791,31 @@ test('bridge catalog, diagnostics and recovery ignore a missing CLI check once t
   rmSync(bin);
   assert.deepEqual((await h.call('catalog')).companions, before.companions);
 });
+
+for (const installed of [false, true]) {
+  test('send readiness messages and refresh hints, launcher installed=' + installed, async t => {
+    const h = fixture();
+    const root = join(import.meta.dirname, '..'), bin = join(h.dir, '.local/bin');
+    Object.assign(h.controller.env, { HOME: h.dir, PATH: bin });
+    if (installed) writeUiLauncher(bin, root);
+    const cli = installed ? 'agent-companion' : 'bash "' + join(root, 'hooks/launch-ui.sh') + '"';
+    const refresh = 'Run ' + cli + ' doctor to refresh readiness checks.';
+    t.after(() => writeCompanionChecks({}));
+    for (const [checks, ready, summary] of [
+      [{}, [], 'No saved readiness checks. ' + refresh],
+      [{ claude: { ready: false } }, [], 'None were ready at the last check.'],
+      [{ codex: { ready: true }, claude: { ready: false }, copilot: { ready: true } }, ['codex', 'copilot'], 'Ready at the last check: codex, copilot.'],
+    ]) {
+      writeCompanionChecks(checks);
+      assert.deepEqual(await h.call('send', { task, cwd: h.dir }), {
+        ok: false, action: 'send', status: 'COMPANION_UNCONFIGURED', code: 'COMPANION_UNCONFIGURED',
+        ready_companions: ready, error: 'No default companion is configured. ' + summary
+          + ' Naming a companion in the send saves it as the default. Or run ' + cli + ' setup.',
+      });
+    }
+    assert.equal((await h.call('catalog')).readiness_check, refresh);
+    assert.equal((await h.call('status', { diagnostics: true })).diagnostics.readiness_check, refresh);
+    h.controller.providers.claude.ready = false;
+    assert.ok((await h.send()).error.endsWith(refresh));
+  });
+}
