@@ -146,6 +146,7 @@ Baseline (2026-12-03, before any change): the ten affected suites pass,
 | --- | --- | --- |
 | C1 | Recommendation: a rank in the registry; the planner takes it under `--yes` and shows it when it asks | Several ready companions give a choice and a printed reason, not exit 2; a failed readiness check still saves nothing |
 | C2 | `agent-companion setup` and `agent-companion doctor` exist; doctor no longer needs jq | Both run from the launcher; doctor passes without jq; the command list test is updated |
+| C2b | `agent-companion setup` run with no `--host` recommends against the hosts in use (plugin installed or install marker present; none found means all), and each companion's row says how it runs (sandboxed or not) | A Copilot-only install is not treated as a Claude and Codex host; the two companions that run without a sandbox say so in their rows |
 | C3 | Doctor reports each host: plugin installed, what the host still needs, and the native install commands when the plugin is absent | A host without the plugin shows its two commands; Copilot without experimental mode is reported |
 
 | C4 | Guided setup asks before running one small job on the chosen default (the existing `--smoke` check), and saves the default only when that job finishes | Yes runs the job and saves on success; a failed job saves nothing and prints the job's reason; no runs nothing and says the default is not verified; `--yes` never runs it |
