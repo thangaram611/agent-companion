@@ -9,6 +9,9 @@ import {
   ReadResourceRequestSchema,
   ListResourceTemplatesRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { ensureUiLauncher } from '../lib/ui-launcher.mjs';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import pkg from './package.json' with { type: 'json' };
@@ -91,6 +94,17 @@ if (isMain) {
   // bridge resolved on this run. The README's Diagnostics section points
   // readers here.
   log('INFO', `bridge.startup host_detected=${detectHost()}`);
+
+  if (process.env.AGENT_COMPANION_JOB === undefined) {
+    try {
+      const { outcome, launcher } = ensureUiLauncher(join(homedir(), '.local/bin'), join(import.meta.dirname, '..'), pkg.version);
+      if (outcome === 'installed' || outcome === 'updated') log('INFO', `launcher ${outcome}: ${launcher}`);
+      if (outcome === 'unknown-version') log('WARN', `launcher kept: ${launcher} (could not determine target version)`);
+    } catch (err) {
+      if (!err.code) throw err; // The real-home test guard must surface.
+      log('WARN', 'launcher check failed:', err.message);
+    }
+  }
 
   await mcp.connect(new StdioServerTransport());
 }

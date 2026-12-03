@@ -1,7 +1,10 @@
 import './sandbox-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 for (const trigger of ['SIGINT', 'SIGTERM', 'EOF']) {
@@ -46,3 +49,43 @@ for (const trigger of ['SIGINT', 'SIGTERM', 'EOF']) {
     assert.deepEqual(messages, ['ready', 'loss-start', 'loss-finished']);
   });
 }
+
+function startup(home, job = false) {
+  const log = join(home, 'bridge.log');
+  const env = { ...process.env, HOME: home, AGENT_BRIDGE_LOG_FILE: log };
+  if (job) env.AGENT_COMPANION_JOB = 'fixture';
+  else delete env.AGENT_COMPANION_JOB;
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL('../bridge-server/server.mjs', import.meta.url))], {
+    env, encoding: 'utf8', input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'fixture', version: '1' } } }) + '\n',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^[^\r\n]+\n$/);
+  const frame = JSON.parse(result.stdout);
+  assert.equal(frame.jsonrpc, '2.0');
+  assert.equal(frame.id, 1);
+  assert.equal(frame.result.serverInfo.name, 'agent-bridge');
+  return readFileSync(log, 'utf8');
+}
+
+test('startup installs the launcher, logs once and emits only the MCP reply', () => {
+  const home = mkdtempSync(join(homedir(), 'startup-'));
+  const log = startup(home);
+  const launcher = join(home, '.local/bin/agent-companion');
+  const target = fileURLToPath(new URL('../hooks/launch-ui.sh', import.meta.url));
+  assert.equal(readFileSync(launcher, 'utf8').split('\n')[2], `exec /bin/bash '${target}' "$@"`);
+  assert.equal(log.split('launcher installed').length - 1, 1);
+});
+
+test('a companion bridge serves MCP without creating the launcher directory', () => {
+  const home = mkdtempSync(join(homedir(), 'companion-'));
+  assert.doesNotMatch(startup(home, true), /launcher/);
+  assert.equal(existsSync(join(home, '.local')), false);
+  assert.match(startup(home), /launcher installed/);
+});
+
+test('a launcher write failure is logged and the bridge still answers initialize', () => {
+  const home = mkdtempSync(join(homedir(), 'blocked-'));
+  writeFileSync(join(home, '.local'), 'blocks the bin directory');
+  assert.match(startup(home), /\[WARN\].*launcher.*ENOTDIR/);
+});
