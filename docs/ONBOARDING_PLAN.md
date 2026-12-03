@@ -220,7 +220,7 @@ A to F are coding jobs. G and H are done by hand.
   default exists, through the same atomic edit the command uses. A person
   saving at the same instant can still lose one of the two writes.
 - **A plugin writing outside its folder.** The launcher is three lines in
-  `~/.local/bin`, logged when written, shown by doctor and documented under
+  `~/.local/bin` (four for an install that keeps its packages elsewhere), logged when written, shown by doctor and documented under
   removal.
 - **The recommendation is a judgement.** The rank lives in the registry and
   each row prints its reason, so a user can disagree and pick another row.
