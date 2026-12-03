@@ -145,7 +145,7 @@ function run(args, env = {}, files = {}, script = SCRIPT) {
     const r = spawnSync(process.execPath, [script, ...args], {
       encoding: 'utf8',
       env: {
-        HOME: home, CODEX_HOME: join(home, '.codex'), AGENT_COMPANION_HOME: home,
+        HOME: home, TMPDIR: home, CODEX_HOME: join(home, '.codex'), AGENT_COMPANION_HOME: home,
         AGENT_RUNTIME_DIR: join(home, 'runtime'), PATH: '/usr/bin:/bin',
         NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT,
         OPENCODE_BIN: '/missing-opencode', COPILOT_BIN: '/missing-copilot',
@@ -182,7 +182,7 @@ test('recommendation is present in plan and apply JSON', () => {
   }
 });
 
-test('interactive prompt marks the recommendation and Enter accepts it', () => {
+function terminalEnv(jobAnswer = 'n') {
   // Feed a terminal reply to each real readline question, including the model prompt.
   const terminal = `
     const { PassThrough } = await import('node:stream');
@@ -194,23 +194,106 @@ test('interactive prompt marks the recommendation and Enter accepts it', () => {
     output.write = (chunk, ...args) => {
       if (String(chunk).includes('Companion [') || String(chunk).includes('Model for ')) {
         setImmediate(() => input.write('\\n'));
+      } else if (String(chunk).includes('[Y/n]') || String(chunk).includes('[y/N]')) {
+        setImmediate(() => input.write(${JSON.stringify(jobAnswer + '\n')}));
       }
       return write(chunk, ...args);
     };
   `;
-  const env = { ...severalReady, NODE_OPTIONS: '--import=data:text/javascript;base64,' + Buffer.from(terminal).toString('base64') };
+  return { NODE_OPTIONS: '--import=data:text/javascript;base64,' + Buffer.from(terminal).toString('base64') };
+}
+
+test('interactive prompt marks the recommendation and Enter accepts it', () => {
+  const env = { ...severalReady, ...terminalEnv() };
   const r = run(['--host', 'claude'], env);
   assert.ok(r.stdout.includes(`[recommended]\n  ${codexReason}\n`), r.stdout + r.stderr);
   assert.ok(r.stdout.includes('Enter for codex'));
   assert.equal(r.settings.companion, 'codex');
   const json = run(['--host', 'claude', '--json'], env);
   assert.deepEqual(JSON.parse(json.stdout).recommendation, { id: 'codex', reason: codexReason });
+  assert.equal(json.stderr.split(jobQuestion).length - 1, 1);
+  assert.match(JSON.parse(json.stdout).smoke.detail, /not verified.*agent-companion setup/);
 });
 
 function saved(companion, models = {}) {
   const companions = Object.fromEntries(Object.entries(models).map(([id, model]) => [id, { model }]));
   return { 'settings.json': JSON.stringify({ companion, companions }) };
 }
+
+const jobQuestion = "Run one small job to verify Codex CLI? It uses Codex CLI's quota. [Y/n]";
+const readyCodex = { CODEX_BIN: '/usr/bin/true' };
+const chooseCodex = ['--set-default', '--companion', 'codex', '--model', 'gpt-5.4'];
+
+function runWithJob(args, env, files) {
+  return run(args, { ...readyCodex, ...env }, files, join(HERE, '../test/fixtures/onboard-job.mjs'));
+}
+
+test('Enter runs one verification job before saving the named companion and model', () => {
+  const r = runWithJob(chooseCodex, terminalEnv(''));
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout.split(jobQuestion).length - 1, 1);
+  assert.equal(r.stderr.trim(), 'fixture job started');
+  assert.equal(r.settings.companion, 'codex');
+  assert.equal(r.settings.companions.codex.model, 'gpt-5.4');
+  assert.match(r.stdout, /\[OK\] Codex CLI verified\./);
+  assert.ok(Number.isFinite(Date.parse(r.checks.codex.verifiedAt)));
+  assert.equal(r.checks.claude.verifiedAt, undefined);
+});
+
+test('a failed verification prints the job reason and leaves settings and evidence untouched', () => {
+  const reason = 'Fixture session could not open.';
+  const files = { ...saved('copilot', { codex: 'previous' }),
+    'companion-checks.json': JSON.stringify({ codex: { verifiedAt: '2026-12-01T12:00:00.000Z' } }) };
+  const r = runWithJob(chooseCodex, { ...terminalEnv('yes'), FIXTURE_JOB_ERROR: reason }, files);
+  assert.equal(r.code, 3, r.stderr);
+  assert.equal(r.stderr.trim(), 'fixture job started');
+  assert.ok(r.stdout.includes('[FAIL] ' + reason), r.stdout);
+  assert.deepEqual(r.stored, files);
+});
+
+test('declining the job on the sole recommendation saves it and explains how to verify later', () => {
+  const r = runWithJob(['--host', 'claude', '--set-default'], terminalEnv('n'));
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout.split(jobQuestion).length - 1, 1);
+  assert.equal(r.stderr, '');
+  assert.equal(r.settings.companion, 'codex');
+  assert.equal(r.checks.codex.verifiedAt, undefined);
+  assert.match(r.stdout, /Codex CLI is not verified.*agent-companion setup --companion codex --smoke/);
+});
+
+test('setup skips the verification question and job under --yes, without a terminal, in preview, or when unready', () => {
+  for (const [flags, env, status] of [
+    [['--yes'], terminalEnv(), 0], [[], {}, 0], [['--plan'], terminalEnv(), 0],
+    [[], { ...terminalEnv(), CODEX_BIN: '/missing-codex' }, 3],
+  ]) {
+    const r = runWithJob([...chooseCodex, ...flags], env);
+    assert.equal(r.code, status, r.stderr);
+    assert.ok(!r.stdout.includes(jobQuestion));
+    assert.equal(r.stderr, '');
+    assert.equal(r.checks?.codex.verifiedAt, undefined);
+  }
+});
+
+test('--smoke explicitly runs one job without a question and records it even without a default write', () => {
+  for (const flags of [['--yes'], []]) {
+    const r = runWithJob(['--companion', 'codex', '--smoke', ...flags], terminalEnv('n'));
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stderr.trim(), 'fixture job started');
+    assert.ok(!r.stdout.includes('[y/N]') && !r.stdout.includes('[Y/n]'));
+    assert.deepEqual(r.settings, {});
+    assert.ok(Number.isFinite(Date.parse(r.checks?.codex.verifiedAt)));
+  }
+});
+
+test('refreshing readiness preserves the time of the last successful job', () => {
+  const verifiedAt = '2026-12-01T12:00:00.000Z';
+  const files = { 'companion-checks.json': JSON.stringify({ codex: { verifiedAt, ready: false } }) };
+  for (const [script, args] of [[SCRIPT, ['--list-companions']], [join(HERE, 'doctor.mjs'), []]]) {
+    const r = run([...args, '--json'], readyCodex, files, script);
+    assert.equal(r.checks.codex.ready, true);
+    assert.equal(r.checks.codex.verifiedAt, verifiedAt);
+  }
+});
 
 test('CLI --list-companions --json exits 0 with companion readiness', () => {
   const r = run(['--list-companions', '--json']);

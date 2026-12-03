@@ -220,11 +220,13 @@ With no --companion, existing configuration is preserved. --companion none also 
 --plan previews selection without changing defaults. Native CLI probes can initialize profiles, caches or databases.
 --model requires an explicit companion; inherit clears its saved default.
 agent-companion setup saves the selected default and any requested model change.
+In a terminal, setup offers one verification job before saving. It uses the companion's quota.
+--yes skips the offer. --smoke explicitly requests the job without prompting.
 When running the script directly, pass --set-default to save a noninteractive choice.
 Defaults are written only after readiness/smoke succeeds; --no-companion-check explicitly
 allows an unready companion, but never overrides a failed smoke.`;
 
-async function main() {
+export async function main(controllerOptions) {
   const options = parseArgs(process.argv.slice(2));
   const env = process.env;
 
@@ -341,21 +343,22 @@ async function main() {
   }
 
   let smoke = null;
-  if (options.smoke) {
-    if (!report.ready) {
-      smoke = { supported: false, passed: null, detail: 'companion not ready; skipping smoke.' };
-    } else {
-      if (!options.yes && process.stdin.isTTY) {
-        const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-        const ans = (await rl.question(`Run a smoke task against ${report.displayName}? It may consume provider quota. [y/N] `)).trim().toLowerCase();
-        rl.close();
-        if (ans !== 'y' && ans !== 'yes') smoke = { supported: true, passed: null, detail: 'declined' };
-      }
-      if (!smoke) smoke = await runSmoke(id, env);
-    }
+  let runJob = options.smoke;
+  if (!runJob && report.ready && plan.writeDefault && !options.yes && process.stdin.isTTY) {
+    const rl = readline.createInterface({ input: process.stdin, output: options.json ? process.stderr : process.stdout });
+    const answer = (await rl.question(`Run one small job to verify ${report.displayName}? It uses ${report.displayName}'s quota. [Y/n] `)).trim().toLowerCase();
+    rl.close();
+    runJob = ['', 'y', 'yes'].includes(answer);
+    if (!runJob) smoke = { supported: true, passed: null,
+      detail: `${report.displayName} is not verified by this run. To verify later, run agent-companion setup --companion ${id} --smoke.` };
+  }
+  if (runJob) {
+    smoke = report.ready ? await runSmoke(id, env, controllerOptions)
+      : { supported: false, passed: null, detail: 'companion not ready; skipping smoke.' };
   }
 
-  if (plan.writeDefault && (report.ready || options.noCompanionCheck) && smoke?.passed !== false) {
+  const saveDefault = plan.writeDefault && (report.ready || options.noCompanionCheck) && smoke?.passed !== false;
+  if (saveDefault) {
     if (readDefaultCompanion({ ...env, AGENT_COMPANION_DEFAULT_COMPANION: '' }).companion !== id) {
       writeDefaultCompanion(id);
       wrote = true;
@@ -363,7 +366,11 @@ async function main() {
     if (plan.model.action === 'set') writeDefaultModel(plan.model.requested, id);
     if (plan.model.action === 'clear') clearDefaultModel(id);
     wroteModel = plan.model.action !== 'none';
-    writeCompanionChecks(lastCompanionChecks());
+  }
+  if (saveDefault || smoke?.passed) {
+    const checks = lastCompanionChecks();
+    if (smoke?.passed) checks[id] = { ...checks[id], verifiedAt: new Date().toISOString() };
+    writeCompanionChecks(checks);
   }
   const current = inspectConfiguration(readDefaultCompanion(env), companions);
   const defaultModel = readDefaultModel(id, env);
@@ -380,7 +387,8 @@ async function main() {
     if (!wrote && !wroteModel) console.log(`\n[INFO] configuration unchanged; companion: ${current.summary}.`);
     if (!report.ready && options.noCompanionCheck) console.log('[WARN] readiness deferred by --no-companion-check; companion is not ready.');
     if (!smoke) console.log('[INFO] live companion response remains unverified (no smoke requested).');
-    if (smoke) console.log(`\nsmoke: ${smoke.supported ? (smoke.passed === null ? 'skipped' : smoke.passed ? 'passed' : 'failed') : 'unsupported'} — ${smoke.detail}`);
+    else if (smoke.passed) console.log(`[OK] ${report.displayName} verified.`);
+    else console.log(`[${smoke.passed === false ? 'FAIL' : 'INFO'}] ${smoke.detail}`);
   }
 
   if (smoke?.passed === false || (!report.ready && !options.noCompanionCheck)) process.exit(3);
