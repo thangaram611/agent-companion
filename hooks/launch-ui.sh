@@ -3,9 +3,7 @@
 # ~/.local/bin. Runs the read-only UI from this plugin root with a Node 26
 # resolved the way the hooks resolve it. Dependencies are read where this root
 # keeps them, never installed here: bridge-server/node_modules (a source
-# checkout: setup's npm ci, or Claude's link into its plugin data), else Codex's
-# plugin data, resolved as the bridge resolves its SDK there, because a Codex
-# plugin bundle contains no node_modules.
+# checkout or Claude's link), then the launcher's plugin data, then Codex's.
 
 # Help also works before the UI dependencies are installed.
 case "${1:-}:${2:-}" in
@@ -55,6 +53,9 @@ if [ -r "$ROOT/bridge-server/node_modules/ink/package.json" ]; then
 fi
 . "$SCRIPT_DIR/host-paths.sh" || exit 1
 host_paths codex "$ROOT"
+if [ -n "${AGENT_COMPANION_UI_PLUGIN_DATA:-}" ] && [ -r "$AGENT_COMPANION_UI_PLUGIN_DATA/bridge-server/node_modules/ink/package.json" ]; then
+  HOST_PLUGIN_DATA="$AGENT_COMPANION_UI_PLUGIN_DATA"
+fi
 if [ -r "$HOST_PLUGIN_DATA/bridge-server/node_modules/ink/package.json" ]; then
   PLUGIN_DATA="$HOST_PLUGIN_DATA" exec "$NODE_BIN" --import "$HOST_BRIDGE_IMPORT" "$UI" "$@"
 fi

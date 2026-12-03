@@ -206,7 +206,7 @@ sender, mode, state and first line, including `not_delivered` messages.
   worked: metadata PATCHes, session views and a held `/api/shell` command all
   unloaded with the control. Set `setup.sh --opencode-idle-timeout` and run `opencode reload`.
 - **The bridge never moves the UI launcher backwards.** It writes a missing launcher or replaces its own
-  when the target is gone or older. It keeps foreign files and existing targets of equal, newer or unknown version.
+  when the target is gone or older. An install without its own packages gets its host's packages folder on the launcher line, which `ui` reads. It keeps foreign files and other targets of equal, newer or unknown version.
 - **Keep the job marker out of the shared launcher.** Exiting on `AGENT_COMPANION_JOB`
   stops a marked Codex companion because its bridge is required. OpenCode's plugin
   returns early. Copilot ACP gets `--disable-mcp-server agent-bridge` and

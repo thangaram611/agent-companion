@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { detectHost } from '../lib/hosts/index.mjs';
+import { detectHost, HOSTS } from '../lib/hosts/index.mjs';
 import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
@@ -93,11 +93,13 @@ if (isMain) {
   // the private runtime bridge log for "host detected" and see what the
   // bridge resolved on this run. The README's Diagnostics section points
   // readers here.
-  log('INFO', `bridge.startup host_detected=${detectHost()}`);
+  const host = detectHost();
+  log('INFO', `bridge.startup host_detected=${host}`);
 
   if (process.env.AGENT_COMPANION_JOB === undefined) {
     try {
-      const { outcome, launcher } = ensureUiLauncher(join(homedir(), '.local/bin'), join(import.meta.dirname, '..'), pkg.version);
+      const root = join(import.meta.dirname, '..');
+      const { outcome, launcher } = ensureUiLauncher(join(homedir(), '.local/bin'), root, pkg.version, HOSTS[host].pluginDataDir(process.env, root));
       if (outcome === 'installed' || outcome === 'updated') log('INFO', `launcher ${outcome}: ${launcher}`);
       if (outcome === 'unknown-version') log('WARN', `launcher kept: ${launcher} (could not determine target version)`);
     } catch (err) {
