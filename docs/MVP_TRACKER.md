@@ -257,7 +257,7 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
    `--permission-prompts` needs at least 2.1.259; that flag minimum does not
    qualify older versions of the complete integration.
 
-10. The plugin manifests and private bridge package declare `1.1.0`.
+10. The plugin manifests and private bridge package declare `1.2.0`.
     Build release artifacts from the reviewed commit; version metadata alone
     does not establish that the release gates pass.
 

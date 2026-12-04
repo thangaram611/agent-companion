@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-04
 
-Release metadata is `1.1.0` in the plugin manifests and the private bridge
+Release metadata is `1.2.0` in the plugin manifests and the private bridge
 package. Readiness requires the gates below on the reviewed candidate commit;
 installed versions and a matching wire fixture do not establish live transport
 qualification. Product vocabulary and supported capabilities belong in
@@ -21,16 +21,16 @@ not Claude as a companion.
 
 ## Source-Backed Compatibility Notes
 
-Installed versions on 2026-12-02, macOS, Node 26.14.0. These version checks do
+Installed versions on 2026-12-04, macOS, Node 26.14.0. These version checks do
 not establish release qualification.
 
 | Component | Version | Evidence |
 | --- | --- | --- |
 | Claude Code | 2.1.334 | `claude --version` |
-| Codex CLI | 0.172.0 | `codex --version` |
-| OpenCode | 2.4.3 | `opencode --version` |
-| GitHub Copilot CLI | 1.0.118 | `copilot --version` |
-| Antigravity CLI | 1.5.21 | `agy --version` |
+| Codex CLI | 0.173.0 | `codex --version` |
+| OpenCode | 2.4.4 | `opencode --version` |
+| GitHub Copilot CLI | 1.0.119 | `copilot --version` |
+| Antigravity CLI | 1.5.22 | `agy --version` |
 | Grok Build | 1.0.98 | `grok --version` |
 
 After a companion CLI upgrade, run the [maintainer upgrade check](../probes/README.md#upgrade-check)
@@ -239,6 +239,42 @@ while a required capability remains unqualified.
 Record the candidate commit, binary versions and results with the release.
 Use isolated state/runtime directories for smokes, stop probe-owned processes,
 and verify fresh CI on that exact commit before publication.
+
+## 1.2.0 record (2026-12-04)
+
+- Candidate: main at `949c672` plus the 1.2.0 version commit; CI on that exact
+  commit is required before publication.
+- CI on `d77253a` (run 47257209977) and `949c672` (run 47259077693), Node 26:
+  green. CI's own command passed locally 1,147/1,147 at `c4b9e8a`, the tree
+  that `d77253a` merged, and again on the 1.2.0 version tree, with the audit
+  at 0 vulnerabilities.
+- Upgrade check at `949c672`, static: Codex CLI 0.173.0, Claude Code 2.1.334
+  and Grok Build 1.0.98 are `same`. OpenCode 2.4.4 and Copilot CLI 1.0.119 are
+  `changed` against the pins accepted for 2.4.3 and 1.0.118, and the check
+  exits 1: 24 entries the OpenCode adapter reads changed fingerprint, and
+  Copilot's update kinds lost `config_option_update` and gained
+  `available_commands_update`. Antigravity 1.5.22 is `partial`, as designed.
+  This release accepts no pins.
+- Upgrade check at `949c672`, scripted live pass on the same installed CLIs:
+  17 scenarios green. Command, cold follow-up and interrupt on Claude, Codex,
+  Copilot, OpenCode and Grok, OpenCode's HTTP 500 and Grok's background wake.
+- Native installs, update and removal: see the five gate rows above.
+- Packaging on the 1.2.0 manifests: the Codex package validator passes and
+  installs `1.2.0` into its isolated home. `claude plugin validate .` passes
+  with one warning: the `CLAUDE.md` at the plugin root is not loaded as plugin
+  context.
+- Operator host at `949c672`: `bash setup.sh --host all --yes` finished
+  installed for Claude, Codex, OpenCode and Copilot. Codex's `hooks/list`
+  reported the plugin's four hooks `modified` after the refresh and `trusted`
+  after "Trust all and continue". The doctor reported all four plugins and
+  exit 0. No job was sent from a session started after that setup.
+- Manual smoke gates 3 and 4, a real delegated send to an OpenCode and to a
+  Copilot default, were not rerun for this release. On the operator host the
+  doctor dates OpenCode's last finished job 2026-12-03 and has none for
+  Copilot, whose sign-in it cannot check.
+- Not rerun for this release: the direct-lead host scenarios on the four
+  hosts. Not run at all: a Claude session with a job from a marketplace
+  install. Codex desktop and older Claude Code versions remain open.
 
 ## 1.1.0 record (2026-12-02)
 
