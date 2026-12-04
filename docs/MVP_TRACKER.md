@@ -337,6 +337,7 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
 - Refresh the README artwork and demo for direct threads and the six current
   companions. The architecture diagram and recording still show the former role.
 - Measure whether the bridge can learn a relocated `CODEX_HOME` from a hook or another source. Codex does not pass it to the bridge.
+- Doctor's text omits the last verified time for a companion that is not ready now; its JSON has it (found 2026-12-04).
 - Qualify Codex desktop and finish operator-only TUI rows.
 - Qualify GitHub-hosted Copilot models once this account can open a session.
   It still gets 403 on `session/new`.
