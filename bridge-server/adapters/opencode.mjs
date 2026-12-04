@@ -6,6 +6,7 @@ import { openCodeCliMajor } from '../../lib/opencode-cli.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
 import { companionReady } from '../../lib/companion-diagnostics.mjs';
 import { isModelAllowedFor } from '../../lib/state.mjs';
+import { launcherCommand } from '../../lib/ui-launcher.mjs';
 import { usageFromOpenCodeInfo, sumUsage } from '../../lib/usage.mjs';
 
 const capabilities = Object.freeze({ followUp: true, modelSelection: true, loadsHistory: true,
@@ -180,7 +181,7 @@ class OpenCodeAdapter {
         resolved = { providerID: parsed.providerID, id, ...(variant ? { variant } : {}) };
       } else {
         resolved = session.model || await this.defaultModel(this.locationQuery);
-        if (resolved == null) throw new Error('OpenCode has no default model. Pass model on the send or save a default with agent-companion defaults opencode model=provider/model.');
+        if (resolved == null) throw new Error(`OpenCode has no default model. Pass model on the send or save a default with ${launcherCommand('defaults opencode model=provider/model', this.env)}.`);
       }
       if (effort !== undefined) {
         this.models = await this.listModels();

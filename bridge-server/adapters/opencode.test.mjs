@@ -11,6 +11,7 @@ import { Controller } from '../controller/controller.mjs';
 import { Records } from '../controller/records.mjs';
 import { pidAlive } from '../../bridge-server/controller/process-supervisor.mjs';
 import { writeCompanionChecks } from '../../lib/state.mjs';
+import { writeUiLauncher } from '../../lib/ui-launcher.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
 import { opencodeProvider } from './opencode.mjs';
 import { callTool, testLead } from '../../test/tool-call.mjs';
@@ -207,11 +208,15 @@ for (const [label, extra, args] of [
   assert.deepEqual(calls.find(r => r.path?.endsWith('/model') && r.method === 'POST').body, { model: { providerID: 'fixture', id: 'chosen', variant: 'fast' } });
 });
 
-for (const effort of [undefined, 'low']) test(`OpenCode without a model tells the lead how to pass or save one (effort ${effort})`, async t => {
+for (const effort of [undefined, 'low']) for (const installed of [false, true]) test(`OpenCode without a model tells the lead how to pass or save one (effort ${effort}, launcher installed=${installed})`, async t => {
   const h = setup(t, { FAKE_OPENCODE_MODE: 'empty-catalog' });
+  const root = join(import.meta.dirname, '../..'), bin = join(h.dir, '.local/bin');
+  h.controller.env.PATH = bin + ':' + h.controller.env.PATH;
+  if (installed) writeUiLauncher(bin, root);
+  const cli = installed ? 'agent-companion' : 'bash "' + join(root, 'hooks/launch-ui.sh') + '"';
   const result = await h.settle(callTool({ action: 'send', companion: 'opencode', cwd: h.dir, task: 'hello', effort }, { controller: h.controller }));
   assert.equal(result.meta.detail, 'history_create_failed');
-  assert.equal(result.content, 'OpenCode has no default model. Pass model on the send or save a default with agent-companion defaults opencode model=provider/model.');
+  assert.equal(result.content, 'OpenCode has no default model. Pass model on the send or save a default with ' + cli + ' defaults opencode model=provider/model.');
   assert.equal(h.requests().some(r => r.path?.endsWith('/prompt')), false);
 });
 
