@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { writeUiLauncher } from '../lib/ui-launcher.mjs';
+import { listCompanionIds } from '../lib/companion-registry.mjs';
 import { parseArgs, planOnboard } from './onboard.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -76,11 +78,50 @@ test('planOnboard: auto picks the single ready companion', () => {
   assert.equal(plan.autoSelected, true);
 });
 
-test('planOnboard: auto with both ready under --yes is ambiguous', () => {
-  const companions = { opencode: companion('opencode', true), copilot: companion('copilot', true) };
-  const plan = planOnboard({ options: parseArgs(['--companion', 'auto', '--yes']), companions });
-  assert.equal(plan.kind, 'error');
-  assert.equal(plan.code, 'ambiguous_companion');
+const codexReason = 'Codex: ready, signed in, and a different product from Claude Code';
+
+for (const [scenario, host, reports, id, reason] of [
+  ['Claude host', 'claude', { claude: true, opencode: true, codex: true }, 'codex', codexReason],
+  ['Codex host', 'codex', { antigravity: true, opencode: true, codex: true }, 'opencode',
+    'OpenCode: ready, signed in, and a different product from Codex'],
+  ['both hosts', 'both', { claude: true, codex: true, antigravity: true }, 'antigravity',
+    'Antigravity: ready, signed in, and a different product from Claude Code and Codex'],
+  ['unverified behind verified', 'codex', { copilot: 'unknown', claude: true }, 'claude',
+    'Claude Code: ready, signed in, and a different product from Codex'],
+  ['different product fallback', 'codex', { codex: true, copilot: 'unknown', grok: true }, 'copilot',
+    'Copilot: installed and a different product from Codex, sign-in not checked'],
+  ['unchecked sign-in on its own host', 'copilot', { copilot: 'unknown' }, 'copilot',
+    'Copilot: installed, sign-in not checked, but all ready companions are host products'],
+  ['Grok credential presence', 'claude', { claude: true, grok: true }, 'grok',
+    'Grok: ready and a different product from Claude Code, but sign-in is unverified'],
+  ['same product fallback', 'both', { claude: true, codex: true }, 'codex',
+    'Codex: ready, but all ready companions are host products'],
+  ['all hosts', 'all', { codex: true, opencode: true, antigravity: true }, 'antigravity',
+    'Antigravity: ready, signed in, and a different product from the selected hosts'],
+]) {
+  test(`recommendation for ${scenario}`, () => {
+    const companions = Object.fromEntries(Object.entries(reports).map(([key, authenticated]) =>
+      [key, companion(key, true, { authenticated })]));
+    const plan = planOnboard({ options: parseArgs(['--host', host, '--yes']), companions });
+    assert.equal(plan.kind, 'chosen');
+    assert.equal(plan.id, id);
+    assert.deepEqual(plan.recommendation, { id, reason });
+  });
+}
+
+test('without hosts the rule keeps its sign-in preference and names no host', () => {
+  const copilot = companion('copilot', true), claude = companion('claude', true, { authenticated: true });
+  assert.deepEqual(planOnboard({ options: parseArgs(['--yes']), companions: { copilot, claude } }).recommendation,
+    { id: 'claude', reason: 'Claude Code: ready and signed in' });
+  assert.deepEqual(planOnboard({ options: parseArgs(['--yes']), companions: { copilot } }).recommendation,
+    { id: 'copilot', reason: 'Copilot: ready, but sign-in is unverified' });
+  // The reason uses the heading's word: unchecked sign-in reads as not checked until a job has finished.
+  const unchecked = companion('copilot', true, { authenticated: 'unknown' });
+  assert.deepEqual(planOnboard({ options: parseArgs(['--yes']), companions: { copilot: unchecked } }).recommendation,
+    { id: 'copilot', reason: 'Copilot: installed, sign-in not checked' });
+  const finished = { ...unchecked, verifiedAt: '2026-12-01T12:00:00.000Z' };
+  assert.deepEqual(planOnboard({ options: parseArgs(['--host', 'codex', '--yes']), companions: { copilot: finished } }).recommendation,
+    { id: 'copilot', reason: 'Copilot: ready and a different product from Codex, but sign-in is unverified' });
 });
 
 test('planOnboard: auto with none ready under --yes errors', () => {
@@ -88,6 +129,14 @@ test('planOnboard: auto with none ready under --yes errors', () => {
   const plan = planOnboard({ options: parseArgs(['--companion', 'auto', '--yes']), companions });
   assert.equal(plan.kind, 'error');
   assert.equal(plan.code, 'no_ready_companion');
+});
+
+test('no ready companion offers no recommendation or Enter default', () => {
+  const companions = { codex: companion('codex', false, { authenticated: true }) };
+  const plan = planOnboard({ options: parseArgs([]), companions });
+  assert.equal(plan.kind, 'ask');
+  assert.deepEqual(plan.candidates, ['codex']);
+  assert.equal(plan.recommendation, null);
 });
 
 test('planOnboard: no companion, interactive → ask', () => {
@@ -99,18 +148,20 @@ test('planOnboard: no companion, interactive → ask', () => {
 
 // --- CLI exit-code paths (subprocess) ---
 
-function run(args, env = {}, files = {}) {
+function run(args, env = {}, files = {}, script = SCRIPT, installed = false) {
   const home = mkdtempSync(join(tmpdir(), 'agent-onboard-home-'));
   try {
     for (const [name, bytes] of Object.entries(files)) writeFileSync(join(home, name), bytes);
-    const r = spawnSync(process.execPath, [SCRIPT, ...args], {
+    const bin = join(home, '.local/bin');
+    if (installed) writeUiLauncher(bin, join(HERE, '..'));
+    const r = spawnSync(process.execPath, [script, ...args], {
       encoding: 'utf8',
       env: {
-        HOME: home, CODEX_HOME: join(home, '.codex'), AGENT_COMPANION_HOME: home,
-        AGENT_RUNTIME_DIR: join(home, 'runtime'), PATH: '/usr/bin:/bin',
+        HOME: home, TMPDIR: home, CODEX_HOME: join(home, '.codex'), AGENT_COMPANION_HOME: home,
+        AGENT_RUNTIME_DIR: join(home, 'runtime'), PATH: bin + ':/usr/bin:/bin',
         NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT,
         OPENCODE_BIN: '/missing-opencode', COPILOT_BIN: '/missing-copilot',
-        CODEX_BIN: '/missing-codex', ANTIGRAVITY_BIN: '/missing-antigravity', CLAUDE_BIN: '/missing-claude', ...env,
+        GROK_BIN: '/missing-grok', CODEX_BIN: '/missing-codex', ANTIGRAVITY_BIN: '/missing-antigravity', CLAUDE_BIN: '/missing-claude', ...env,
       },
     });
     const stored = Object.fromEntries(Object.keys(files).map(name => [
@@ -118,16 +169,159 @@ function run(args, env = {}, files = {}) {
     ]));
     const file = join(home, 'settings.json');
     const settings = existsSync(file) ? JSON.parse(readFileSync(file)) : {};
-    return { code: r.status, stdout: r.stdout, stderr: r.stderr, stored, settings };
+    const checksFile = join(home, 'companion-checks.json');
+    const checks = existsSync(checksFile) ? JSON.parse(readFileSync(checksFile)) : null;
+    return { code: r.status, stdout: r.stdout, stderr: r.stderr, stored, settings, checks };
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 }
 
+const severalReady = { CODEX_BIN: '/usr/bin/true', COPILOT_BIN: '/usr/bin/true' };
+
+test('several ready under --yes print the reason and save the recommendation', () => {
+  const r = run(['--host', 'claude', '--set-default', '--yes'], severalReady);
+  assert.equal(r.code, 0, r.stderr);
+  assert.ok(r.stdout.includes(`[OK] Recommended: ${codexReason}\n`));
+  assert.equal(r.settings.companion, 'codex');
+});
+
+test('recommendation is present in plan and apply JSON', () => {
+  for (const args of [['--plan'], []]) {
+    const r = run(['--host', 'claude', '--yes', '--json', ...args], severalReady);
+    const out = JSON.parse(r.stdout || '{}');
+    assert.deepEqual((out.plan ?? out).recommendation, { id: 'codex', reason: codexReason });
+  }
+});
+
+function terminalEnv(jobAnswer = 'n') {
+  // Feed a terminal reply to each real readline question, including the model prompt.
+  const terminal = `
+    const { PassThrough } = await import('node:stream');
+    const input = new PassThrough();
+    input.isTTY = true;
+    Object.defineProperty(process, 'stdin', { value: input });
+    const output = process.argv.includes('--json') ? process.stderr : process.stdout;
+    const write = output.write.bind(output);
+    output.write = (chunk, ...args) => {
+      if (String(chunk).includes('Companion [') || String(chunk).includes('Model for ')) {
+        setImmediate(() => input.write('\\n'));
+      } else if (String(chunk).includes('[Y/n]') || String(chunk).includes('[y/N]')) {
+        setImmediate(() => input.write(${JSON.stringify(jobAnswer + '\n')}));
+      }
+      return write(chunk, ...args);
+    };
+  `;
+  return { NODE_OPTIONS: '--import=data:text/javascript;base64,' + Buffer.from(terminal).toString('base64') };
+}
+
+test('interactive prompt marks the recommendation and Enter accepts it', () => {
+  const env = { ...severalReady, ...terminalEnv() };
+  const r = run(['--host', 'claude'], env);
+  assert.ok(r.stdout.includes(`[recommended]\n  ${codexReason}\n`), r.stdout + r.stderr);
+  assert.ok(r.stdout.includes('Enter for codex'));
+  assert.equal(r.settings.companion, 'codex');
+  const json = run(['--host', 'claude', '--json'], env);
+  assert.deepEqual(JSON.parse(json.stdout).recommendation, { id: 'codex', reason: codexReason });
+  assert.equal(json.stderr.split(jobQuestion).length - 1, 1);
+  assert.match(JSON.parse(json.stdout).smoke.detail, /not verified.*launch-ui\.sh" setup/);
+});
+
 function saved(companion, models = {}) {
   const companions = Object.fromEntries(Object.entries(models).map(([id, model]) => [id, { model }]));
   return { 'settings.json': JSON.stringify({ companion, companions }) };
 }
+
+const jobQuestion = "Run one small job to verify Codex CLI? It uses Codex CLI's quota. [Y/n]";
+const readyCodex = { CODEX_BIN: '/usr/bin/true' };
+const chooseCodex = ['--set-default', '--companion', 'codex', '--model', 'gpt-5.4'];
+
+function runWithJob(args, env, files) {
+  return run(args, { ...readyCodex, ...env }, files, join(HERE, '../test/fixtures/onboard-job.mjs'));
+}
+
+test('Enter runs one verification job before saving the named companion and model', () => {
+  const r = runWithJob(chooseCodex, terminalEnv(''));
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout.split(jobQuestion).length - 1, 1);
+  assert.equal(r.stderr.trim(), 'fixture job started model=gpt-5.4 effort=-');
+  assert.equal(r.settings.companion, 'codex');
+  assert.equal(r.settings.companions.codex.model, 'gpt-5.4');
+  assert.match(r.stdout, /\[OK\] Codex CLI verified\./);
+  assert.ok(Number.isFinite(Date.parse(r.checks.codex.verifiedAt)));
+  assert.equal(r.checks.claude.verifiedAt, undefined);
+});
+
+test('a failed verification prints the job reason and leaves settings and evidence untouched', () => {
+  const reason = 'Fixture session could not open.';
+  const files = { ...saved('copilot', { codex: 'previous' }),
+    'companion-checks.json': JSON.stringify({ codex: { verifiedAt: '2026-12-01T12:00:00.000Z' } }) };
+  const r = runWithJob(chooseCodex, { ...terminalEnv('yes'), FIXTURE_JOB_ERROR: reason }, files);
+  assert.equal(r.code, 3, r.stderr);
+  assert.equal(r.stderr.trim(), 'fixture job started model=gpt-5.4 effort=-');
+  assert.ok(r.stdout.includes('[FAIL] ' + reason), r.stdout);
+  assert.deepEqual(r.stored, files);
+});
+
+// A first send to a new thread uses the saved model and effort, so the job that
+// verifies the default must start with them too.
+test('the verification job starts with the model and effort a first send would use', () => {
+  const files = { 'settings.json': JSON.stringify({ companions: { codex: { model: 'saved-model', effort: 'low' } } }) };
+  const choose = ['--set-default', '--companion', 'codex'];
+  for (const [args, started] of [
+    [choose, 'model=saved-model effort=low'],
+    [[...choose, '--model', 'gpt-5.4'], 'model=gpt-5.4 effort=low'],
+    [[...choose, '--model', 'inherit'], 'model=- effort=low'],
+  ]) {
+    const r = runWithJob(args, terminalEnv(''), files);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stderr.trim(), 'fixture job started ' + started);
+  }
+});
+
+test('declining the job on the sole recommendation saves it and explains how to verify later', () => {
+  const r = runWithJob(['--host', 'claude', '--set-default'], terminalEnv('n'));
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout.split(jobQuestion).length - 1, 1);
+  assert.equal(r.stderr, '');
+  assert.equal(r.settings.companion, 'codex');
+  assert.equal(r.checks.codex.verifiedAt, undefined);
+  assert.match(r.stdout, /Codex CLI is not verified.*launch-ui\.sh" setup --companion codex --smoke/);
+});
+
+test('setup skips the verification question and job under --yes, without a terminal, in preview, or when unready', () => {
+  for (const [flags, env, status] of [
+    [['--yes'], terminalEnv(), 0], [[], {}, 0], [['--plan'], terminalEnv(), 0],
+    [[], { ...terminalEnv(), CODEX_BIN: '/missing-codex' }, 3],
+  ]) {
+    const r = runWithJob([...chooseCodex, ...flags], env);
+    assert.equal(r.code, status, r.stderr);
+    assert.ok(!r.stdout.includes(jobQuestion));
+    assert.equal(r.stderr, '');
+    assert.equal(r.checks?.codex.verifiedAt, undefined);
+  }
+});
+
+test('--smoke explicitly runs one job without a question and records it even without a default write', () => {
+  for (const flags of [['--yes'], []]) {
+    const r = runWithJob(['--companion', 'codex', '--smoke', ...flags], terminalEnv('n'));
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stderr.trim(), 'fixture job started model=- effort=-');
+    assert.ok(!r.stdout.includes('[y/N]') && !r.stdout.includes('[Y/n]'));
+    assert.deepEqual(r.settings, {});
+    assert.ok(Number.isFinite(Date.parse(r.checks?.codex.verifiedAt)));
+  }
+});
+
+test('refreshing readiness preserves the time of the last successful job', () => {
+  const verifiedAt = '2026-12-01T12:00:00.000Z';
+  const files = { 'companion-checks.json': JSON.stringify({ codex: { verifiedAt, ready: false } }) };
+  for (const [script, args] of [[SCRIPT, ['--list-companions']], [join(HERE, 'doctor.mjs'), []]]) {
+    const r = run([...args, '--json'], readyCodex, files, script);
+    assert.equal(r.checks.codex.ready, true);
+    assert.equal(r.checks.codex.verifiedAt, verifiedAt);
+  }
+});
 
 test('CLI --list-companions --json exits 0 with companion readiness', () => {
   const r = run(['--list-companions', '--json']);
@@ -138,8 +332,36 @@ test('CLI --list-companions --json exits 0 with companion readiness', () => {
   assert.ok(out.companions.codex);
   assert.ok(out.companions.claude);
   assert.deepEqual(out.companions.antigravity.nextSteps, ['brew install --cask antigravity-cli']);
-  assert.equal(Object.keys(out.companions).length, 6);
+  assert.equal(Object.keys(out.companions).length, listCompanionIds().length);
   assert.equal(out.defaultCompanion.companion, null);
+});
+
+for (const [command, args, status] of [
+  ['onboard.mjs', ['--list-companions'], 0],
+  ['doctor.mjs', [], 1],
+]) {
+  test(`CLI ${[command, ...args].join(' ')} saves each reported check beside settings.json`, () => {
+    const r = run([...args, '--json'], {}, saved('codex'), join(HERE, command));
+    assert.equal(r.code, status, r.stderr);
+    const { companions } = JSON.parse(r.stdout);
+    assert.deepEqual(Object.keys(companions).sort(), listCompanionIds().sort());
+    assert.ok(r.checks, 'missing companion-checks.json beside settings.json');
+    assert.deepEqual(Object.keys(r.checks).sort(), Object.keys(companions).sort());
+    for (const [id, report] of Object.entries(companions)) {
+      const { checkedAt, ...check } = r.checks[id];
+      assert.ok(Number.isFinite(Date.parse(checkedAt)), id);
+      const { capabilities, defaultModel, ...diagnostics } = report;
+      assert.deepEqual(diagnostics, { ...check, verified: false, verifiedAt: null });
+      assert.equal(Object.hasOwn(check, 'verified'), false);
+      assert.equal(Object.hasOwn(check, 'verifiedAt'), false);
+    }
+  });
+}
+
+test('CLI onboard.mjs rejects --doctor as an unknown argument', () => {
+  const r = run(['--doctor']);
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /unknown argument: --doctor/);
 });
 
 test('CLI --companion none --yes is host-only and exits 0', () => {
@@ -328,7 +550,11 @@ test('list-companions reports per-companion model and source in JSON and text', 
   assert.deepEqual(companions.claude.defaultModel, { model: 'haiku', source: 'config' });
   assert.deepEqual(companions.codex.defaultModel, { model: null, source: 'unset' });
   assert.equal(companions.claude.capabilities.modelSelection, true);
-  assert.match(run(['--list-companions'], {}, files).stdout, /default model: haiku \(config\)/);
+  const text = run(['--list-companions'], {}, files).stdout;
+  assert.match(text, /default model: haiku \(config\)/);
+  // A row names its companion once and leaves each blocker to its own line.
+  assert.doesNotMatch(text, / — /);
+  assert.match(text, /\nClaude Code: (ready|not ready)\n/);
   const overridden = run(['--plan', '--companion', 'claude', '--model', 'inherit', '--no-companion-check', '--json'],
     { AGENT_COMPANION_CLAUDE_MODEL: 'opus' }, files);
   assert.equal(JSON.parse(overridden.stdout).model.source, 'env');
@@ -355,4 +581,39 @@ test('each companion saves its model in shared settings and keeps environment pr
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.settings.companions?.claude?.model, undefined);
   assert.deepEqual(JSON.parse(r.stdout).model, { requested: 'inherit', action: 'clear', current: 'opus', source: 'env' });
+});
+
+for (const installed of [false, true]) {
+  test('setup recovery messages, launcher installed=' + installed, () => {
+    const cli = installed ? 'agent-companion' : 'bash "' + join(HERE, '../hooks/launch-ui.sh') + '"';
+    const invoke = (args, env, files) => run(args, env, files, SCRIPT, installed);
+    const missing = invoke(['--host', 'codex', '--yes']);
+    assert.equal(missing.code, 2);
+    assert.ok(missing.stderr.includes('Run ' + cli + ' setup --list-companions.'), missing.stderr);
+    const preserved = invoke([], readyCodex, saved('codex'));
+    assert.ok(preserved.stdout.includes('Change the default with ' + cli + ' setup --companion <id>.'));
+    const skipped = invoke(chooseCodex, { ...readyCodex, ...terminalEnv('n') });
+    assert.ok(skipped.stdout.includes('To verify later, run ' + cli + ' setup --companion codex --smoke.'));
+  });
+}
+
+test('setup sign-in wording follows authentication and finished jobs', () => {
+  for (const [verifiedAt, key, expected] of [
+    [null, '', 'installed, sign-in not checked'],
+    ['2026-12-01T12:00:00.000Z', '', 'ready'],
+    [null, 'fixture', 'ready'],
+  ]) {
+    const r = run(['--plan', '--yes', '--host', 'claude'], { GROK_BIN: '/usr/bin/true', XAI_API_KEY: key },
+      { 'companion-checks.json': JSON.stringify({ grok: { verifiedAt } }) });
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout.split('\n').find(line => line.startsWith('Grok Build:')), 'Grok Build: ' + expected + ' [recommended]');
+  }
+});
+
+test('setup prints ready for an unchecked sign-in once its verification job passes', () => {
+  const r = run(['--companion', 'grok', '--smoke', '--yes'], { GROK_BIN: '/usr/bin/true', XAI_API_KEY: '', FIXTURE_JOB_COMPANION: 'grok', ...terminalEnv('n') },
+    undefined, join(HERE, '../test/fixtures/onboard-job.mjs'));
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /\[OK\] Grok Build verified\./);
+  assert.equal(r.stdout.split('\n').findLast(line => line.startsWith('Grok Build:')), 'Grok Build: ready');
 });

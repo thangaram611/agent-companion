@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { detectHost } from '../lib/hosts/index.mjs';
+import { detectHost, HOSTS } from '../lib/hosts/index.mjs';
 import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
@@ -9,6 +9,9 @@ import {
   ReadResourceRequestSchema,
   ListResourceTemplatesRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { ensureUiLauncher } from '../lib/ui-launcher.mjs';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import pkg from './package.json' with { type: 'json' };
@@ -90,7 +93,20 @@ if (isMain) {
   // the private runtime bridge log for "host detected" and see what the
   // bridge resolved on this run. The README's Diagnostics section points
   // readers here.
-  log('INFO', `bridge.startup host_detected=${detectHost()}`);
+  const host = detectHost();
+  log('INFO', `bridge.startup host_detected=${host}`);
+
+  if (process.env.AGENT_COMPANION_JOB === undefined) {
+    try {
+      const root = join(import.meta.dirname, '..');
+      const { outcome, launcher } = ensureUiLauncher(join(homedir(), '.local/bin'), root, pkg.version, HOSTS[host].pluginDataDir(process.env, root));
+      if (outcome === 'installed' || outcome === 'updated') log('INFO', `launcher ${outcome}: ${launcher}`);
+      if (outcome === 'unknown-version') log('WARN', `launcher kept: ${launcher} (could not determine target version)`);
+    } catch (err) {
+      if (!err.code) throw err; // The real-home test guard must surface.
+      log('WARN', 'launcher check failed:', err.message);
+    }
+  }
 
   await mcp.connect(new StdioServerTransport());
 }

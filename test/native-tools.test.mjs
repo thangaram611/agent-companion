@@ -152,7 +152,7 @@ test('aborting a pending steer leaves the native turn running', async (t) => {
 });
 
 test('Claude provider uses cached readiness, accepts aliases and creates independent adapters', () => {
-  writeCompanionChecks({ claude: { ready: false } });
+  writeCompanionChecks({ claude: { ready: false, installed: false } });
   const provider = claudeProvider({ env: { CLAUDE_BIN: '/missing-claude', PATH: '' } });
   assert.equal(provider.enabled, true);
   assert.equal(provider.ready, false);
@@ -170,7 +170,6 @@ test('dispatch wires the Claude provider through fake native send and cold resum
   const dir = mkdtempSync(join(SANDBOX_HOME, 'claude-wire-'));
   const env = { ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'config'), CLAUDE_BIN: fakeClaudeBin(dir),
     FAKE_CLAUDE_TRACE: join(dir, 'trace.jsonl'), AGENT_COMPANION_CLAUDE_PERMISSION: 'plan' };
-  writeCompanionChecks({ claude: { ready: true } });
   const supervisors = [];
   const active = createBridgeController({ env, records: new Records({ dir: join(dir, 'records') }), createSupervisor: (options) => {
     const supervisor = fixtureSupervisor(options), spawn = supervisor.spawn.bind(supervisor);
@@ -184,6 +183,12 @@ test('dispatch wires the Claude provider through fake native send and cold resum
     writeCompanionChecks({});
   });
   const call = (args) => callTool(args, { controller: active });
+  writeCompanionChecks({ claude: { ready: false, installed: true, blockers: [{ message: 'Sign-in required' }] } });
+  const blocked = await call({ action: 'send', companion: 'claude', cwd: dir, task: EXACT_TASK });
+  assert.equal(blocked.code, 'CAPABILITY_UNAVAILABLE');
+  const catalog = await call({ action: 'catalog' });
+  assert.equal(catalog.companions.find(c => c.id === 'claude').readiness.summary, 'Sign-in required');
+  writeCompanionChecks({ claude: { ready: false, installed: false } });
   const answers = [];
   let thread;
   for (const task of [EXACT_TASK, 'follow-up']) {

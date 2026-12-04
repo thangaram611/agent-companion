@@ -276,9 +276,11 @@ Done 2026-11-18. Code by Codex, reviewed and trimmed by Claude.
 - A follow-up that names no target stays on its conversation's companion
   instead of re-reading the default.
 - No lock on the settings file, removed in review. Readers see whole files
-  through the rename, and two migrations racing write the same content. The
-  only other writer is the person. A lock would add a stuck-lock failure and a
-  blocking wait in the bridge.
+  through the rename, and two migrations racing write the same content. The bridge
+  also writes the first named companion on an accepted new thread if no default
+  is saved or set in the environment. The acknowledgement names it in
+  `default_saved`. A lock would add a stuck-lock failure and a blocking wait in
+  the bridge.
 
 ### Step 4: Effort default
 
@@ -420,7 +422,7 @@ with 0.170.0 it prints nothing and passes.
 
 ## After merge
 
-Run `bash setup.sh --host both --companion none --skip-tests --yes` and restart sessions.
+Run `bash setup.sh --host both --companion none --yes` and restart sessions.
 The first bridge to start migrates `default-target = codex` from both hosts.
 Then run `agent-companion defaults` on this machine.
 

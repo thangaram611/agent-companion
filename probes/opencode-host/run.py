@@ -188,7 +188,7 @@ def qualify(base):
         # "false" (the decided install) checks that a long job survives an idle lead.
         for _ in range(2):
             run("bash", str(checkout / "setup.sh"), "--host", "opencode", "--companion", "none", "--opencode-idle-timeout", IDLE,
-                "--skip-tests", "--yes", timeout=300)
+                "--yes", timeout=300)
         doctor = json.loads(run("node", str(checkout / "scripts/doctor.mjs"), "--json", check=False, timeout=180).stdout)
         assert doctor["opencode"]["installed"]
         before_service = len(starts())

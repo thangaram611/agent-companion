@@ -20,11 +20,12 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 
 export const SANDBOX_HOME = mkdtempSync(join(tmpdir(), 'ac-sandbox-home-'));
 // Also isolate the default XDG path when a caller injects an env without HOME.
 process.env.HOME = SANDBOX_HOME;
 process.env.AGENT_COMPANION_HOME ??= join(SANDBOX_HOME, 'agent-companion');
 process.env.AGENT_RUNTIME_DIR ??= join(SANDBOX_HOME, 'runtime');
-test.after(() => rmSync(SANDBOX_HOME, { recursive: true, force: true }));
+// Removed on exit, not in test.after: a helper child that imports this and
+// ends with process.exit() ran no after hook and left its folder behind.
+process.on('exit', () => rmSync(SANDBOX_HOME, { recursive: true, force: true }));

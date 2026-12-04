@@ -85,7 +85,7 @@ model qualification still hits this account's `session/new` 403. The isolated
 free-backend harness is in `probes/free-backends/`; never use the operator's live
 homes for it. Send acknowledgements expose the job, thread, companion,
 selected/effective model and effort, resolved permission mode and which wake is
-armed; effective effort is null unless the companion reports it. Status adds
+armed, with `default_saved` carrying the companion ID when a first named send saves the default; effective effort is null unless the companion reports it. Status adds
 activity (thinking, responding, running a command or retrying for Claude)
 without retaining thinking content. For a thread or job it also returns
 `transcript`, the companion's native history location (`kind` `jsonl` or
@@ -127,7 +127,7 @@ sender, mode, state and first line, including `not_delivered` messages.
 | `bridge-server/controller/process-supervisor.mjs` | Owned process groups, descendant census, termination and PID/birth-identity verification. |
 | `bridge-server/adapters/{codex,opencode,acp,claude}.mjs` | Provider protocols, history loading, delivery acknowledgement, native progress, usage and model selection. |
 | `scripts/cleanup-watcher.mjs` | Bridge-loss tree termination and the fenced terminal result; never more model work. |
-| `lib/state.mjs` | Atomic edits to shared companion, model and effort settings, and host readiness checks. |
+| `lib/state.mjs` | Atomic edits to shared companion, model and effort settings, and readiness checks shared by all hosts. |
 | `lib/hosts/` | Host registry, paths, lead identity, wake adapters and sandbox guard. |
 | `lib/hosts/opencode.mjs` | OpenCode paths, session identity and managed-service prompt wake. |
 | `lib/hosts/copilot.mjs` | Copilot paths, hook identity signing and verification, and wake selection. |
@@ -153,7 +153,8 @@ sender, mode, state and first line, including `not_delivered` messages.
 | `bridge-server/ui/model.mjs` | Live-view state, keys, message boxes and frame composition; `app.mjs` is only the Ink layer and the `ui` entry point. |
 | `bridge-server/ui/inbox.mjs` | The views' job writes: atomic 0600 inbox request files, deleting each outcome read, and `send` (`launch-ui.sh send`) for the Claude pane's message box. |
 | `hooks/mod.ts` | Claude's running-thread band above the prompt and the `/companion` pane. A card opens its thread's latest job. |
-| `hooks/launch-ui.sh`, `scripts/install-ui-launcher.mjs` | The `~/.local/bin/agent-companion` launcher, the live view and its package-free `defaults`, `jobs`, `follow` and `send` commands. |
+| `lib/ui-launcher.mjs` | Owns the `~/.local/bin/agent-companion` launcher. The bridge writes it at startup when it is missing or its target is gone or older, never inside a companion job. `setup.sh` uses `scripts/install-ui-launcher.mjs` to point it at its checkout. |
+| `hooks/launch-ui.sh` | The live view and the package-free `setup`, `doctor`, `defaults`, `jobs`, `follow` and `send` commands. |
 
 ## Things that will bite you
 
@@ -204,6 +205,8 @@ sender, mode, state and first line, including `not_delivered` messages.
   without session activity, the directory's services unload. No supported keep-alive
   worked: metadata PATCHes, session views and a held `/api/shell` command all
   unloaded with the control. Set `setup.sh --opencode-idle-timeout` and run `opencode reload`.
+- **The bridge never moves the UI launcher backwards.** It writes a missing launcher or replaces its own
+  when the target is gone or older. An install without its own packages gets its host's packages folder on the launcher line, which `ui` reads. It keeps foreign files and other targets of equal, newer or unknown version.
 - **Keep the job marker out of the shared launcher.** Exiting on `AGENT_COMPANION_JOB`
   stops a marked Codex companion because its bridge is required. OpenCode's plugin
   returns early. Copilot ACP gets `--disable-mcp-server agent-bridge` and
@@ -299,6 +302,7 @@ sender, mode, state and first line, including `not_delivered` messages.
 | `docs/DIRECTION_ASSESSMENT.md` | Active redesign direction, review evidence and upgrade checks. |
 | `docs/LIVE_VIEW_PLAN.md` | Live transcript view and interventions: agreed decisions, measured native-transcript evidence, steps with checks. |
 | `docs/DEFAULTS_PLAN.md` | User model/effort defaults: agreed decisions, measured companion and host facts, steps with checks. |
+| `docs/ONBOARDING_PLAN.md` | Onboarding (approved, building): decisions, measured install facts per host, small chunks each with one check; stage 2 and npm deferred. |
 | `docs/CODE_MODE_PLAN.md` | Code Mode and browser parameters for companions (backlog): decisions, measurements across companions and browsers, open decisions, steps with checks. |
 | [Claude host report](probes/host-qualification/claude/REPORT-2026-11-05.md) | Claude 2.1.318 owner, stop/loss, cwd and per-call-wall measurements. |
 | [Codex host report](probes/host-qualification/codex/REPORT-2026-11-05.md) | Codex 0.166.0 equivalent measurements; desktop and operator-only gaps remain unqualified. |

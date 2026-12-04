@@ -20,7 +20,7 @@ import './sandbox-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -136,4 +136,13 @@ test('the hook refuses the real runtime dir with exit 78 and accepts an empty sa
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }
+});
+
+test('a helper child that ends with process.exit leaves no sandbox folder behind', () => {
+  const program = `const m = await import(${JSON.stringify(join(REPO_ROOT, 'test/sandbox-home.mjs'))}); console.log(m.SANDBOX_HOME); process.exit(0);`;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', program], { encoding: 'utf8', timeout: 10_000 });
+  assert.equal(child.status, 0, child.stderr);
+  const folder = child.stdout.trim().split('\n').at(-1);
+  assert.match(folder, /ac-sandbox-home-/);
+  assert.equal(existsSync(folder), false, folder + ' was left behind');
 });

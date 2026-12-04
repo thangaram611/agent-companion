@@ -34,7 +34,7 @@ test('catalog is ownerless, spawns no process and leaves cold and populated stat
   const first = JSON.parse((await call('catalog-owner-a')).content[0].text);
   assert.deepEqual([snapshot(BASE_DIR), snapshot(process.env.AGENT_RUNTIME_DIR)], cold);
   assert.equal(first.companions.length, 6);
-  assert.match(first.readiness_check, /node scripts\/onboard.mjs --list-companions/);
+  assert.equal(first.readiness_check, 'Run bash "' + join(import.meta.dirname, '../hooks/launch-ui.sh') + '" doctor to refresh readiness checks.');
   assert.match(first.inheritance, /follow-up keeps the last accepted selections/i);
   assert.equal(first.companions.find((t) => t.id === 'antigravity').model.enumeration, 'not enumerable without a session');
   const copilot = first.companions.find(t => t.id === 'copilot');

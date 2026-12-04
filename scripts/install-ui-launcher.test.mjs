@@ -56,3 +56,10 @@ test('the installed launcher runs the UI entry point', t => {
   const bad = spawnSync(s.launcher, ['nope'], { env: { ...process.env, ...s.env }, encoding: 'utf8' });
   assert.equal(bad.status, 2);
 });
+
+test('--bin-dir without a directory is refused, even when another flag follows', t => {
+  const s = setup(t);
+  const result = spawnSync(process.execPath, [SCRIPT, '--bin-dir', '--dry-run'], { cwd: s.env.HOME, env: { ...s.env, PATH: '/usr/bin:/bin' }, encoding: 'utf8' });
+  assert.equal(result.status, 2, result.stdout);
+  assert.match(result.stderr, /--bin-dir requires a value/);
+});

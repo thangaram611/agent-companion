@@ -16,17 +16,18 @@ fail() { printf "${RED}[FAIL]${NC} %s\n" "$1"; }
 . "$SCRIPT_DIR/hooks/host-paths.sh"
 . "$SCRIPT_DIR/hooks/node-tools.sh"
 
+# Node comes from the hooks' resolver, so setup runs wherever the installed
+# plugin does. PATH changes only when its `node` is another binary: a wrapper
+# or shim that already runs the resolved one keeps its own `npm` beside it.
+if ! NODE_BIN="$(resolve_node)"; then
+  node_requirement_error
+  exit 1
+fi
+if [ "$(node -p process.execPath 2>/dev/null)" != "$NODE_BIN" ]; then
+  export PATH="$(dirname "$NODE_BIN"):$PATH"
+fi
+
 read_registry_ids() {
-  if ! command -v node >/dev/null 2>&1; then
-    node_requirement_error ''
-    exit 1
-  fi
-  NODE_VERSION=$(node --version)
-  NODE_VER="${NODE_VERSION#v}"
-  if [ "${NODE_VER%%.*}" -lt 26 ] 2>/dev/null; then
-    node_requirement_error "$NODE_VERSION"
-    exit 1
-  fi
   COMPANION_IDS=$(node -p '[...require(process.argv[1]).COMPANION_IDS].join(" ")' "$SCRIPT_DIR/lib/companion-registry.mjs")
   HOST_IDS=$(node -p 'Object.keys(require(process.argv[1]).HOSTS).join(" ")' "$SCRIPT_DIR/lib/hosts/index.mjs")
 }
@@ -38,7 +39,7 @@ HOST=""
 COMPANION=""
 MODEL=""
 NO_COMPANION_CHECK=0
-SKIP_TESTS=0
+WITH_TESTS=0
 YES=0
 DRY_RUN=0
 UNLOAD_DELAY=""
@@ -65,7 +66,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --no-companion-check) NO_COMPANION_CHECK=1; shift ;;
-    --skip-tests)      SKIP_TESTS=1; shift ;;
+    --with-tests)     WITH_TESTS=1; shift ;;
     --yes|-y) YES=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
@@ -74,13 +75,13 @@ while [ "$#" -gt 0 ]; do
 Usage: $(basename "$0") [--host ${HOST_IDS// /|}|both|all] [--companion ${COMPANION_IDS// /|}|auto|none]
                         [--model <id|inherit>] [--codex-unload-delay <seconds|default>]
                         [--opencode-idle-timeout <duration|false|default>]
-                        [--no-companion-check] [--skip-tests] [--yes] [--dry-run]
+                        [--no-companion-check] [--with-tests] [--yes] [--dry-run]
 
   --host ${HOST_IDS// /|}|both|all   install that host surface (default: detect installed CLIs)
   --companion ${COMPANION_IDS// /|}|auto|none
                              choose a default companion (default: preserve existing config,
-                             otherwise select the only ready companion). none preserves
-                             config; auto explicitly selects the only ready companion.
+                             otherwise use auto). With several ready, auto offers a
+                             recommendation (--yes accepts it). none preserves config.
   --model <id|inherit>       save a model for an explicit companion; inherit clears it
   --codex-unload-delay <seconds|default>
                              how long Codex keeps a conversation you left loaded
@@ -91,7 +92,7 @@ Usage: $(basename "$0") [--host ${HOST_IDS// /|}|both|all] [--companion ${COMPAN
                              false keeps every directory's servers loaded until the service stops.
                              default removes the global override (OpenCode default: 60 minutes).
   --no-companion-check       select the companion without failing on not-ready
-  --skip-tests               skip the unit-test step
+  --with-tests               run the repository unit tests (off by default)
   --yes                      apply without interactive confirmation
   --dry-run                  preview setup changes; native CLI probes may initialize profiles, caches and databases
 EOF
@@ -175,6 +176,7 @@ CODEX_STATUS="not installed this run"
 OPENCODE_STATUS="not installed this run"
 COPILOT_STATUS="not installed this run"
 CURRENT="not inspected"
+VERIFICATION=""
 TEST_STATUS="not run"
 STEP="preflight"
 APPLY_STARTED=0
@@ -217,7 +219,7 @@ finish() {
     echo "Copilot: $COPILOT_STATUS"
     [ "$COPILOT_STATUS" != installed ] || echo "  Start a fresh Copilot session and approve agent-bridge when prompted."
   fi
-  echo "Unverified: live delegation and provider/model access (no quota-spending smoke run)."
+  echo "${VERIFICATION:-Unverified: live delegation and provider/model access (no quota-spending smoke run).}"
 }
 trap finish EXIT
 
@@ -394,9 +396,11 @@ plan_companion() {
 plan_companion
 CURRENT="$(jq -r '.configuration.summary' "$plan_file")"
 echo "Shared companion: $CURRENT"
-jq -r '.companions[] | "  \(.displayName): " + (if .ready then "ready" else "not ready" end), (.blockers[], .warnings[] | "    " + .message), (.nextSteps[] | "    Next: " + .)' "$plan_file"
+jq -r '.plan.recommendation as $rec | .companions[] | "  \(.displayName): \(.label)" + (if .id == $rec.id then " [recommended]\n    " + $rec.reason else "" end), (.blockers[], .warnings[] | "    " + .message), (.nextSteps[] | "    Next: " + .)' "$plan_file"
 if jq -e '.plan.kind == "ask"' "$plan_file" >/dev/null; then
-  read -r -p "Shared default companion [${COMPANION_IDS// /$slash}/none]: " COMPANION
+  recommended=$(jq -r '.plan.recommendation.id // empty' "$plan_file")
+  read -r -p "Shared default companion [${COMPANION_IDS// /$slash}/none${recommended:+, Enter for $recommended}]: " COMPANION
+  COMPANION=${COMPANION:-$recommended}
   ONBOARD_ARGS+=(--companion "$COMPANION" --yes)
   if jq -e --arg id "$COMPANION" '.companions[$id].capabilities.modelSelection == true' "$plan_file" >/dev/null; then
     read -r -p "Default model for $COMPANION [Enter keeps saved model, inherit clears it]: " MODEL
@@ -443,8 +447,11 @@ if [ "$DO_OPENCODE" = 1 ]; then
   [ -z "$OPENCODE_IDLE" ] || echo "  For an already running service, opencode reload applies the timeout to open directories after jobs finish."
 fi
 if [ "$DO_COPILOT" = 1 ]; then
-  echo "  Register this checkout as a local Copilot marketplace and enable agent-companion."
+  echo "  Register this checkout as a local Copilot marketplace if needed."
+  echo "  Install Copilot dependencies with hooks/install-deps.sh."
   echo "  Enable experimental mode for the whole Copilot profile (copilot config experimental true)."
+  echo "  Run copilot plugin install agent-companion@agent-companion."
+  echo "  Verify this checkout's bridge with copilot mcp get agent-bridge --json."
 fi
 echo "  Write diagnostic install markers after each host finishes."
 if [ "$MODEL" = inherit ]; then
@@ -662,14 +669,62 @@ if [ "$DO_OPENCODE" = 1 ]; then
 fi
 
 if [ "$DO_COPILOT" = 1 ]; then
-  STEP="Copilot plugin installation"
-  host_paths copilot "$SCRIPT_DIR"
+  STEP="Copilot marketplace registration"
+  copilot_host=copilot
+  host_paths "$copilot_host" "$SCRIPT_DIR"
   check_copilot_market
-  [ -n "$market" ] || copilot plugin marketplace add "$SCRIPT_DIR"
-  COPILOT_STATUS="marketplace registered; plugin pending"
-  AGENT_COMPANION_HOST=copilot CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR" AGENT_COMPANION_REQUIRE_DEPS=1 /bin/bash "$SCRIPT_DIR/hooks/install-deps.sh"
-  copilot config experimental true
-  copilot plugin install agent-companion@agent-companion
+  if [ -z "$market" ] && ! copilot plugin marketplace add "$SCRIPT_DIR"; then
+    fail "Copilot marketplace registration failed — rerun copilot plugin marketplace add $(printf %q "$SCRIPT_DIR")"
+    exit 1
+  fi
+  COPILOT_STATUS="marketplace registered"
+  ok "Copilot $COPILOT_STATUS"
+
+  STEP="Copilot dependencies"
+  if ! AGENT_COMPANION_HOST="$copilot_host" CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR" AGENT_COMPANION_REQUIRE_DEPS=1 /bin/bash "$SCRIPT_DIR/hooks/install-deps.sh"; then
+    fail "Copilot dependencies failed — fix the hooks/install-deps.sh error above and rerun setup"
+    exit 1
+  fi
+  COPILOT_STATUS="dependencies ready"
+  ok "Copilot $COPILOT_STATUS"
+
+  STEP="Copilot experimental mode"
+  if ! copilot config experimental true; then
+    fail "Copilot experimental mode failed — rerun copilot config experimental true"
+    exit 1
+  fi
+  COPILOT_STATUS="experimental mode enabled"
+  ok "Copilot $COPILOT_STATUS"
+
+  STEP="Copilot plugin installation"
+  if ! copilot plugin install agent-companion@agent-companion; then
+    fail "Copilot plugin install failed — rerun copilot plugin install agent-companion@agent-companion"
+    exit 1
+  fi
+  COPILOT_STATUS="plugin installed; MCP verification pending"
+  ok "Copilot plugin installed"
+
+  STEP="Copilot MCP verification"
+  if ! result=$(copilot mcp get agent-bridge --json); then
+    fail "Copilot MCP verification failed — entry not found or unreadable; rerun copilot mcp get agent-bridge --json"
+    exit 1
+  fi
+  # Report the transport fields without exposing unrelated server environment variables.
+  entry=$(jq -cse 'select(length == 1) | .[0]["agent-bridge"] | objects |
+    {enabled, source, sourcePlugin, command, args, cwd, timeout,
+     AGENT_COMPANION_HOST: .env.AGENT_COMPANION_HOST, PLUGIN_ROOT: .env.PLUGIN_ROOT}' \
+    <<< "$result" 2>/dev/null) || entry="missing or invalid agent-bridge entry"
+  root=$(jq -er --arg host "$copilot_host" 'select(.enabled == true and .source == "plugin" and .sourcePlugin == "agent-companion"
+    and .command == "/bin/bash" and .args == ["${PLUGIN_ROOT}/hooks/launch-agent-bridge.sh"]
+    and .cwd == "${PLUGIN_ROOT}" and .AGENT_COMPANION_HOST == $host and .timeout == 1320000)
+    | .PLUGIN_ROOT | strings | select(startswith("/"))' <<< "$entry" 2>/dev/null) || root=""
+  if ! [ "$root" -ef "$SCRIPT_DIR" ]; then
+    fail "Copilot MCP verification failed — found $entry; inspect copilot mcp get agent-bridge --json for checkout $SCRIPT_DIR"
+    exit 1
+  fi
+  ok "Copilot agent-bridge MCP registration verified"
+  COPILOT_STATUS="MCP verified; marker pending"
+  STEP="Copilot diagnostic marker"
   mkdir -p "$HOST_STATE_DIR"
   printf 'copilot\n' > "$HOST_STATE_DIR/.host"
   COPILOT_STATUS=installed
@@ -694,48 +749,52 @@ echo ""
 
 # --- Run unit tests -------------------------------------------------
 
-if [ "$SKIP_TESTS" = 1 ]; then
-  TEST_STATUS="skipped (--skip-tests)"
-  warn "skipping unit tests (--skip-tests)"
-  echo ""
-else
-STEP="unit tests"
-TEST_STATUS="failed or interrupted"
-printf "Running unit tests...\n"
-# Single source of truth: every `*.test.mjs` under the project tree. Avoids
-# the README / inline-list drift problem (new tests were getting added but
-# this list was not updated).
-EXISTING=()
-source_files '*.test.mjs' > "$PLAN_DIR/tests"
-while IFS= read -r -d '' f; do EXISTING+=("$SCRIPT_DIR/$f"); done < "$PLAN_DIR/tests"
+if [ "$WITH_TESTS" = 1 ]; then
+  STEP="unit tests"
+  TEST_STATUS="failed or interrupted"
+  printf "Running unit tests...\n"
+  # Single source of truth: every `*.test.mjs` under the project tree. Avoids
+  # the README / inline-list drift problem (new tests were getting added but
+  # this list was not updated).
+  EXISTING=()
+  source_files '*.test.mjs' > "$PLAN_DIR/tests"
+  while IFS= read -r -d '' f; do EXISTING+=("$SCRIPT_DIR/$f"); done < "$PLAN_DIR/tests"
 
-if [ "${#EXISTING[@]}" -gt 0 ]; then
-  if node --test --test-timeout=300000 "${EXISTING[@]}" 2>/dev/null; then
-    TEST_STATUS="passed"
-    ok "unit tests passed"
+  if [ "${#EXISTING[@]}" -gt 0 ]; then
+    if node --test --test-timeout=300000 "${EXISTING[@]}" 2>/dev/null; then
+      TEST_STATUS="passed"
+      ok "unit tests passed"
+    else
+      fail "unit tests failed"
+      exit 1
+    fi
   else
-    fail "unit tests failed"
+    fail "No test files found under $SCRIPT_DIR"
     exit 1
   fi
-else
-  fail "No test files found under $SCRIPT_DIR"
-  exit 1
-fi
 
-echo ""
+  echo ""
 fi
 
 # Commit only the explicitly planned defaults after installation/checks succeed.
 STEP="companion configuration"
 if [ "$CHOICE" != none ]; then
-  ONBOARD_ARGS=(--host "$HOST" --companion "$CHOICE" --set-default --yes --json)
+  ONBOARD_ARGS=(--host "$HOST" --companion "$CHOICE" --set-default --json)
+  if [ ! -t 0 ] || [ "$YES" = 1 ]; then ONBOARD_ARGS+=(--yes); fi
   [ -z "$MODEL" ] || ONBOARD_ARGS+=(--model "$MODEL")
   [ "$NO_COMPANION_CHECK" = 0 ] || ONBOARD_ARGS+=(--no-companion-check)
-  if node "$SCRIPT_DIR/scripts/onboard.mjs" "${ONBOARD_ARGS[@]}" > "$PLAN_DIR/result.json"; then
-    CURRENT="$(jq -r '.configuration.summary' "$PLAN_DIR/result.json")"
-    jq -r 'if .ok then empty else "Companion readiness deferred; fix prerequisites before delegating." end' "$PLAN_DIR/result.json"
+  result_file="$PLAN_DIR/result.json"
+  code=0
+  node "$SCRIPT_DIR/scripts/onboard.mjs" "${ONBOARD_ARGS[@]}" > "$result_file" || code=$?
+  VERIFICATION="$(jq -r 'select(.smoke != null) |
+    if .smoke.passed then "\(.report.displayName) verified."
+    elif .smoke.passed == false then "Verification failed: \(.smoke.detail)"
+    else .smoke.detail end' "$result_file" 2>/dev/null || true)"
+  if [ "$code" = 0 ]; then
+    CURRENT="$(jq -r '.configuration.summary' "$result_file")"
+    jq -r 'if .ok then empty else "Companion readiness deferred; fix prerequisites before delegating." end' "$result_file"
   else
-    jq -r '(.report.blockers[]?.message), (.report.nextSteps[]? | "Next: " + .)' "$PLAN_DIR/result.json" 2>/dev/null || true
+    jq -r '(.report.blockers[]?.message), (.report.nextSteps[]? | "Next: " + .)' "$result_file" 2>/dev/null || true
     fail "Companion configuration failed; previous configuration preserved. Fix prerequisites and rerun."
     exit 1
   fi

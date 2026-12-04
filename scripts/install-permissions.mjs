@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // install-permissions.mjs — idempotently grant the agent-companion Claude
-// permissions in ~/.claude/settings.json. Pure Node ≥20 (no jq dependency);
+// permissions in ~/.claude/settings.json. Pure Node ≥26 (no jq dependency);
 // relies only on the Node version setup.sh already verifies.
 //
 // Usage:

@@ -1,10 +1,11 @@
+import { launcherCommand } from '../lib/ui-launcher.mjs';
 import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { detectHost, HOSTS } from '../lib/hosts/index.mjs';
-import { readDefaultModel, readDefaultEffort, readSettings, settingsPath, isModelAllowedFor, readDefaultCompanion } from '../lib/state.mjs';
-import { lastCompanionChecks, probePermission } from '../lib/companion-diagnostics.mjs';
+import { readDefaultModel, readDefaultEffort, readSettings, settingsPath, isModelAllowedFor, readDefaultCompanion, saveFirstDefaultCompanion } from '../lib/state.mjs';
+import { lastCompanionChecks, currentCompanionChecks, readyLabel, probePermission } from '../lib/companion-diagnostics.mjs';
 import { defaultCompanionInfo, getCompanion, COMPANIONS, modelHint, listCompanionIds } from '../lib/companion-registry.mjs';
-import { lastRuns } from './last-runs.mjs';
+import { lastRuns, lastVerifiedTimes, verificationSummary } from './last-runs.mjs';
 import { getCodexContractStatus } from './adapters/codex.mjs';
 import { jobStatus, publish, needsStartupWake, toolAnswer, wakeNotice, readCall, postHeader, threadPosts, toolName } from './delivery.mjs';
 import { Controller } from './controller/controller.mjs';
@@ -22,9 +23,16 @@ export function clampWaitSec(input) {
 function iso(ts) { return ts ? new Date(ts).toISOString() : null; }
 // --- Companion routing and capability gate ------------------------------------
 
-const UNCONFIGURED_SEND_ERROR =
-  'No default companion is configured. Pass a companion ID from catalog, or choose a default with node scripts/onboard.mjs.';
-const readinessCheck = 'Run node scripts/onboard.mjs --list-companions from the checkout.';
+const readinessCheck = env => `Run ${launcherCommand('doctor', env)} to refresh readiness checks.`;
+
+function unconfiguredSend(env) {
+  const checks = currentCompanionChecks(env);
+  const ready = Object.keys(checks).filter(id => checks[id].ready);
+  const summary = ready.length ? `Ready at the last check: ${ready.join(', ')}.`
+    : Object.keys(checks).length ? 'None were ready at the last check.' : `No saved readiness checks. ${readinessCheck(env)}`;
+  return { ok: false, code: 'COMPANION_UNCONFIGURED', ready_companions: ready,
+    error: `No default companion is configured. ${summary} Naming a companion in the send saves it as the default. Or run ${launcherCommand('setup', env)}.` };
+}
 
 function effortRefusal(descriptor, effort) {
   if (!descriptor || effort == null) return null;
@@ -49,7 +57,7 @@ function resolveEffort(descriptor, requested, env, newThread) {
 
 export function resolveRouting({ companion: requested = null, model = null, effort = null } = {}, env = process.env, newThread = true) {
   const companion = requested ? String(requested).trim().toLowerCase() : readDefaultCompanion(env).companion;
-  if (!companion) return { ok: false, code: 'COMPANION_UNCONFIGURED', error: UNCONFIGURED_SEND_ERROR };
+  if (!companion) return unconfiguredSend(env);
   const descriptor = getCompanion(companion, env);
   if (!descriptor?.implemented || !descriptor.capabilities?.send) {
     return { ok: false, code: 'COMPANION_UNSUPPORTED', companion,
@@ -116,7 +124,9 @@ function catalogLastRun(run, field) {
 }
 
 function handleCatalog(args, { env }) {
-  const checks = lastCompanionChecks();
+  const savedChecks = lastCompanionChecks();
+  const verifiedTimes = lastVerifiedTimes(env, savedChecks);
+  const checks = currentCompanionChecks(env, savedChecks);
   const settings = readSettings(settingsPath(env)) ?? {};
   const defaultCompanion = readDefaultCompanion(env, undefined, settings);
   const last = lastRuns(env);
@@ -124,7 +134,7 @@ function handleCatalog(args, { env }) {
     ok: true, action: 'catalog',
     default_companion: defaultCompanion,
     inheritance: 'On a new thread an omitted model uses the environment override, then the saved model, then the native default. Omitted effort uses the saved effort, then native configuration. A follow-up keeps the last accepted selections.',
-    ...(listCompanionIds().some(id => !checks[id]) && { readiness_check: readinessCheck }),
+    ...(listCompanionIds().some(id => !checks[id]) && { readiness_check: readinessCheck(env) }),
     companions: Object.values(COMPANIONS).filter((t) => t.implemented).map((companion) => {
       const model = readDefaultModel(companion.id, env, undefined, settings);
       const saved = settings.companions?.[companion.id];
@@ -132,6 +142,7 @@ function handleCatalog(args, { env }) {
       const { nativeDefault: native, modelNote, modelEnumeration } = companion.runtime;
       const permission = probePermission(companion, env);
       const checked = checks[companion.id];
+      const verifiedAt = verifiedTimes.get(companion.id) ?? null;
       return {
         id: companion.id,
         display_name: companion.displayName,
@@ -153,8 +164,12 @@ function handleCatalog(args, { env }) {
           .map((key) => [key, companion.capabilities[key]])),
         readiness: {
           ready: checked?.ready ?? null,
-          summary: checked ? (checked.ready ? 'ready at last check' : checked.blockers?.[0]?.message || 'not ready') : 'not checked',
+          summary: checked?.ready ? readyLabel({ ...checked, verifiedAt },
+            { qualifier: ' at last check', verification: ' — ' + verificationSummary(verifiedAt) })
+            : checked ? checked.blockers?.[0]?.message || 'not ready' : 'not checked',
           checked_at: checked?.checkedAt || null,
+          verified: verifiedAt !== null,
+          verified_at: verifiedAt,
         },
         installed_version: checked?.version || null,
       };
@@ -214,11 +229,11 @@ function handleStatus({ job_id, diagnostics, lead }, active) {
     response = { ok: true, action: 'status', default_companion: defaultCompanionInfo(active.env), threads };
   }
   if (diagnostics) {
-    const checks = lastCompanionChecks();
+    const checks = currentCompanionChecks(active.env);
     response.diagnostics = { companions: Object.fromEntries(Object.entries(checks).map(([id, report]) => {
       const { ready, checkedAt, version, blockers, nextSteps } = report;
       return [id, { ready, checkedAt, version, blockers: blockers?.map(({ code, message }) => ({ code, message })), nextSteps }];
-    })), readiness_check: readinessCheck };
+    })), readiness_check: readinessCheck(active.env) };
   }
   return asJson(response);
 }
@@ -326,8 +341,16 @@ async function handleSend(args, active, request, threadRecord) {
     return refuse('send', sent.error ?? 'bridge_loss', { thread, job_id: sent.jobId, status: sent.state,
       hint: `Check ${toolName(lead.host, 'status')}({ job_id: ${JSON.stringify(sent.jobId)} }) before retrying.` });
   }
-  if (sent.outcome) return terminalResponse(active.records, active.records.readJob(sent.jobId), sent, 'send', request);
-  return asJson({ ok: true, status: 'still_running', thread, job_id: sent.jobId, companion, delivery: await sendDelivery(lead, active.env, { thread, jobId: sent.jobId }),
+  let default_saved;
+  if (!threadRecord && args.companion && (!sent.outcome || sent.outcome === 'completed')) {
+    try {
+      if (saveFirstDefaultCompanion(companion, active.env)) default_saved = companion;
+    } catch (err) {
+      console.warn(`Could not save default companion ${companion}: ${err.message}`);
+    }
+  }
+  if (sent.outcome) return terminalResponse(active.records, active.records.readJob(sent.jobId), sent, 'send', request, default_saved);
+  return asJson({ ok: true, status: 'still_running', thread, job_id: sent.jobId, companion, default_saved, delivery: await sendDelivery(lead, active.env, { thread, jobId: sent.jobId }),
     selected_model: sent.selectedModel ?? null, selected_effort: sent.selectedEffort ?? null,
     effective_model: sent.effectiveModel ?? null, effective_effort: sent.effectiveEffort ?? null, permission_mode: sent.permissionMode ?? null });
 }
@@ -436,10 +459,10 @@ export async function dispatch(params, { controller: active, host = detectHost()
   } catch (err) {
     if (!err.code) throw err;
     if (err.code === 'job_not_controlled') return notControlled(action, { thread: args.thread, jobId: args.job_id }, host);
-    const checked = err.code === 'CAPABILITY_UNAVAILABLE' ? lastCompanionChecks()[err.companion] : null;
+    const checked = err.code === 'CAPABILITY_UNAVAILABLE' ? currentCompanionChecks(active.env)[err.companion] : null;
     const recovery = {
       CAPABILITY_UNAVAILABLE: [checked?.blockers?.[0]?.message ?? `Companion ${err.companion ?? 'provider'} is unavailable.`,
-        checked?.nextSteps?.[0] ?? readinessCheck].join(' '),
+        checked?.nextSteps?.[0], readinessCheck(active.env)].filter(Boolean).join(' '),
       previous_job_unverified: 'Inspect the previous job and verify cleanup before starting more work.',
       FOLLOWUP_UNSUPPORTED: 'Start a new thread and include the context it needs.',
       bridge_loss: 'Reconnect to the owning session and check status before retrying.',
@@ -529,7 +552,7 @@ function compact(value) {
   return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
-function terminalResponse(records, job, result, action, { signal }) {
+function terminalResponse(records, job, result, action, { signal }, default_saved) {
   const status = jobStatus(result);
   const evidence = result.stopEvidence;
   const meta = {
@@ -545,7 +568,7 @@ function terminalResponse(records, job, result, action, { signal }) {
   const { text, delivered_by } = toolAnswer(records, result, signal);
   if (delivered_by) meta.delivered_by = delivered_by;
   const refused = action === 'send' && result.outcome === 'failed' && job.deliveredAt == null;
-  const metadata = { ok: !refused, action, status, thread: result.thread, job_id: result.jobId, companion: job.companion,
+  const metadata = { ok: !refused, action, status, default_saved, thread: result.thread, job_id: result.jobId, companion: job.companion,
     ...(refused && { error: result.text || result.detail || result.cause }), meta: compact(meta) };
   return { ...(refused && { isError: true }), content: [{ type: 'text', text }, { type: 'text', text: JSON.stringify(metadata) }] };
 }

@@ -45,7 +45,7 @@ config = root / 'copilot_home/mcp-config.json'
 config.write_text(json.dumps({'mcpServers': {'probe-control': {'type': 'local', 'command': shutil.which('node'),
     'args': [str(root / 'package/fixture.mjs')], 'tools': ['*']}}}))
 for i in range(2):
-    output = command('/bin/bash', checkout / 'setup.sh', '--host', 'copilot', '--skip-tests', '--yes', '--companion', 'none')
+    output = command('/bin/bash', checkout / 'setup.sh', '--host', 'copilot', '--yes', '--companion', 'none')
     assert 'whole Copilot profile' in output
     markets = json.loads(command('copilot', 'plugin', 'marketplace', 'list', '--json'))
     assert len([m for m in markets if m['name'] == 'agent-companion' and m['source'] == 'Local: ' + str(checkout)]) == 1

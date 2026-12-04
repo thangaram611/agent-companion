@@ -3,18 +3,18 @@
 # ~/.local/bin. Runs the read-only UI from this plugin root with a Node 26
 # resolved the way the hooks resolve it. Dependencies are read where this root
 # keeps them, never installed here: bridge-server/node_modules (a source
-# checkout: setup's npm ci, or Claude's link into its plugin data), else Codex's
-# plugin data, resolved as the bridge resolves its SDK there, because a Codex
-# plugin bundle contains no node_modules.
+# checkout or Claude's link), then the launcher's plugin data, then Codex's.
 
 # Help also works before the UI dependencies are installed.
 case "${1:-}:${2:-}" in
   --help:|-h:|help:)
     cat <<'HELP'
-usage: agent-companion ui | defaults | jobs | follow | send
+usage: agent-companion ui | defaults | setup | doctor | jobs | follow | send
 
   ui        Browse companion jobs across configured hosts
   defaults  Inspect or change companion defaults
+  setup     Run guided companion setup
+  doctor    Check host and companion readiness
 Claude pane helpers:
   jobs      List jobs for a session
   follow    Follow a job transcript
@@ -43,6 +43,8 @@ fi
 # session's jobs through `jobs` and sends a message or cancel through `send`;
 # none imports packages.
 case "${1:-}" in
+  setup) shift; exec "$NODE_BIN" "$ROOT/scripts/onboard.mjs" --set-default "$@" ;;
+  doctor) shift; exec "$NODE_BIN" "$ROOT/scripts/doctor.mjs" "$@" ;;
   defaults) shift; exec "$NODE_BIN" "$ROOT/bridge-server/ui/defaults.mjs" "$@" ;;
   follow) shift; exec "$NODE_BIN" "$ROOT/bridge-server/ui/follow.mjs" "$@" ;;
   jobs) shift; exec "$NODE_BIN" "$ROOT/bridge-server/ui/jobs.mjs" "$@" ;;
@@ -55,8 +57,11 @@ if [ -r "$ROOT/bridge-server/node_modules/ink/package.json" ]; then
 fi
 . "$SCRIPT_DIR/host-paths.sh" || exit 1
 host_paths codex "$ROOT"
+if [ -n "${AGENT_COMPANION_UI_PLUGIN_DATA:-}" ] && [ -r "$AGENT_COMPANION_UI_PLUGIN_DATA/bridge-server/node_modules/ink/package.json" ]; then
+  HOST_PLUGIN_DATA="$AGENT_COMPANION_UI_PLUGIN_DATA"
+fi
 if [ -r "$HOST_PLUGIN_DATA/bridge-server/node_modules/ink/package.json" ]; then
   PLUGIN_DATA="$HOST_PLUGIN_DATA" exec "$NODE_BIN" --import "$HOST_BRIDGE_IMPORT" "$UI" "$@"
 fi
-echo "agent-companion: the UI's dependencies (ink, react) are not installed for $ROOT. Start a Claude Code or Codex session so its SessionStart hook installs them, or rerun setup.sh." >&2
+echo "agent-companion: the UI's dependencies (ink, react) are not installed for $ROOT. Start a session in the host that has the plugin (Claude Code, Codex or Copilot) so it installs them; from a clone, run setup.sh." >&2
 exit 1

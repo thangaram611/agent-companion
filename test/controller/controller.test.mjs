@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { diskSnapshot as disk } from './helpers.mjs';
 import { Controller } from '../../bridge-server/controller/controller.mjs';
 import { Records } from '../../bridge-server/controller/records.mjs';
-import { setupController as setup, deferred } from './helpers.mjs';
+import { setupController as setup, fakeAdapter, deferred } from './helpers.mjs';
 
 const calls = (adapter, method) => adapter.calls.filter(([name]) => name === method);
 
@@ -51,6 +51,47 @@ for (const [method, detail] of [['start', 'runtime_unavailable'], ['openHistory'
     assert.doesNotMatch(JSON.stringify(result), /SECRET_|wrapper|middle/);
   });
 }
+
+test('a missing-model explanation reaches the result without changing the history failure code', async () => {
+  const adapter = fakeAdapter();
+  const message = 'OpenCode has no default model. Pass model on the send or save a default with agent-companion defaults opencode model=provider/model.';
+  adapter.openHistory = () => { throw Object.assign(new Error('HistoryUnavailable', { cause: new Error(message) }), { code: 'HistoryUnavailable' }); };
+  const result = await setup({ adapter }).send();
+  assert.deepEqual([result.outcome, result.cause, result.detail, result.text], ['failed', 'companion_error', 'history_create_failed', message]);
+});
+
+for (const [step, method, detail] of [
+  ['Runtime startup', 'start', 'runtime_unavailable'],
+  ['Session creation', 'openHistory', 'history_create_failed'],
+  ['Session loading', 'openHistory', 'history_unavailable'],
+  ['Message delivery', 'deliver', 'delivery_unknown'],
+]) test(`${step} timeout names the step and limit before the first turn`, async () => {
+  const adapter = fakeAdapter();
+  const h = setup({ adapter });
+  if (detail === 'history_unavailable') await h.finish((await h.send()).jobId);
+  adapter[method] = () => new Promise(() => {});
+  const pending = h.send();
+  await h.clock.flush();
+  await h.clock.advance(10_000);
+  const result = await pending;
+  assert.equal(result.detail, detail);
+  assert.equal(result.cause, 'companion_error');
+  assert.equal(result.outcome, method === 'deliver' ? 'delivery_unknown' : 'failed');
+  assert.equal(result.text, step + " timed out after 10 seconds: the companion's CLI did not answer. Start that CLI in a terminal to see what it is waiting for.");
+});
+
+test('a session creation refusal reports the underlying explanation or an unknown cause', async () => {
+  for (const [cause, expected] of [
+    [new Error('Session storage is full. Free disk space and retry.'), 'Session storage is full. Free disk space and retry.'],
+    [new Error(), 'Session creation failed for an unknown reason. Check the companion CLI for details.'],
+  ]) {
+    const adapter = fakeAdapter();
+    adapter.openHistory = () => { throw Object.assign(new Error('HistoryUnavailable', { cause }), { code: 'HistoryUnavailable' }); };
+    const result = await setup({ adapter }).send();
+    assert.equal(result.detail, 'history_create_failed');
+    assert.equal(result.text, expected);
+  }
+});
 
 test('duplicate send reattaches once; different text or model on a busy conversation is refused', async () => {
   const h = setup();

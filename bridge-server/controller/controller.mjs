@@ -5,7 +5,7 @@ import { Records, buildResult, discardInterventions } from './records.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
 import { probePermission } from '../../lib/companion-diagnostics.mjs';
 import { ProcessSupervisor } from './process-supervisor.mjs';
-import { systemClock, bounded } from './clock.mjs';
+import { systemClock, bounded, DeadlineExceeded } from './clock.mjs';
 import { spawnCleanupWatcher, runCleanup } from './watcher.mjs';
 import { appendProviderError } from '../provider-error.mjs';
 import { locateJobTranscript, readTranscript } from '../../lib/transcripts.mjs';
@@ -14,6 +14,13 @@ import { selectTurnItems, summarizeWork } from '../../lib/work-summary.mjs';
 
 const TICK_MS = 1000;
 const PROTOCOL_MS = 10_000;
+const startSteps = {
+  runtime_unavailable: 'Runtime startup',
+  history_create_failed: 'Session creation',
+  history_unavailable: 'Session loading',
+  delivery_unknown: 'Message delivery',
+};
+const phaseErrors = ['RuntimeUnavailable', 'HistoryUnavailable', 'DeliveryUnknown', 'ProviderLost'];
 const error = (code) => Object.assign(new Error(code), { code });
 const interventionUnavailable = (a, mode) => !a || a.record.state !== 'running' || a.record.terminal || a.stopping || a.closed || a.handedOff
   ? 'state' : a.record.interventionModes?.[mode] ? null : 'capability';
@@ -175,7 +182,17 @@ export class Controller {
     } catch (err) {
       if (a.stopping || a.handedOff || a.closed) return;
       this._pendingTurn(a);
-      this._terminal(a, { outcome: phase === 'delivery_unknown' ? 'delivery_unknown' : 'failed', cause: 'companion_error', detail: typeof err.code === 'string' && !['RuntimeUnavailable', 'HistoryUnavailable', 'DeliveryUnknown', 'ProviderLost'].includes(err.code) ? err.code : phase, error: err.code || err.name }, err);
+      const detail = typeof err.code === 'string' && !phaseErrors.includes(err.code) ? err.code : phase;
+      let explanation = err;
+      if (a.record.deliveredAt == null) {
+        const message = appendProviderError('', err);
+        if (err instanceof DeadlineExceeded) {
+          explanation = `${startSteps[phase]} timed out after ${err.timeoutMs / 1000} seconds: the companion's CLI did not answer. Start that CLI in a terminal to see what it is waiting for.`;
+        } else if (!message || message === phase || phaseErrors.includes(message)) {
+          explanation = `${startSteps[phase]} failed for an unknown reason. Check the companion CLI for details.`;
+        }
+      }
+      this._terminal(a, { outcome: phase === 'delivery_unknown' ? 'delivery_unknown' : 'failed', cause: 'companion_error', detail, error: err.code || err.name }, explanation);
       if (a.turn) this._recordTurn(a, { ...a.record.terminal, error: undefined });
       await this._close(a, 'companion_error');
     }

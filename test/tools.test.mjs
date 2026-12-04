@@ -3,9 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { symlinkSync, realpathSync, readFileSync, writeFileSync, mkdirSync, existsSync, statSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeUiLauncher } from '../lib/ui-launcher.mjs';
 import { writeCompanionDefaults, writeCompanionChecks } from '../lib/state.mjs';
 import { hookAnswer, wakeNotice, toolName } from '../bridge-server/delivery.mjs';
 import { decodeTool } from './tool-call.mjs';
+import { listCompanionIds } from '../lib/companion-registry.mjs';
 import { HOSTS } from '../lib/hosts/index.mjs';
 import { setupController, diskSnapshot, deferred } from './controller/helpers.mjs';
 import { tools, dispatch, createBridgeController, recoverController } from '../bridge-server/tools.mjs';
@@ -56,7 +58,7 @@ const scenarios = {
     const sent = await h.send();
     assert.match(sent.thread, /^th-[a-f0-9]{10}$/);
     assert.deepEqual(sent, { ok: true, status: 'still_running', thread: sent.thread, job_id: sent.job_id,
-      companion: 'claude', selected_model: null, selected_effort: null, effective_model: 'effective-model',
+      companion: 'claude', default_saved: 'claude', selected_model: null, selected_effort: null, effective_model: 'effective-model',
       effective_effort: null, permission_mode: 'bypassPermissions', delivery: { wake: null, reason: 'missing_socket', fallback: 'mcp__plugin_agent-companion_agent-bridge__companion_wait' } });
     assert.deepEqual(h.adapters[0].calls.filter(([name]) => name === 'deliver').map(([, input]) => input.text), [task]);
   },
@@ -230,7 +232,8 @@ const scenarios = {
     const h = fixture();
     const sent = await h.send({ model: 'a', effort: 'low' });
     const follow = args => h.call('send', { thread: sent.thread, task, ...args });
-    assert.deepEqual(await follow({}), sent);
+    const { default_saved, ...reattached } = sent;
+    assert.deepEqual(await follow({}), reattached);
     for (const change of [{ model: 'b' }, { effort: 'max', task: 'different' }]) assert.equal((await follow(change)).code, 'thread_busy');
     for (const mode of [undefined, 'steer', 'queue', 'interrupt']) {
       const text = 'exact new text\n' + mode;
@@ -387,6 +390,76 @@ const scenarios = {
   },
 };
 for (const [name, scenario] of Object.entries(scenarios)) test(name, scenario);
+
+test('first accepted named send saves only its companion once across bridges', async () => {
+  const h = fixture();
+  const file = join(h.dir, 'settings.json');
+  const first = await h.send({ model: 'a', effort: 'low' });
+  assert.equal(first.default_saved, 'claude');
+  assert.deepEqual(JSON.parse(readFileSync(file)), { companion: 'claude' });
+  const before = statSync(file);
+  const other = fixture({ dir: h.dir, companion: 'codex' });
+  const second = await other.send({ companion: 'codex' });
+  assert.equal(second.status, 'still_running');
+  assert.ok(!Object.hasOwn(second, 'default_saved'));
+  assert.equal(statSync(file).ino, before.ino);
+  const unnamed = await h.call('send', { cwd: h.dir, task });
+  assert.equal(unnamed.companion, 'claude');
+  assert.ok(!Object.hasOwn(unnamed, 'default_saved'));
+  assert.equal(statSync(file).ino, before.ino);
+});
+
+test('environment default suppresses saving even when a send names another companion', async () => {
+  const h = fixture({ env: { AGENT_COMPANION_DEFAULT_COMPANION: 'codex' } });
+  const sent = await h.send();
+  assert.equal(sent.status, 'still_running');
+  assert.ok(!Object.hasOwn(sent, 'default_saved'));
+  assert.ok(!existsSync(join(h.dir, 'settings.json')));
+});
+
+test('a routing refusal and a failed start leave the default unset', async () => {
+  const h = fixture({ startCrash: true });
+  for (const [args, status] of [[{ companion: 'absent' }, 'COMPANION_UNSUPPORTED'], [{}, 'failed']]) {
+    const sent = await h.send(args);
+    assert.equal(sent.status, status);
+    assert.ok(!sent.ok && !Object.hasOwn(sent, 'default_saved'));
+    assert.ok(!existsSync(join(h.dir, 'settings.json')));
+  }
+});
+
+test('a named follow-up with no default leaves it unset', async () => {
+  const h = fixture({ env: { AGENT_COMPANION_DEFAULT_COMPANION: 'claude' } });
+  const first = await h.send();
+  await h.finish(first.job_id);
+  delete h.controller.env.AGENT_COMPANION_DEFAULT_COMPANION;
+  const follow = await h.send({ thread: first.thread });
+  assert.equal(follow.status, 'still_running');
+  assert.ok(!Object.hasOwn(follow, 'default_saved'));
+  assert.ok(!existsSync(join(h.dir, 'settings.json')));
+});
+
+test('a completed-at-return send reports the first default alongside the answer', async () => {
+  const h = fixture();
+  const send = h.controller.send.bind(h.controller);
+  h.controller.send = async args => h.finish((await send(args)).jobId);
+  const sent = await h.send();
+  assert.equal(sent.status, 'completed');
+  assert.equal(sent.content, 'answer');
+  assert.equal(sent.default_saved, 'claude');
+  assert.deepEqual(JSON.parse(readFileSync(join(h.dir, 'settings.json'))), { companion: 'claude' });
+});
+
+test('a settings write failure warns and preserves the accepted send', async t => {
+  const h = fixture();
+  const file = join(h.dir, 'settings.json');
+  writeFileSync(file, '{bad');
+  const warn = t.mock.method(console, 'warn', () => {});
+  const sent = await h.send({ model: 'a', effort: 'low' });
+  assert.equal(sent.status, 'still_running');
+  assert.ok(!Object.hasOwn(sent, 'default_saved'));
+  assert.ok(warn.mock.calls.some(call => /could not save default companion/i.test(call.arguments.join(' '))));
+  assert.equal(readFileSync(file, 'utf8'), '{bad');
+});
 
 test('read pages stay anchored as the cursor advances, and never claim delivery', async () => {
   const h = fixture();
@@ -691,4 +764,73 @@ test('identity, routing and history refusals tell the lead how to recover', asyn
     assert.deepEqual(diagnostics.diagnostics.companions.claude, { ready: false, blockers: [{ code: 'auth', message: 'Sign-in required' }], nextSteps: ['Sign in again'] });
     assert.ok(!JSON.stringify(diagnostics).includes('unprojected'));
   } finally { writeCompanionChecks({}); }
+});
+
+test('bridge catalog, diagnostics and recovery ignore a missing CLI check once the executable resolves', async t => {
+  const h = fixture();
+  const bin = join(h.dir, 'claude');
+  h.controller.env.PATH = h.dir;
+  h.controller.providers.claude.ready = false;
+  const checks = Object.fromEntries(listCompanionIds().map(id => [id, { ready: true }]));
+  checks.claude = { ready: false, installed: false, checkedAt: 'cached', blockers: [{ message: 'Missing CLI' }] };
+  writeCompanionChecks(checks);
+  t.after(() => writeCompanionChecks({}));
+
+  const before = await h.call('catalog');
+  assert.equal(before.readiness_check, undefined);
+  assert.equal(before.companions.find(c => c.id === 'claude').readiness.summary, 'Missing CLI');
+  writeFileSync(bin, '', { mode: 0o700 });
+  const after = await h.call('catalog');
+  assert.deepEqual(after.companions.find(c => c.id === 'claude').readiness,
+    { ready: null, summary: 'not checked', checked_at: null, verified: false, verified_at: null });
+  assert.match(after.readiness_check, /doctor to refresh readiness checks/);
+  assert.equal((await h.call('status', { diagnostics: true })).diagnostics.companions.claude, undefined);
+  const refusal = await h.send();
+  assert.equal(refusal.code, 'CAPABILITY_UNAVAILABLE');
+  assert.doesNotMatch(refusal.error, /Missing CLI/);
+  rmSync(bin);
+  assert.deepEqual((await h.call('catalog')).companions, before.companions);
+});
+
+for (const installed of [false, true]) {
+  test('send readiness messages and refresh hints, launcher installed=' + installed, async t => {
+    const h = fixture();
+    const root = join(import.meta.dirname, '..'), bin = join(h.dir, '.local/bin');
+    Object.assign(h.controller.env, { HOME: h.dir, PATH: bin });
+    if (installed) writeUiLauncher(bin, root);
+    const cli = installed ? 'agent-companion' : 'bash "' + join(root, 'hooks/launch-ui.sh') + '"';
+    const refresh = 'Run ' + cli + ' doctor to refresh readiness checks.';
+    t.after(() => writeCompanionChecks({}));
+    for (const [checks, ready, summary] of [
+      [{}, [], 'No saved readiness checks. ' + refresh],
+      [{ claude: { ready: false } }, [], 'None were ready at the last check.'],
+      [{ codex: { ready: true }, claude: { ready: false }, copilot: { ready: true } }, ['codex', 'copilot'], 'Ready at the last check: codex, copilot.'],
+    ]) {
+      writeCompanionChecks(checks);
+      assert.deepEqual(await h.call('send', { task, cwd: h.dir }), {
+        ok: false, action: 'send', status: 'COMPANION_UNCONFIGURED', code: 'COMPANION_UNCONFIGURED',
+        ready_companions: ready, error: 'No default companion is configured. ' + summary
+          + ' Naming a companion in the send saves it as the default. Or run ' + cli + ' setup.',
+      });
+    }
+    assert.equal((await h.call('catalog')).readiness_check, refresh);
+    assert.equal((await h.call('status', { diagnostics: true })).diagnostics.readiness_check, refresh);
+    h.controller.providers.claude.ready = false;
+    assert.ok((await h.send()).error.endsWith(refresh));
+  });
+}
+
+test('catalog sign-in wording follows authentication and finished jobs', async t => {
+  const h = fixture();
+  t.after(() => writeCompanionChecks({}));
+  const at = '2026-12-01T12:00:00.000Z';
+  for (const [authenticated, verifiedAt, expected] of [
+    ['unknown', null, 'installed at last check, sign-in not checked'],
+    ['unknown', at, 'ready at last check — verified ' + at],
+    [true, null, 'ready at last check — not verified'],
+  ]) {
+    writeCompanionChecks({ grok: { ready: true, authenticated, verifiedAt } });
+    const entry = (await h.call('catalog')).companions.find(c => c.id === 'grok');
+    assert.equal(entry.readiness.summary, expected);
+  }
 });
