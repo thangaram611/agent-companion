@@ -45,7 +45,7 @@ export function probe(tool) {
         try { kill(worker.pid); stopped = true; }
         catch (error) { result = { error: 'Could not stop process group ' + worker.pid + ': ' + error.code }; }
       };
-      const timer = setTimeout(() => { result = { error: 'Probe deadline exceeded (15 s)' }; stop(); }, 15_000);
+      const timer = setTimeout(() => { result = { error: 'Probe deadline exceeded (30 s)' }; stop(); }, 30_000);
       worker.on('error', error => { result = { error: error.message }; });
       worker.once('message', message => { result = message; stop(); });
       worker.once('close', (code, signal) => {

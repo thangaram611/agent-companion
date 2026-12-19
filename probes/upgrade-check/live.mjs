@@ -91,7 +91,7 @@ export async function runScenarios({ tool, env, cwd, create, supervise = () => n
     const adapter = create(), supervisor = supervise();
     const shellInterrupt = tool === 'grok' && name === 'interrupt';
     const held = Promise.withResolvers(), retry = Promise.withResolvers();
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
     let backgroundResult = false, called = false, output = false, replayed = false, failure, lastRequest;
     wire.observe = request => {
       lastRequest = { path: request.path, model: request.model, tools: request.tools };

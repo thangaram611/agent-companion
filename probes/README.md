@@ -15,6 +15,7 @@ all companion homes, workspaces and bridge state in its own temporary directory.
 After any CLI upgrade run `node probes/upgrade-check/run.mjs`. The six probes
 run in parallel in throwaway homes. Each row shows the tool, pinned version,
 installed version, verdict and elapsed milliseconds. A version bump alone passes.
+A probe without a verdict after 30 seconds fails.
 Antigravity is partial because signed-out ACP exposes only initialization.
 Copilot opens a session using offline BYOK. Grok opens one with a custom loopback model in a disposable config. Its pin records the launch arguments, capabilities, auth methods and session options. Model ids depend on the config. OpenCode starts a private
 server on an ephemeral port and reads its fresh database; its operations and
@@ -38,7 +39,7 @@ node probes/upgrade-check/run.mjs --live codex
 
 The default order is Claude, Codex, Copilot, OpenCode and Grok. Positional names select
 a subset. Each row gives the tool, scenario, pass/fail and elapsed milliseconds,
-including cleanup. Any failure exits nonzero.
+including cleanup. A scenario has 30 seconds. Any failure exits nonzero.
 
 | Scenario | Required evidence |
 |---|---|
