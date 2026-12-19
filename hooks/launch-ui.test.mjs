@@ -147,12 +147,12 @@ function setupFixture(t, ready, plugins = {}) {
     const bin = path.join(f.dir, id);
     bins[binaryEnv] = bin;
     if (ready.includes(id)) writeFileSync(bin, `#!/bin/sh
-if [ "$*" = "plugin list --json" ]; then
-  echo '${id}' >> "$HOME/lists"
-  echo '${JSON.stringify(plugins[id] ?? (id === 'codex' ? { installed: [] } : []))}'
-else
-  echo fixture
-fi
+case "$*" in
+  "plugin list --json"*)
+    echo '${id}' >> "$HOME/lists"
+    echo '${JSON.stringify(plugins[id] ?? (id === 'codex' ? { installed: [] } : []))}' ;;
+  *) echo fixture ;;
+esac
 `, { mode: 0o700 });
   }
   const config = path.join(f.dir, 'config');
