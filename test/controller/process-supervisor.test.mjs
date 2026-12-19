@@ -83,7 +83,8 @@ test('a failed ps says whether it timed out or exited, with its first stderr lin
   t.after(() => { process.env.PATH = path; });
   process.env.PATH = `${dir}:${path}`;
   writeFileSync(join(dir, 'ps'), '#!/bin/sh\necho "ps: sysctl: Operation not permitted" >&2\nexit 1\n', { mode: 0o755 });
-  await assert.rejects(readProcessTable(), { message: 'ps failed (exit 1): ps: sysctl: Operation not permitted' });
+  // No deadline for the exit case: a loaded machine can take over a second to run the fake.
+  await assert.rejects(readProcessTable(new ManualClock()), { message: 'ps failed (exit 1): ps: sysctl: Operation not permitted' });
   writeFileSync(join(dir, 'ps'), '#!/bin/sh\nexec sleep 5\n', { mode: 0o755 });
   await assert.rejects(readProcessTable(), { message: 'ps timed out after 1000 ms' });
 });

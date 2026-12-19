@@ -5,6 +5,7 @@ import { appendFileSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
+import { once } from 'node:events';
 import { SANDBOX_HOME } from '../../test/sandbox-home.mjs';
 import { fakeCodexBin } from '../../test/fake-codex-app-server.mjs';
 import { note, driftNote, threadItem } from '../../test/codex-wire-frames.mjs';
@@ -95,11 +96,15 @@ if (process.argv[2] === 'app-server') {
         const msg = JSON.parse(line), waiter = pending.get(msg.id);
         if (waiter) { pending.delete(msg.id); msg.error ? waiter.reject(new Error(msg.error.message)) : waiter.resolve(msg.result); }
       });
-      controls.push((method, params = {}) => new Promise((resolve, reject) => {
+      // A job that failed, such as a start slower than the controller's deadline
+      // on a loaded machine, has already stopped the fake. Nothing answers then.
+      const gone = once(child, 'exit').then(() => { throw new Error('fake codex app-server exited'); });
+      gone.catch(() => {});
+      controls.push((method, params = {}) => Promise.race([gone, new Promise((resolve, reject) => {
         const id = 'test-' + (++serial);
         pending.set(id, { resolve, reject });
         child.stdin.write(JSON.stringify({ id, method, params }) + '\n');
-      }));
+      })]));
       return child;
     };
     supervisor.reported = [];
@@ -291,6 +296,13 @@ test('a census that fails while recording a reported command pid keeps the job r
   await h.emit(terminal());
   const result = await h.wait(sent.jobId);
   assert.equal(result.outcome, 'completed');
+});
+
+test('a control request to an exited fake rejects, so a job that failed to start cannot stall a test', async (t) => {
+  const h = setup(t); const sent = await h.send();
+  await h.emit(terminal());
+  await h.wait(sent.jobId);
+  await assert.rejects(h.emit(terminal()), { message: 'fake codex app-server exited' });
 });
 
 test('interrupt accepts no-active-turn but propagates an active-turn mismatch', async (t) => {
