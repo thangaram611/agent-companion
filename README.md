@@ -138,7 +138,7 @@ If you asked for tests, check the commands and exit codes. Ask the lead to cance
 | GitHub Copilot CLI | `copilot --acp` | `session/load` with history replay | Queue, interrupt | Inherit or select an advertised session model | Native session under `$COPILOT_HOME` |
 | Codex CLI | `codex app-server` | `thread/resume` | Steer, queue, interrupt | Inherit or explicit override | Native thread and rollouts |
 | Google Antigravity | `agy acp` over stdio | `session/load` with history replay | Steer, queue, interrupt | Session model and thought level after new/load | Native SQLite history |
-| Grok Build | `grok agent --always-approve stdio` (ACP) | `session/load` replays history | Queue, interrupt | Session model and thought level after new/load | Native `updates.jsonl` |
+| Grok Build | `grok agent --always-approve stdio` (ACP) | `session/load` replays history | Queue, interrupt | Session model and thought level after new/load | Native `session.sqlite` |
 | Claude Code | `claude -p` | `--resume` saved session | Steer, queue, interrupt | Inherit or explicit override | Native transcripts |
 
 **OpenCode.** Run `opencode` and use `/connect` to choose a provider. OpenCode 2.x

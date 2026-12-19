@@ -275,7 +275,7 @@ a live provider run.
 | `bridge-client.mjs` | Shared stdio MCP client, owner attribution, bounded waits and durable-record reader; no standalone probe. |
 
 The probes use the selected host's state home, or `AGENT_COMPANION_HOME` when
-set. The Grok smoke keeps its bridge state and workspace in one temporary folder and removes it after close; Grok's own session files for that folder stay under `~/.grok/sessions`. Other smoke workspaces remain available for inspection.
+set. The Grok smoke keeps its bridge state and workspace in one temporary folder and removes it after close; Grok keeps its session databases under `~/.grok/agent-host/sessions/`. Other smoke workspaces remain available for inspection.
 
 The Claude probe refreshes parsed auth-status readiness and skips model work if
 Claude is not ready or login is unverified. Use an isolated `AGENT_COMPANION_HOME`

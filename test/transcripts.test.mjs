@@ -682,81 +682,149 @@ test('opencode: 2.4.0 synthetic shell output updates the running command across 
   assert.equal(readTranscript(loc).counts.unrecognized, 1);
 });
 
-test('Grok locates a resumed session and projects timed command, wake and unknown rows', async t => {
-  const home = temp(t), env = { HOME: home, GROK_HOME: join(home, 'custom') };
-  const folder = join(env.GROK_HOME, 'sessions', encodeURIComponent('/work/example'), 'saved');
-  mkdirSync(folder, { recursive: true });
-  const path = join(folder, 'updates.jsonl');
-  let us = 1796209037000000;
-  function row(method, update) {
-    us += 10000;
-    return { timestamp: Math.floor(us / 1e6), timestamp_us: us, method, params: { sessionId: 'saved', update, _meta: {} } };
-  }
-  const text = (sessionUpdate, text) => row('session/update', { sessionUpdate, content: { type: 'text', text } });
-  const tool = (sessionUpdate, toolCallId, fields) => row('session/update', { sessionUpdate, toolCallId, ...fields });
-  const event = (sessionUpdate, fields) => row('_x.ai/session/update', { sessionUpdate, ...fields });
-  const rows = [
-    text('user_message_chunk', 'old turn'), text('user_message_chunk', 'new turn'),
-    // Measured 2026-12-02 on a free grok.com login: a rate-limited model call is saved as one row, then the turn carries on.
-    event('retry_state', { type: 'retrying', attempt: 1, max_retries: 15, reason: 'API error (status 429 Too Many Requests): slow down', error_type: 'rate_limited' }),
-    text('agent_thought_chunk', 'plan the read'), // Measured on grok-4.7: thinking is saved as its own rows.
-    tool('tool_call', 'a', { title: 'run_terminal_command', rawInput: { command: 'echo ok', description: 'fixture' } }),
-    tool('tool_call_update', 'a', { status: 'completed', rawOutput: { type: 'Bash', output: [111, 107, 10], exit_code: 0 } }),
-    tool('tool_call', 'b', { title: 'ask_user_question', rawInput: { questions: [] } }),
-    tool('tool_call_update', 'b', { status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'Method not found' } }] }),
-    tool('tool_call', 'c', { title: 'run_terminal_command', rawInput: { command: 'sleep 2' } }),
-    event('task_backgrounded', { tool_call_id: 'c', task_id: 'task', command: 'sleep 2', cwd: '/work/example' }),
-    tool('tool_call_update', 'c', { status: 'completed', rawOutput: { type: 'BackgroundTaskStarted', task_id: 'task', status: 'running' } }),
-    event('background_tasks', { tasks: [{ task_id: 'task', status: 'running', command: 'sleep 2', kind: 'bash' }] }),
-    text('agent_message_chunk', 'interim'), event('turn_completed', { prompt_id: 'prompt', stop_reason: 'end_turn' }),
-    event('task_completed', { task_snapshot: { task_id: 'task', completed: true, exit_code: 0, output: 'done' }, will_wake: true }),
-    event('subagent_spawned', { subagent_id: 'sub', description: 'review' }),
-    event('subagent_finished', { subagent_id: 'sub', status: 'completed', output: 'reviewed', will_wake: true }),
-    // Measured on 1.0.98: Grok saves its own wake prompt as a user chunk marked synthetic.
-    row('session/update', { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '<system-reminder>task finished</system-reminder>' },
-      _meta: { syntheticPrompt: true, hideFromScrollback: true } }),
-    event('scheduled_task_created', { task_id: 'loop', prompt: 'check', human_schedule: 'every 1 minute' }),
-    text('agent_message_chunk', 'wake'), event('turn_completed', { prompt_id: 'task-completed-task', stop_reason: 'end_turn' }),
-  ];
-  writeFileSync(path, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
-  const { locateTranscript, readTranscript } = await api();
-  const locator = locateTranscript({ companion: 'grok', historyId: 'saved', env });
-  assert.equal(locator?.path, path);
-  const { items, format } = readTranscript(locator);
-  assert.equal(format.recognized, true, format.detail);
-  const { selectTurnItems } = await import('../lib/work-summary.mjs');
-  const current = selectTurnItems(items, { companion: 'grok', startedAt: rows[1].timestamp_us / 1000 });
-  assert.deepEqual(current.filter(i => i.kind === 'user').map(i => i.text), ['new turn']);
-  assert.deepEqual(current.filter(i => i.kind === 'preamble').map(i => i.text), ['<system-reminder>task finished</system-reminder>']);
-  assert.deepEqual(current.filter(i => i.kind === 'reasoning').map(i => i.text), ['plan the read']);
-  assert.deepEqual(current.filter(i => i.kind === 'error').map(i => [i.error.type, i.error.message, Boolean(i.terminal)]),
-    [['rate_limited', 'API error (status 429 Too Many Requests): slow down', false]]);
-  assert.deepEqual(current.filter(i => i.kind === 'assistant').map(i => i.text), ['interim', 'wake']);
-  assert.deepEqual(current.filter(i => i.kind === 'command').map(i => [i.command, i.status, i.exitCode, i.output]),
-    [['echo ok', 'completed', 0, 'ok\n'], ['sleep 2', 'completed', 0, 'done']]);
-  assert.deepEqual(current.filter(i => i.kind === 'tool').map(i => [i.status, i.output]), [['failed', 'Method not found'], ['completed', 'reviewed']]);
-  assert.equal(current.filter(i => i.kind === 'turn_end').length, 2);
-  appendFileSync(path, JSON.stringify(event('future_event', {})) + '\n');
-  assert.equal(readTranscript(locator).counts.unrecognized, 1);
-  appendFileSync(path, JSON.stringify(event('retry_state', { type: 'unmeasured' })) + '\n');
-  assert.equal(readTranscript(locator).counts.unrecognized, 2, 'only the measured retry state is recognized');
+// Grok Build 2.0.25, recorded 2026-12-19 with a scripted model.
+function grokFixture(t, name) {
+  const sessionId = { session: '073d115b-e991-4b48-8345-1d239fe2f15b', background: 'c13ce7e3-7aad-4a37-b539-78e53cc76c5a',
+    running: '7727d4f7-e11f-4ef2-b9b7-17a54a4de946', cancelled: 'beed0631-c87d-4ecc-a26a-dca93e9a8e65' }[name];
+  const env = { GROK_HOME: join(temp(t), 'custom') };
+  const path = join(env.GROK_HOME, 'agent-host', 'sessions', sessionId, 'session.sqlite');
+  mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec(readFileSync(new URL(`grok/${name}.sql`, root), 'utf8'));
+  db.close();
+  return { env, locator: { companion: 'grok', kind: 'sqlite', path, sessionId } };
+}
+
+test('Grok locates the agent-host SQLite session in GROK_HOME', async t => {
+  const { locateTranscript } = await api();
+  const { env, locator } = grokFixture(t, 'session');
+  const locate = historyId => locateTranscript({ companion: 'grok', historyId, env });
+  assert.deepEqual(locate(locator.sessionId), locator);
+  assert.equal(locate('../sessions/' + locator.sessionId), null);
 });
 
-test('Grok follow keeps prior command snapshots stable and emits native turn usage', async t => {
-  const path = join(temp(t), 'updates.jsonl');
-  const write = (method, update) => appendFileSync(path, JSON.stringify({ timestamp: 1796209037, timestamp_us: 1796209037123456,
-    method, params: { sessionId: 'saved', update, _meta: {} } }) + '\n');
-  write('session/update', { sessionUpdate: 'tool_call', toolCallId: 'one', title: 'run_terminal_command', rawInput: { command: 'pwd' } });
-  const follow = (await api()).followTranscript({ path, sessionId: 'saved', companion: 'grok', kind: 'jsonl' });
-  const [started] = follow.read().items;
-  write('session/update', { sessionUpdate: 'tool_call_update', toolCallId: 'one', status: 'completed',
-    rawOutput: { type: 'Bash', exit_code: 0, output: [47, 10] } });
-  write('_x.ai/session/update', { sessionUpdate: 'turn_completed', prompt_id: 'one', stop_reason: 'end_turn',
-    usage: { inputTokens: 22, outputTokens: 14, reasoningTokens: 2, cachedReadTokens: 4, cacheCreationTokens: 1, totalTokens: 36 } });
-  const result = follow.read().items;
-  assert.equal(started.status, 'running');
-  assert.equal(result[0].id, started.id);
-  assert.equal(result[0].status, 'completed');
-  assert.deepEqual(result.find(i => i.kind === 'usage')?.usage, { source: 'grok-transcript', input_tokens: 22,
-    output_tokens: 14, reasoning_output_tokens: 2, cached_input_tokens: 4, cache_write_input_tokens: 1, total_tokens: 36 });
+test('Grok reads timed steps, edits and usage across a follow-up and a cold load', async t => {
+  const { readTranscript } = await api();
+  const { locator } = grokFixture(t, 'session');
+  const { format, counts, items, cursor } = readTranscript(locator);
+  assert.equal(format.recognized, true, format.detail);
+  assert.match(format.version, /session\.sqlite.*1/);
+  assert.equal(counts.unrecognized, 0);
+  const turns = ['5dc70e2a-0b37-4328-af0f-3c2e390c3e08', 'bb366c2e-454c-4b22-a830-90a48fe4472f', '3395e3e2-b47c-4e30-bb80-750886ccade1'];
+  const by = kind => items.filter(i => i.kind === kind);
+  assert.deepEqual(by('user').map(i => [i.text, Date.parse(i.at)]), [
+    ['PARENT-FIXTURE run the fixture.', 1797664797248], ['Second question in the same process.', 1797664797930],
+    ['Third question after a cold load.', 1797664799311]]);
+  assert.deepEqual(by('assistant').map(i => i.text), ['fixture-done', 'follow-answer', 'follow-answer']);
+  assert.deepEqual(by('reasoning').map(i => i.text), ['fixture-thought']);
+  const cwd = '/private/tmp/grok-fixture/work';
+  assert.deepEqual(by('command').map(i => [i.command, i.status, i.exitCode, i.output, i.cwd]), [
+    ['echo fixture-ok', 'completed', 0, 'fixture-ok\n', cwd], ['echo oops >&2; exit 3', 'failed', 3, 'oops\n', cwd]]);
+  assert.deepEqual(by('edit').map(i => [i.name, i.paths]), [
+    ['Write', [{ path: 'note.txt', change: 'add' }]], ['StrReplace', [{ path: 'note.txt', change: 'update' }]],
+    ['Delete', [{ path: 'note.txt', change: 'delete' }]]]);
+  assert.deepEqual(by('tool').map(i => [i.name, i.input, i.status, i.output]), [['Read', { path: 'note.txt' }, 'completed', '1→one\nthree\n']]);
+  assert.deepEqual(by('turn_end').map(i => [i.turnId, i.status]), turns.map(id => [id, 'completed']));
+  assert.deepEqual(by('usage').map(i => [i.turnId, i.scope, i.usage.input_tokens, i.usage.output_tokens]), [
+    [turns[0], 'turn', 77, 49], [turns[1], 'turn', 11, 7], [turns[2], 'turn', 11, 7]]);
+  assert.deepEqual(by('usage')[0].usage, { source: 'grok-transcript', model: 'fixture', input_tokens: 77, output_tokens: 49,
+    total_tokens: 126, cached_input_tokens: null, cache_write_input_tokens: null, reasoning_output_tokens: null });
+  assert.deepEqual(items.map(i => i.turnId), turns.flatMap((id, i) => Array(i ? 4 : 11).fill(id)));
+  assert.deepEqual(items.slice(0, 11).map(i => Date.parse(i.at)), [1797664797248, 1797664797302, 1797664797670, 1797664797740,
+    1797664797810, 1797664797844, 1797664797861, 1797664797889, 1797664797889, 1797664797894, 1797664797894]);
+  const { selectTurnItems } = await import('../lib/work-summary.mjs');
+  assert.deepEqual(selectTurnItems(items, { companion: 'grok', startedAt: 1797664797930 }), items.slice(11));
+  assert.deepEqual(readTranscript(locator, { after: cursor }).items, []);
+});
+
+test('Grok joins background exits and child answers to their calls and keeps wake prompts as preambles', async t => {
+  const { readTranscript } = await api();
+  const { items, format } = readTranscript(grokFixture(t, 'background').locator);
+  assert.equal(format.recognized, true, format.detail);
+  assert.equal(items.filter(i => i.kind === 'user').length, 1);
+  assert.deepEqual(items.filter(i => i.kind === 'preamble').map(i => i.text.split('\n')[0]),
+    ['<system_notification>', '<system_notification>', '<system-reminder>']);
+  assert.deepEqual(items.filter(i => i.kind === 'assistant').map(i => i.text), ['interim-answer', 'fixture-done', 'fixture-done', 'fixture-done']);
+  assert.deepEqual(items.filter(i => i.kind === 'usage').map(i => [i.usage.input_tokens, i.usage.output_tokens]), [[33, 21]]);
+  assert.deepEqual(items.filter(i => i.kind === 'command').map(i => [i.command, i.status, i.exitCode, Date.parse(i.at)]),
+    [['sleep 1; echo fixture-ok; sleep 1; exit 3', 'failed', 3, 1797664843242]]);
+  assert.deepEqual(items.filter(i => i.kind === 'tool').map(i => [i.name, i.status, i.output, Date.parse(i.at)]),
+    [['Task', 'completed', 'child-done', 1797664843194]]);
+});
+
+test('Grok shows finished steps once and the pending command before turn end', async t => {
+  const { locator } = grokFixture(t, 'running');
+  const { items, format } = (await api()).readTranscript(locator);
+  assert.equal(format.recognized, true, format.detail);
+  assert.deepEqual(items.map(i => i.kind), ['user', 'command', 'assistant', 'command']);
+  assert.ok(items.every(i => i.turnId === 'b25e1999-ef59-462c-8f77-84f3ecd33a80'));
+  const [, done, text, pending] = items;
+  assert.deepEqual([done.command, done.status, text.text], ['echo fixture-ok', 'completed', 'between-steps']);
+  assert.equal(pending.id, `grok:${locator.sessionId}:call:call_08551146-deb2-4279-94ea-c13e2eae7ea8`);
+  assert.deepEqual([pending.command, pending.status, pending.exitCode, Date.parse(pending.at)], ['sleep 6', 'running', null, 1797664887355]);
+});
+
+test('Grok reports a spawn error and cancelled turn without inventing an exit code', async t => {
+  const { items, format } = (await api()).readTranscript(grokFixture(t, 'cancelled').locator);
+  assert.equal(format.recognized, true, format.detail);
+  const [, command, usage, end] = items;
+  assert.deepEqual([command.command, command.status, command.exitCode, command.output], ['sleep 15', 'failed', null, '']);
+  assert.deepEqual([usage.usage.input_tokens, usage.usage.output_tokens], [11, 7]);
+  assert.deepEqual([end.kind, end.status, end.reason, Date.parse(end.at)], ['turn_end', 'failed', 'cancelled', 1797664933304]);
+});
+
+test('Grok follow ignores monitor progress and re-emits only the two calls when their tasks finish', async t => {
+  const { locator } = grokFixture(t, 'background');
+  const db = new DatabaseSync(locator.path);
+  t.after(() => db.close());
+  const events = db.prepare("DELETE FROM cursorDiskKV WHERE key GLOB 'backgroundReplay:event:*[23]' RETURNING *").all();
+  const follower = (await api()).followTranscript(locator);
+  const pending = follower.read().items.filter(i => i.kind === 'command' || i.kind === 'tool');
+  assert.deepEqual(pending.map(i => [i.name, i.status]), [['Task', 'running'], ['Shell', 'running']]);
+  assert.equal(pending[1].exitCode, null);
+  assert.deepEqual(follower.read().items, []);
+  for (const { key, value } of events) db.prepare('INSERT INTO cursorDiskKV VALUES(?, ?)').run(key, value);
+  const done = follower.read().items;
+  assert.deepEqual(done.map(i => i.id), pending.map(i => i.id));
+  assert.deepEqual(done.map(i => i.status), ['completed', 'failed']);
+  assert.equal(done[1].exitCode, 3);
+  assert.equal(pending[1].status, 'running');
+});
+
+test('Grok reports an unknown step and refuses an unfamiliar manifest version', async t => {
+  const { locator } = grokFixture(t, 'session');
+  const { readTranscript } = await api();
+  const db = new DatabaseSync(locator.path);
+  t.after(() => db.close());
+  // Replace just the thinking step with an unknown length-delimited field.
+  db.exec("UPDATE cursorDiskKV SET value=X'2200' WHERE substr(value,1,1)=X'1A' AND instr(value,CAST('fixture-thought' AS BLOB))");
+  const changed = readTranscript(locator);
+  assert.equal(changed.counts.unrecognized, 1);
+  assert.equal(changed.items.filter(i => i.kind === 'turn_end').length, 3);
+  db.exec("UPDATE ItemTable SET value=json_set(value,'$.manifestVersion',2) WHERE key='agentHost:sessionManifest'");
+  const future = readTranscript(locator);
+  assert.equal(future.format.recognized, false);
+  assert.deepEqual(future.items.map(i => i.kind), ['unrecognized']);
+});
+
+test('Grok reports an unfamiliar turn status and keeps the end time and usage', async t => {
+  const { locator } = grokFixture(t, 'cancelled');
+  const db = new DatabaseSync(locator.path);
+  t.after(() => db.close());
+  const { field } = await import('../lib/transcripts/protobuf.mjs');
+  const manifest = JSON.parse(db.prepare("SELECT value FROM ItemTable WHERE key='agentHost:sessionManifest'").get().value);
+  const blob = db.prepare('SELECT * FROM cursorDiskKV WHERE key=?');
+  const root = blob.get('agentKv:blob:' + manifest.latestRootBlobIdHex);
+  const { key, value } = blob.get('agentKv:blob:' + field(root.value, 8).toString('hex'));
+  const endMessage = field(value, 1, 17);
+  const offset = Buffer.from(value).indexOf(endMessage);
+  // Status 4 is the single byte immediately after field 2's tag.
+  value[offset + endMessage.indexOf(Buffer.from([0x10, 4])) + 1] = 9;
+  const save = db.prepare('UPDATE cursorDiskKV SET value=? WHERE key=?');
+  save.run(value, key);
+  const { items, counts } = (await api()).readTranscript(locator);
+  assert.equal(counts.unrecognized, 1);
+  assert.ok(items.some(i => i.kind === 'usage'));
+  const end = items.find(i => i.kind === 'turn_end');
+  assert.deepEqual([end.status, Date.parse(end.at)], [null, 1797664933304]);
 });

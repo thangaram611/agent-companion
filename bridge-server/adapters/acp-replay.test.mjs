@@ -370,7 +370,7 @@ test('Grok capture removes host and agent identities and encoded cwd paths', () 
   const scrub = createScrubber({ paths: [[cwd, '/fixture/cwd'], ['/private/tmp/disposable/home', '/fixture/home']] });
   const result = scrub({ dir: 'agent', frame: { id: 1, result: { _meta: { hostname: 'private-host',
     agentId: 'agent-private', agentInstanceId: 'instance-private', currentWorkingDirectory: cwd } } } });
-  const row = scrub({ dir: 'agent', frame: { params: { update: { output_file: '/private/tmp/disposable/home/.grok/sessions/' +
+  const row = scrub({ dir: 'agent', frame: { params: { update: { output_file: '/private/tmp/disposable/home/.grok/agent-host/projects/' +
     encodeURIComponent(cwd) + '/saved/output', current_dir: cwd.slice('/private'.length), workflowPath: '/Users/private-operator/workflows/default.md' } } } });
   assert.doesNotMatch(JSON.stringify([result, row]), /private-host|agent-private|instance-private|disposable|private-operator/);
 });

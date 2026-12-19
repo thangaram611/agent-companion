@@ -321,7 +321,7 @@ Each job owns a new process, including the HTTP and ACP providers.
 | OpenCode 2.x only | Private `opencode serve` on loopback | Saved session id | Steer, queue, interrupt | `provider/model`, optional variant; resolved model verified | Vendor-persisted session |
 | GitHub Copilot CLI | `copilot --acp` | `session/load` with history replay | Queue, interrupt | Inherit or select an advertised session model | Native session under `$COPILOT_HOME` |
 | Google Antigravity | `agy acp` over stdio | `session/load` with history replay | Steer (default), queue, interrupt | `model` and `thought_level` after new and load | SQLite under `~/.gemini/antigravity-cli/conversations/` |
-| Grok Build | `grok agent --always-approve stdio` | `session/load` with history replay | Queue (default), interrupt | Session model and thought level | Native `updates.jsonl` |
+| Grok Build | `grok agent --always-approve stdio` | `session/load` with history replay | Queue (default), interrupt | Session model and thought level | Native `session.sqlite` |
 | Claude Code | `claude -p` stream-json over stdio | `--resume` saved session id | Steer, queue, interrupt | Explicit override, otherwise inherited | Native session id and transcripts |
 
 OpenCode validates the 2.x authenticated `/api` contract and runtime pid. Its
@@ -593,7 +593,7 @@ watcher does not compute a summary.
 Codex and OpenCode items are selected by native turn ID. Claude also includes joined input IDs.
 Copilot reads the whole native session transcript, so a resumed job can include earlier turns.
 Grok selects the job's time window from
-`$GROK_HOME/sessions/<encoded-cwd>/<sessionId>/updates.jsonl` (`GROK_HOME`
+`$GROK_HOME/agent-host/sessions/<sessionId>/session.sqlite` (`GROK_HOME`
 defaults to `~/.grok`). This includes parent wake answers. Grok's synthetic
 wake prompts are transcript preamble.
 
