@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-19
 
-Release metadata is `1.3.0` in the plugin manifests and the private bridge
+Release metadata is `1.3.1` in the plugin manifests and the private bridge
 package. Readiness requires the gates below on the reviewed candidate commit;
 installed versions and a matching wire fixture do not establish live transport
 qualification. Product vocabulary and supported capabilities belong in
@@ -263,6 +263,39 @@ while a required capability remains unqualified.
 Record the candidate commit, binary versions and results with the release.
 Use isolated state/runtime directories for smokes, stop probe-owned processes,
 and verify fresh CI on that exact commit before publication.
+
+## 1.3.1 record (2026-12-19)
+
+- Candidate: main at `6e92110` plus the doctor fix `372db93` and the 1.3.1
+  version commit; CI on that exact commit is required before publication.
+- The defect, found on the operator host after 1.3.0: on Codex CLI 0.179.0
+  `codex plugin list --json` without a marketplace filter asked the remote
+  catalog and had not returned after 3 minutes, with and without the host's
+  proxy. The doctor and setup waited the 120 s probe limit on it and reported
+  Codex's plugin as unknown; a doctor run took 124 s. Codex changed this
+  listing upstream the same day (openai/codex #69288) and still consults the
+  catalog for a listing without a marketplace filter.
+- The fix: the Codex listing names the `agent-companion` marketplace, and
+  every host's plugin listing has 20 seconds. On the operator host the doctor
+  then took 7 s and reported Codex's plugin installed. `--marketplace` is in
+  Codex's plugin command since at least October 2026.
+- CI's own command on the 1.3.1 version tree, locally on Node 26.15.1:
+  1,183 of 1,184 pass, with the audit at 0 vulnerabilities. The one failure
+  is the Codex contract comparison on 0.179.0, as in the 1.3.0 record.
+- Upgrade check on the candidate: the static check is unchanged from the
+  1.3.0 record and exits 1 on the four pins that release did not accept. The
+  scripted live pass is 17 scenarios green on the same installed CLIs.
+- Packaging on the 1.3.1 manifests: the Codex package validator passes and
+  installs `1.3.1` into its isolated home, and `claude plugin validate .`
+  passes with the same two notes.
+- Measured once on the operator host, Codex CLI 0.179.0: when a companion job
+  started a Codex thread, Codex refreshed the Git marketplace snapshot by
+  itself, reinstalled the plugin from main's head and reported its four hooks
+  `modified`. No upgrade command had been run. Every earlier update on that
+  host had been an explicit command.
+- Not rerun for this release: the Grok Build 2.0.25 measurements, the Homebrew
+  upgrade probes, setup on the operator host, manual smoke gates 3 and 4 and
+  the direct-lead host scenarios. The 1.3.0 record below is from the same day.
 
 ## 1.3.0 record (2026-12-19)
 
