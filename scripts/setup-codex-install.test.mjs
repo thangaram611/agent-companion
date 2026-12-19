@@ -793,18 +793,41 @@ exit 0
 `);
 }
 
-test('Homebrew OpenCode registration survives an upgrade', t => {
+function homebrewFixture(t) {
   const f = setupFixture(t);
-  fakeOpenCodePluginAdd(f);
   const prefix = path.join(f.tmp, 'prefix');
   const cellar = path.join(prefix, 'Cellar/agent-companion');
   const old = path.join(cellar, '1.0.0');
-  const next = path.join(cellar, '1.1.0');
   const opt = path.join(prefix, 'opt/agent-companion');
   mkdirSync(old, { recursive: true });
   renameSync(f.source, path.join(old, 'libexec'));
   mkdirSync(path.dirname(opt));
   symlinkSync(old, opt);
+  return { f, old, opt };
+}
+
+for (const host of ['claude', 'codex', 'copilot', 'both', 'all', null]) {
+  for (const mode of ['--dry-run', '--yes']) {
+    test(`Homebrew refuses ${host || 'detected codex'} ${mode} before installation`, t => {
+      const { f, old } = homebrewFixture(t);
+      const selection = host ? ['--host', host] : [];
+      const refused = host === 'both' || host === 'all' ? 'claude' : host || 'codex';
+      const r = runSetup(path.join(old, 'libexec'), f.home, f.codexHome, f.bin, f.log,
+        { FAKE_NPM_LOG: f.npmLog }, [...selection, '--companion', 'none', mode]);
+      assert.equal(r.status, 2, r.stdout + r.stderr);
+      assert.deepEqual(r.stdout.replace(/\x1b\[[0-9;]*m/g, '').split('\n').filter(line => line.startsWith('[FAIL]')), [
+        `[FAIL] Homebrew's copy sets up OpenCode only (--host opencode). Install ${refused} with its own commands: agent-companion doctor lists them.`,
+      ]);
+      assert.ok(!existsSync(f.npmLog));
+      assert.ok(!existsSync(path.join(f.home, '.local/bin/agent-companion')));
+    });
+  }
+}
+
+test('Homebrew OpenCode registration survives an upgrade', t => {
+  const { f, old, opt } = homebrewFixture(t);
+  const next = path.join(path.dirname(old), '1.1.0');
+  fakeOpenCodePluginAdd(f);
   const conf = path.join(f.home, 'xdg');
   const link = path.join(conf, 'opencode/plugins/agent-companion');
   const plugin = path.join(opt, 'libexec/opencode-plugin');

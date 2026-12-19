@@ -27,6 +27,9 @@ if [ "$(node -p process.execPath 2>/dev/null)" != "$NODE_BIN" ]; then
   export PATH="$(dirname "$NODE_BIN"):$PATH"
 fi
 
+# From a Homebrew keg this is its opt path, which survives `brew upgrade`.
+STABLE_ROOT=$(node -p 'require(process.argv[1]).stableRoot(process.argv[2])' "$SCRIPT_DIR/lib/hosts/runtime.mjs" "$SCRIPT_DIR")
+
 read_registry_ids() {
   COMPANION_IDS=$(node -p '[...require(process.argv[1]).COMPANION_IDS].join(" ")' "$SCRIPT_DIR/lib/companion-registry.mjs")
   HOST_IDS=$(node -p 'Object.keys(require(process.argv[1]).HOSTS).join(" ")' "$SCRIPT_DIR/lib/hosts/index.mjs")
@@ -161,6 +164,14 @@ DO_COPILOT=0
 for h in "${HOSTS[@]}"; do
   case "$h" in claude) DO_CLAUDE=1 ;; codex) DO_CODEX=1 ;; opencode) DO_OPENCODE=1 ;; copilot) DO_COPILOT=1 ;; esac
 done
+if [ "$STABLE_ROOT" != "$SCRIPT_DIR" ]; then
+  for h in "${HOSTS[@]}"; do
+    if [ "$h" != opencode ]; then
+      fail "Homebrew's copy sets up OpenCode only (--host opencode). Install $h with its own commands: agent-companion doctor lists them."
+      exit 2
+    fi
+  done
+fi
 if [ -n "$UNLOAD_DELAY" ] && [ "$DO_CODEX" = 0 ]; then
   fail "--codex-unload-delay needs a Codex host (--host codex, both or all)"; exit 2
 fi
@@ -438,8 +449,6 @@ if [ "$DO_CODEX" = 1 ]; then
 fi
 if [ "$DO_OPENCODE" = 1 ]; then
   host_paths opencode "$SCRIPT_DIR"
-  # From a Homebrew keg this is its opt path, which survives `brew upgrade`.
-  STABLE_ROOT=$(node -p 'require(process.argv[1]).stableRoot(process.argv[2])' "$SCRIPT_DIR/lib/hosts/runtime.mjs" "$SCRIPT_DIR")
   echo "  Register the OpenCode plugin from $STABLE_ROOT/opencode-plugin."
   case "$OPENCODE_IDLE" in
     '') ;;
