@@ -1,8 +1,8 @@
 # Release Readiness
 
-Last updated: 2026-12-07
+Last updated: 2026-12-19
 
-Release metadata is `1.2.0` in the plugin manifests and the private bridge
+Release metadata is `1.3.0` in the plugin manifests and the private bridge
 package. Readiness requires the gates below on the reviewed candidate commit;
 installed versions and a matching wire fixture do not establish live transport
 qualification. Product vocabulary and supported capabilities belong in
@@ -21,17 +21,17 @@ not Claude as a companion.
 
 ## Source-Backed Compatibility Notes
 
-Installed versions on 2026-12-04, macOS, Node 26.14.0. These version checks do
+Installed versions on 2026-12-19, macOS, Node 26.15.1. These version checks do
 not establish release qualification.
 
 | Component | Version | Evidence |
 | --- | --- | --- |
-| Claude Code | 2.1.334 | `claude --version` |
-| Codex CLI | 0.173.0 | `codex --version` |
-| OpenCode | 2.4.4 | `opencode --version` |
-| GitHub Copilot CLI | 1.0.119 | `copilot --version` |
-| Antigravity CLI | 1.5.22 | `agy --version` |
-| Grok Build | 1.0.98 | `grok --version` |
+| Claude Code | 2.1.353 | `claude --version` |
+| Codex CLI | 0.179.0 | `codex --version` |
+| OpenCode | 2.5.1 | `opencode --version` |
+| GitHub Copilot CLI | 1.0.129 | `copilot --version` |
+| Antigravity CLI | 1.6.1 | `agy --version` |
+| Grok Build | 2.0.25 | `grok --version` |
 
 After a companion CLI upgrade, run the [maintainer upgrade check](../probes/README.md#upgrade-check)
 first; it compares each installed CLI's wire surface with the accepted pin.
@@ -263,6 +263,69 @@ while a required capability remains unqualified.
 Record the candidate commit, binary versions and results with the release.
 Use isolated state/runtime directories for smokes, stop probe-owned processes,
 and verify fresh CI on that exact commit before publication.
+
+## 1.3.0 record (2026-12-19)
+
+- Candidate: main at `c3542e9` plus the Homebrew, Grok Build 2.0 and
+  transcript commits through `7ea3888`, and the 1.3.0 version commit; CI on
+  that exact commit is required before publication.
+- CI's own command on the 1.3.0 version tree, locally on Node 26.15.1:
+  1,182 of 1,183 pass, with the audit at 0 vulnerabilities. The one failure
+  is `the committed contract still matches the installed codex`: Codex CLI
+  0.179.0 against the contract generated from 0.172.0. GitHub's runner has no
+  Codex and skips that comparison. The run shared the machine with another
+  job at a load average of 35 to 77.
+- Upgrade check on the candidate, static: Claude Code 2.1.353 and Grok Build
+  2.0.25 are `same`. Codex CLI 0.179.0, OpenCode 2.5.1, Copilot CLI 1.0.129
+  and Antigravity 1.6.1 are `changed` against the pins accepted for 0.172.0,
+  2.4.3, 1.0.118 and 1.5.21, and the check exits 1. Codex added one
+  notification and changed four shapes; no thread routing moved. OpenCode
+  changed or added 28 entries the adapter reads and added seven tables.
+  Copilot's update kinds lost `config_option_update` and gained
+  `available_commands_update`. Antigravity removed one auth method, turned
+  audio prompts on and added six capability entries. This release accepts
+  Grok's pin only.
+- Upgrade check on the candidate, scripted live pass on the same installed
+  CLIs: 17 scenarios green. Command, cold follow-up and interrupt on Claude,
+  Codex, Copilot, OpenCode and Grok, OpenCode's HTTP 500 and Grok's background
+  wake. `command` now also reads the saved transcript: it must be recognized
+  and hold the command with exit code 0. Before this release that read
+  reported unrecognized records on Claude Code 2.1.353 and Copilot CLI 1.0.129
+  and found no transcript on Grok Build 2.0.25.
+- The static probe and each live scenario now have 30 seconds, up from 15.
+  Grok Build 2.0.25 unpacks a 360 MB runtime on its first start in a fresh
+  home: 5.4 s to a session against 1.2 s in a reused home. On a loaded machine
+  its static probe took 15.2 s and its `command` scenario 13.9 s.
+- Grok Build 2.0.25 with a scripted model: a background command, a monitored
+  command, a foreground command that outlived its wait and a background
+  subagent each held the job and returned their wake answers. The saved
+  session was read while a command ran, after Grok exited and after a cold
+  resume. Seven ACP sessions and four saved sessions are recorded as fixtures.
+  A signed-in turn was not run: Grok is signed out on the operator host.
+- Homebrew 7.0.21: see the Homebrew install row above. From a keg,
+  `setup.sh` saves Homebrew's `opt` path for the OpenCode link and the
+  launcher. A throwaway formula upgraded from one version to the next kept
+  both working; before the fix the link dangled and the launcher exited 127.
+  A real OpenCode 2.5.1 service in an isolated home on its own port loaded the
+  plugin through the `opt` link before and after the keg changed. From a keg
+  `setup.sh` refuses Claude, Codex and Copilot and names each host's own
+  commands. The formula moves to 1.3.0 after the tag is public.
+- Packaging on the 1.3.0 manifests: the Codex package validator passes and
+  installs `1.3.0` into its isolated home. `claude plugin validate .` passes
+  with two notes: the folder also holds a marketplace manifest, and the
+  command does not check the hooks module.
+- Two tests that depended on machine load were fixed. A Codex adapter test
+  waited forever when a job's start passed the controller's 10 s deadline:
+  the test's control request went to a fake that the failed job had already
+  stopped. It now fails with `fake codex app-server exited`. Thirty copies at
+  once reproduced it in 16 of 90 runs; after the fix all 90 finished, 77
+  passing. The `ps` exit-message test reported a timeout when its fake `ps`
+  took over a second; that case now runs without the deadline.
+- Not rerun for this release: setup on the operator host, manual smoke gates
+  3 and 4 (a real delegated send to an OpenCode and to a Copilot default) and
+  the direct-lead host scenarios on the four hosts. A send to Grok from the
+  installed Claude Code plugin was refused `AUTH_REQUIRED`, as designed for a
+  signed-out Grok. Codex desktop and older Claude Code versions remain open.
 
 ## 1.2.0 record (2026-12-04)
 
