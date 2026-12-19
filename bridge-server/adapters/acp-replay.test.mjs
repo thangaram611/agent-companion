@@ -38,6 +38,26 @@ function supervisorFor(t, extraEnv = {}, stderr = []) {
   return supervisor;
 }
 
+function grokBatch(scenario) {
+  const task_id = 'call_a', subagent_id = 'child';
+  const notice = (sessionUpdate, fields, method = '_x.ai/session_notification') =>
+    ({ method, params: { update: { sessionUpdate, ...fields } } });
+  const task = (name, fields) => notice(name, fields, '_x.ai/' + name);
+  const queue = runningPromptId => ({ method: '_x.ai/queue/changed', params: { entries: [], runningPromptId } });
+  const message = text => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+  const end = prompt_id => notice('turn_completed', { prompt_id, stop_reason: 'end_turn' });
+  const wake = (id, suffix) => [queue('remote-turn-' + suffix), message('fixture-done'), end(id + '#' + suffix), queue()];
+  const interim = [message('interim-answer'), end('own'),
+    { stopReason: 'end_turn', _meta: { usage: { inputTokens: 11, outputTokens: 7 } } }, queue()];
+  if (scenario === 'subagent') return [notice('subagent_spawned', { subagent_id }), ...interim,
+    ...wake('subagent-completed-' + subagent_id, 'x'), notice('subagent_finished', { subagent_id, will_wake: false })];
+  const monitor = scenario === 'monitor';
+  return [task('task_backgrounded', { task_id, command: monitor ? 'sleep 1; echo fixture-ok; sleep 3; echo fixture-end' : 'sleep 2; echo fixture-ok',
+    monitor_description: monitor ? 'fixture watch' : undefined }), ...interim,
+    ...(monitor ? [task('monitor_event', { task_id }), ...wake('task-completed-384238', 'x')] : []),
+    task('task_completed', { task_snapshot: { task_id } }), ...wake('task-completed-' + task_id, 'y')];
+}
+
 function recording(t, selected = SCENARIOS, extraEnv = {}, options = {}) {
   const dir = scratch(), outputDir = join(dir, 'fixtures'), binary = join(dir, 'fake.mjs');
   // Reuse the existing Copilot usage injector; never invent a second fake.
@@ -61,18 +81,7 @@ function recording(t, selected = SCENARIOS, extraEnv = {}, options = {}) {
       environments.push({ scenario, env: { ...env } });
       return supervisorFor(t, { ACP_FIXTURE_USAGE: grok ? '' : 'copilot', ACP_FAKE_THOUGHT_LEVELS: '["low","medium"]',
         ...(grok ? { ACP_FAKE_MODELS: '["fixture"]' } : {}),
-        ...(grok && scenario === 'background' ? { ACP_FAKE_BATCHES: JSON.stringify([[
-          { method: '_x.ai/session_notification', params: { update: { sessionUpdate: 'background_tasks',
-            tasks: [{ kind: 'bash', command: 'sleep 2; echo fixture-ok', status: 'running', task_id: 'task' }] } } },
-          { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'interim-answer' } },
-          { stopReason: 'end_turn', _meta: { usage: { inputTokens: 11, outputTokens: 7 } } },
-          { method: '_x.ai/queue/changed', params: { runningPromptId: 'task-completed-task', entries: [] } },
-          { method: '_x.ai/session_notification', params: { update: { sessionUpdate: 'background_tasks',
-            tasks: [{ kind: 'bash', command: 'sleep 2; echo fixture-ok', status: 'completed', task_id: 'task' }] } } },
-          { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'fixture-done' } },
-          { method: '_x.ai/session_notification', params: { update: { sessionUpdate: 'turn_completed',
-            stop_reason: 'end_turn', prompt_id: 'task-completed-task' } } },
-        ]]) } : {}),
+        ...(grok && !SCENARIOS.includes(scenario) ? { ACP_FAKE_BATCHES: JSON.stringify([grokBatch(scenario)]) } : {}),
         ...(scenario === 'turn-command' ? { ACP_FAKE_TEXT: 'fixture-ok\nΩ' } : {}),
         ...(scenario === 'cancel' ? { ACP_FAKE_TURN_MS: '30000' } : {}),
         ...(scenario === 'signed-out' ? { ACP_FAKE_AUTH_REQUIRED: '1' } : {}), ...extraEnv }, stderr);
@@ -366,27 +375,86 @@ test('Grok capture removes host and agent identities and encoded cwd paths', () 
   assert.doesNotMatch(JSON.stringify([result, row]), /private-host|agent-private|instance-private|disposable|private-operator/);
 });
 
-test('Grok scripted provider calls one background shell and answers its wake without another command', async t => {
-  const server = scriptedProvider([], () => 'background');
+test('Grok capture scrubs dash-encoded project paths in output files and tool text', () => {
+  const scrub = createScrubber({ paths: [['/private/var/folders/abc/T/acp-record-XyZ/background/work', '/fixture/cwd']] });
+  const root = '.grok/agent-host/projects/';
+  const file = 'var-folders-abc-T-acp-record-XyZ-background-work/terminals/384238.txt';
+  const expected = root + 'fixture-cwd/terminals/384238.txt';
+  assert.deepEqual(scrub({ output_file: root + 'private-' + file, text: 'Output: ' + root + file }),
+    { output_file: expected, text: 'Output: ' + expected });
+});
+
+async function grokProvider(t, observe) {
+  const server = scriptedProvider([], observe);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const send = async messages => {
+  return async (messages, names = ['Shell', 'Task']) => {
     const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/chat/completions', { method: 'POST',
-      body: JSON.stringify({ model: 'fixture', tools: [{ function: { name: 'run_terminal_command' } }], messages }) });
+      body: JSON.stringify({ model: 'fixture', tools: names.map(name => ({ function: { name } })), messages }) });
     const frame = (await res.text()).split('\n').filter(s => s.startsWith('data: '))[1];
     return JSON.parse(frame.slice(6)).choices[0].delta;
   };
-  const first = await send([{ role: 'user', content: 'start' }]);
-  assert.equal(first.tool_calls?.[0]?.function.name, 'run_terminal_command');
-  const call = first.tool_calls[0];
-  assert.deepEqual(JSON.parse(call.function.arguments), { command: 'sleep 2; echo fixture-ok', description: 'fixture', block_until_ms: 0 });
-  assert.equal((await send([{ role: 'tool', tool_call_id: call.id, content: 'started' }])).content, 'interim-answer');
-  assert.equal((await send([{ role: 'user', content: '<system-reminder>background task finished</system-reminder>' }])).content, 'fixture-done');
+}
+
+const start = { role: 'user', content: 'start' };
+test('Grok scripted provider recognizes JSON-encoded shell output', async t => {
+  const seen = [];
+  const send = await grokProvider(t, request => { seen.push(request); });
+  const call = (await send([start])).tool_calls[0];
+  assert.equal(call.function.name, 'Shell');
+  await send([{ role: 'tool', tool_call_id: call.id, content: JSON.stringify('exit: 0\nfixture-ok\n') }]);
+  assert.equal(seen.at(-1).output, true);
 });
 
-const grokScenarios = [...SCENARIOS, 'background'];
-test('Grok recorder and replay drive all five scenarios in disposable homes without Ollama', { timeout: 30000 }, async t => {
+test('Grok scripted provider calls one background shell and answers its wake without another command', async t => {
+  const send = await grokProvider(t, () => 'background');
+  const call = (await send([start])).tool_calls[0];
+  assert.equal(call.function.name, 'Shell');
+  assert.deepEqual(JSON.parse(call.function.arguments), { command: 'sleep 2; echo fixture-ok', description: 'fixture', block_until_ms: 0 });
+  assert.equal((await send([{ role: 'tool', tool_call_id: call.id, content: 'started' }])).content, 'interim-answer');
+  assert.deepEqual(await send([{ role: 'user', content: '<system-reminder>background task finished</system-reminder>' }]), { content: 'fixture-done' });
+});
+
+test('Grok scripted provider answers both monitor wakes without another call', async t => {
+  const send = await grokProvider(t, () => 'monitor');
+  const call = (await send([start])).tool_calls[0];
+  assert.equal(call.function.name, 'Shell');
+  assert.deepEqual(JSON.parse(call.function.arguments), { command: 'sleep 1; echo fixture-ok; sleep 3; echo fixture-end',
+    description: 'fixture', block_until_ms: 0, notify_on_output: { pattern: 'fixture-ok', reason: 'fixture watch' } });
+  assert.equal((await send([{ role: 'tool', tool_call_id: call.id, content: 'started' }])).content, 'interim-answer');
+  for (const content of ['match', 'completed']) assert.deepEqual(await send([{ role: 'user', content }]), { content: 'fixture-done' });
+});
+
+test('Grok scripted provider distinguishes a subagent from the parent wake quoting its prompt', async t => {
+  const send = await grokProvider(t, () => 'subagent');
+  for (const tools of [[], ['summary']]) assert.deepEqual(await send([start], tools), { content: 'fixture-done' });
+  const call = (await send([start])).tool_calls[0];
+  assert.equal(call.function.name, 'Task');
+  const args = JSON.parse(call.function.arguments);
+  assert.ok(args.prompt);
+  assert.deepEqual(args, { description: 'fixture child', prompt: args.prompt, subagent_type: 'generalPurpose', run_in_background: true });
+  const parent = [start, { role: 'assistant', tool_calls: [call] },
+    { role: 'tool', tool_call_id: call.id, content: 'Subagent is running in the background.' }];
+  assert.deepEqual(await send(parent), { content: 'interim-answer' });
+  const before = performance.now();
+  assert.deepEqual(await send([{ role: 'user', content: '<user_query>\n' + args.prompt + '\n</user_query>' }]), { content: 'child-done' });
+  assert.ok(performance.now() - before >= 1450, 'give the parent time to end its first turn');
+  assert.deepEqual(await send([...parent, { role: 'assistant', content: 'interim-answer' },
+    { role: 'user', content: 'title: ' + args.prompt + '\ndetail: child-done' }]), { content: 'fixture-done' });
+});
+
+const grokScenarios = [...SCENARIOS, 'background', 'subagent', 'monitor'];
+function checkGrokAnswer(scenario, result) {
+  if (SCENARIOS.includes(scenario)) {
+    if (result?.usage) assert.equal(result.usage.partial, undefined, 'an ordinary turn is not held open');
+    return;
+  }
+  assert.equal(result.usage.partial, true);
+  assert.equal(result.text, 'interim-answer' + '\n\nfixture-done'.repeat(scenario === 'monitor' ? 2 : 1));
+}
+
+test('Grok recorder and replay drive all seven scenarios in disposable homes without Ollama', { timeout: 30000 }, async t => {
   const h = recording(t, grokScenarios, {}, { companion: 'grok' });
   const entries = await h.run();
   for (const entry of entries) {
@@ -396,13 +464,20 @@ test('Grok recorder and replay drive all five scenarios in disposable homes with
     assert.equal(played.result?.text, entry.result?.text);
     assert.equal(played.error, entry.error);
     if (['turn-command', 'effort'].includes(header.scenario)) assert.equal(played.result.usage?.model, 'fixture');
-    if (header.scenario === 'background') {
-      assert.equal(played.result.text, 'interim-answer\n\nfixture-done');
-      assert.equal(played.result.usage.partial, true);
-    }
+    checkGrokAnswer(header.scenario, played.result);
   }
-  assert.equal(entries.length, 5);
+  assert.equal(entries.length, 7);
   assert.ok(h.environments.every(({ env }) => !existsSync(env.HOME)));
+});
+
+test('Grok recorder requires the monitor event on the parent for the same task', async t => {
+  const batch = grokBatch('monitor');
+  const event = batch.find(frame => frame.method === '_x.ai/monitor_event');
+  batch.push({ ...event, params: { ...event.params, sessionId: 'child' } });
+  event.params.update = { ...event.params.update, task_id: 'call_other' };
+  const h = recording(t, ['monitor'], { ACP_FAKE_BATCHES: JSON.stringify([batch]) }, { companion: 'grok' });
+  await assert.rejects(h.run(), /monitor: missing/);
+  assert.equal(existsSync(h.outputDir), false);
 });
 
 for (const scenario of grokScenarios) {
@@ -425,10 +500,7 @@ for (const scenario of grokScenarios) {
     assert.equal(observed.result.outcome, scenario === 'cancel' ? 'interrupted' : 'completed');
     if (scenario === 'effort') assert.equal(observed.history.effectiveEffort, 'low');
     if (scenario === 'turn-command') assert.match(observed.result.text, /fixture-ok/);
-    if (scenario === 'background') {
-      assert.equal(observed.result.usage.partial, true);
-      assert.equal(observed.result.text, 'interim-answer\n\nfixture-done');
-    } else if (observed.result.usage) assert.equal(observed.result.usage.partial, undefined, 'an ordinary turn is not held open');
+    checkGrokAnswer(scenario, observed.result);
   });
 }
 

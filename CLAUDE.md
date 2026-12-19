@@ -284,8 +284,9 @@ sender, mode, state and first line, including `not_delivered` messages.
   `docs/MVP_TRACKER.md` item 8 before widening what it does with that login.
 
 - **Grok Build runs `grok agent --always-approve stdio`.** After background work,
-  the wait follows `_x.ai/queue/changed` and `_x.ai/session_notification` on
-  the parent session. Any running parent prompt holds the job. Wake ids have
+  the wait follows `_x.ai/task_backgrounded`, `_x.ai/task_completed`,
+  `_x.ai/queue/changed` and `_x.ai/session_notification` on the parent
+  session. Any running parent prompt holds the job. Wake ids have
   no allowlist. Ignore child sessions. Grok skips project instructions, MCP
   servers and hooks in untrusted folders. The user grants trust inside Grok.
   The bridge checks only for the presence of `auth.json` or `XAI_API_KEY`.

@@ -962,15 +962,17 @@ test('Antigravity loses the steered turn when the connection dies', async t => {
   assert.equal(h.clock.timers.size, 0);
 });
 
-// Grok Build 1.0.98 captures. Only the fields used by the parent are retained.
+// Grok Build 2.0.25 captures. Only the fields used by the parent are retained.
 const grokNotice = (sessionUpdate, fields) => ({ method: '_x.ai/session_notification', params: { update: { sessionUpdate, ...fields } } });
-const tasks = (...statuses) => grokNotice('background_tasks', { tasks: statuses.map((status, i) =>
-  ({ task_id: String(i), kind: 'bash', command: 'sleep ' + (i + 2), status })) });
+const taskNotice = (sessionUpdate, fields) => ({ method: '_x.ai/' + sessionUpdate, params: { update: { sessionUpdate, ...fields } } });
+const started = (task_id = 'call_a', command = 'sleep 2') => taskNotice('task_backgrounded', { task_id, command });
+const finished = (task_id = 'call_a') => taskNotice('task_completed', { task_snapshot: { task_id } });
 const queue = runningPromptId => ({ method: '_x.ai/queue/changed', params: { entries: [], runningPromptId } });
 const wakeEnd = prompt_id => grokNotice('turn_completed', { prompt_id, stop_reason: 'end_turn' });
 const grokEnd = { ...endTurn, _meta: { modelId: 'fixture', usage: { inputTokens: 22, outputTokens: 14 } } };
-const launch = [tasks('running'), message('interim')];
-const wake = 'task-completed-0';
+const launch = [started(), message('interim')];
+const wake = 'remote-turn-x';
+const wakeDone = [wakeEnd('task-completed-call_a#x'), queue()];
 async function scriptedGrok(t, batches) {
   const h = await scriptedAcp(t, 'grok', batches);
   return { ...h, async begin() {
@@ -980,10 +982,10 @@ async function scriptedGrok(t, batches) {
 }
 
 for (const midturn of [false, true]) test('Grok waits through ' + (midturn ? 'a task finished mid-turn' : 'an explicit background command'), async t => {
-  const switching = [queue(wake), tasks('completed')];
+  const switching = [finished(), queue(wake)];
   const h = await scriptedGrok(t, midturn
-    ? [[tasks('running'), tasks('completed'), message('interim'), queue(wake), grokEnd], [message('woke'), message(' up'), wakeEnd(wake)]]
-    : [[...launch, grokEnd], switching, [message('woke'), message(' up'), wakeEnd(wake)]]);
+    ? [[started(), finished(), message('interim'), queue(wake), grokEnd], [message('woke'), message(' up'), ...wakeDone]]
+    : [[...launch, grokEnd], switching, [message('woke'), message(' up'), ...wakeDone]]);
   await h.begin();
   if (!midturn) {
     assert.equal(h.progress.at(-1).activeCommand, 'sleep 2');
@@ -1002,11 +1004,11 @@ for (const midturn of [false, true]) test('Grok waits through ' + (midturn ? 'a 
 });
 
 test('Grok keeps two background commands and their wake answers distinct', async t => {
-  const second = 'task-completed-1';
-  const h = await scriptedGrok(t, [[tasks('running', 'running'), message('interim'), grokEnd],
-    [queue(wake), tasks('completed', 'running'), message('one'), wakeEnd(wake)],
-    [queue(second), tasks('completed', 'completed'), message('two'), wakeEnd(second)]]);
+  const h = await scriptedGrok(t, [[started(), started('call_b', 'sleep 3'), message('interim'), grokEnd],
+    [finished(), queue(wake), message('one'), ...wakeDone],
+    [finished('call_b'), queue('remote-turn-y'), message('two'), wakeEnd('task-completed-call_b#y'), queue()]]);
   await h.begin();
+  assert.equal(h.progress.at(-1).activeCommand, 'sleep 2');
   await h.next();
   await h.clock.advance(60_000);
   assert.equal(h.adapter.turn.finished, false);
@@ -1016,14 +1018,12 @@ test('Grok keeps two background commands and their wake answers distinct', async
   assert.equal((await h.adapter.turn.terminal).text, 'interim\n\none\n\ntwo');
 });
 
-// Measured on 1.0.98: a monitor's events wake the parent as `notifications-<id>`
-// prompts, and one can wait unseen behind the wake for the monitor's own end.
 test('Grok holds the job through monitor event wakes, including one queued unseen', async t => {
-  const event = 'notifications-1', late = 'notifications-2';
-  const h = await scriptedGrok(t, [[tasks('running'), queue('own'), message('interim'), queue(null), wakeEnd('own'), grokEnd],
-    [queue(event), message('one'), wakeEnd(event)],
-    [queue(null), queue(wake), tasks('completed'), message('done'), wakeEnd(wake), queue(late)],
-    [message('two'), wakeEnd(late)]]);
+  const event = taskNotice('monitor_event', { task_id: 'call_a' });
+  const h = await scriptedGrok(t, [[queue('own'), started(), message('interim'), wakeEnd('own'), grokEnd, queue()],
+    [event, queue('remote-turn-y'), message('one'), wakeEnd('task-completed-384238#y'), queue()],
+    [finished(), queue(wake), event, message('done'), ...wakeDone, queue('remote-turn-z')],
+    [message('two'), wakeEnd('task-completed-384238#z'), queue()]]);
   await h.begin();
   await h.next();
   await h.clock.advance(60_000);
@@ -1037,9 +1037,9 @@ test('Grok holds the job through monitor event wakes, including one queued unsee
 });
 
 test('Grok ends an ordinary prompt at once and allows a wake that starts just after the response', async t => {
-  const h = await scriptedGrok(t, [[queue('own'), message('plain'), queue(null), wakeEnd('own'), grokEnd],
-    [tasks('running'), tasks('completed'), queue('next'), message('interim'), queue(null), wakeEnd('next'), grokEnd],
-    [queue(wake), message('woke'), wakeEnd(wake)]]);
+  const h = await scriptedGrok(t, [[queue('own'), message('plain'), wakeEnd('own'), grokEnd, queue()],
+    [queue('next'), started(), finished(), message('interim'), wakeEnd('next'), grokEnd, queue()],
+    [queue(wake), message('woke'), ...wakeDone]]);
   await h.begin();
   const plain = await h.adapter.turn.terminal;
   assert.equal(plain.text, 'plain');
@@ -1064,7 +1064,6 @@ test('Grok separates the text before a tool call from the answer after it', asyn
 });
 
 test('Grok isolates child sessions and holds the parent for a subagent wake', async t => {
-  const sub = 'subagent-completed-sub';
   const child = (method, params) => ({ method, params: { ...params, sessionId: 'child' } });
   const h = await scriptedGrok(t, [[message('interim'), grokNotice('subagent_spawned', { subagent_id: 'sub', child_session_id: 'child' }), grokEnd],
     [child('_x.ai/queue/changed', { entries: [], runningPromptId: 'child-prompt' }),
@@ -1072,7 +1071,7 @@ test('Grok isolates child sessions and holds the parent for a subagent wake', as
         rawInput: { command: 'sleep 2', description: 'fixture' } } }), child('session/update', { update: message('private child') }),
       child('_x.ai/session_notification', wakeEnd('child-prompt').params)],
     [grokNotice('subagent_finished', { subagent_id: 'sub', status: 'completed', will_wake: true })],
-    [queue(sub), message('parent'), wakeEnd(sub)]]);
+    [queue(wake), message('parent'), wakeEnd('subagent-completed-sub#x'), queue()]]);
   await h.begin();
   await h.next();
   await h.clock.advance(60_000);
@@ -1084,8 +1083,15 @@ test('Grok isolates child sessions and holds the parent for a subagent wake', as
   assert.equal((await h.adapter.turn.terminal).text, 'interim\n\nparent');
 });
 
+test('Grok ignores a background_tasks snapshot alone', async t => {
+  const snapshot = grokNotice('background_tasks', { tasks: [{ task_id: 'old', command: 'sleep 2', status: 'running' }] });
+  const h = await scriptedGrok(t, [[snapshot, message('plain'), grokEnd]]);
+  await h.begin();
+  assert.equal(h.adapter.turn.finished, true);
+});
+
 test('Grok settles a finished task without a wake and finishes ordinary prompts immediately', async t => {
-  const h = await scriptedGrok(t, [[...launch, grokEnd], [tasks('completed')], [message('ordinary'), grokEnd]]);
+  const h = await scriptedGrok(t, [[...launch, grokEnd], [finished()], [message('ordinary'), grokEnd]]);
   await h.begin();
   await h.clock.advance(60_000);
   assert.equal(h.adapter.turn.finished, false);
@@ -1102,7 +1108,7 @@ test('Grok settles a finished task without a wake and finishes ordinary prompts 
 });
 
 test('Grok interrupt resolves the wait and the connection keeps its background state', async t => {
-  const h = await scriptedGrok(t, [[...launch, grokEnd], [message('next'), grokEnd], [tasks('completed')]]);
+  const h = await scriptedGrok(t, [[...launch, grokEnd], [message('next'), grokEnd], [finished()]]);
   await h.begin();
   await h.adapter.interrupt();
   assert.equal((await h.adapter.turn.terminal).outcome, 'interrupted');

@@ -214,11 +214,11 @@ test('Grok provider issues a background call even after an earlier foreground sc
   let mode;
   const seen = [];
   const post = await fixture(t, req => { seen.push(req); return mode; });
-  const send = messages => post('/v1/chat/completions', { tools: [{ function: { name: 'run_terminal_command' } }], messages }).then(events);
+  const send = messages => post('/v1/chat/completions', { tools: [{ function: { name: 'Shell' } }], messages }).then(events);
   await send([user(firstPrompt)]);
   mode = 'background';
   const call = (await send([user(firstPrompt)]))[1].choices[0].delta.tool_calls?.[0];
-  assert.equal(call?.function.name, 'run_terminal_command');
+  assert.equal(call?.function.name, 'Shell');
   assert.equal(JSON.parse(call.function.arguments).block_until_ms, 0);
   const interim = await send([{ role: 'tool', tool_call_id: call.id, content: 'started' }]);
   assert.equal(seen.at(-1).backgroundResult, true);

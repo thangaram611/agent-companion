@@ -7,6 +7,8 @@ const secret = /gh[pousr]_|github_pat_|\bsk-|Bearer\s+/i;
 // and embeds the same UUID in its wake prompt id.
 const uuid = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi;
 
+const dashPath = path => path.slice(1).replaceAll('/', '-');
+
 export function createScrubber({ companion, paths = [], forbidden = [] } = {}) {
   const replacements = new Map();
   for (const [from, to] of paths) {
@@ -17,6 +19,7 @@ export function createScrubber({ companion, paths = [], forbidden = [] } = {}) {
     for (const path of aliases) {
       replacements.set(path, to);
       replacements.set(encodeURIComponent(path), encodeURIComponent(to));
+      replacements.set(dashPath(path), dashPath(to));
     }
   }
   const pathPattern = replacements.size && new RegExp([...replacements.keys()]

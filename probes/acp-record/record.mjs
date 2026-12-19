@@ -9,9 +9,11 @@ import { configureGrokFixture, scriptedProvider } from '../upgrade-check/provide
 import { createScrubber } from './scrub.mjs';
 
 export const SCENARIOS = ['turn-command', 'effort', 'cancel', 'signed-out'];
-export const GROK_SCENARIOS = [...SCENARIOS, 'background'];
+export const GROK_SCENARIOS = [...SCENARIOS, 'background', 'subagent', 'monitor'];
 const prompts = {
   background: 'Start the background shell fixture and report when it finishes.',
+  subagent: 'Start a background subagent and report when it finishes.',
+  monitor: 'Monitor the shell fixture and report the match and the exit.',
   'turn-command': 'Run the shell command `echo fixture-ok` and reply with its output.',
   effort: 'Reply with just the word ready.',
   cancel: 'Write a detailed, numbered explanation of every integer from 1 to 10000. Do not summarize or stop early.',
@@ -79,15 +81,30 @@ function validateCapture(scenario, rows, observed) {
     requireThat(set && answer(set)?.result?.configOptions?.some(entry => entry.id === option.id && entry.currentValue === 'low'),
       'effort: missing thought_level set/confirmation on the wire');
   }
-  if (scenario === 'background') {
+  if (['background', 'subagent', 'monitor'].includes(scenario)) {
     // Session ids are scrubbed; use the parent returned on this recorded wire.
     const parent = answer(client('session/new')[0]).result.sessionId;
-    const notices = rows.filter(row => row.frame.method === '_x.ai/session_notification' && row.frame.params.sessionId === parent)
+    const updates = method => rows.filter(row => row.dir === 'agent' && row.frame.method === method && row.frame.params.sessionId === parent)
       .map(row => row.frame.params.update);
-    requireThat(notices.some(u => u.sessionUpdate === 'background_tasks' && u.tasks.some(t => t.status === 'running'))
-      && notices.some(u => u.sessionUpdate === 'turn_completed' && u.prompt_id.startsWith('task-completed-'))
-      && observed.result.usage?.partial && observed.result.text === 'interim-answer\n\nfixture-done',
-      'background: missing running task, parent wake completion or extended answer');
+    const notices = updates('_x.ai/session_notification');
+    const monitor = scenario === 'monitor';
+    if (scenario === 'subagent') {
+      const child = notices.find(u => u.sessionUpdate === 'subagent_spawned')?.subagent_id;
+      requireThat(child && notices.some(u => u.sessionUpdate === 'subagent_finished' && u.subagent_id === child),
+        'subagent: missing matching spawn and finish');
+    } else {
+      const task = updates('_x.ai/task_backgrounded')[0];
+      requireThat(task?.task_id && updates('_x.ai/task_completed').some(u => u.task_snapshot.task_id === task.task_id),
+        `${scenario}: missing matching task start and completion`);
+      if (monitor) requireThat(task.monitor_description && updates('_x.ai/monitor_event').some(u => u.task_id === task.task_id),
+        'monitor: missing description or matching event');
+    }
+    const prefix = scenario === 'subagent' ? 'subagent-completed-' : 'task-completed-';
+    const wakes = notices.filter(u => u.sessionUpdate === 'turn_completed' && u.prompt_id.startsWith(prefix));
+    const count = monitor ? 2 : 1;
+    requireThat(wakes.length === count && observed.result.usage?.partial
+      && observed.result.text === 'interim-answer' + '\n\nfixture-done'.repeat(count),
+      `${scenario}: missing parent wake completion, partial usage or extended answer`);
   }
   if (scenario === 'turn-command') {
     const updates = rows.filter(row => row.dir === 'agent' && row.frame.method === 'session/update').map(row => row.frame.params?.update);

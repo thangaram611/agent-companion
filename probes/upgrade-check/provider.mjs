@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export function configureGrokFixture(env, url, customModel = true) {
   Object.assign(env, { GROK_HOME: join(env.HOME, '.grok'), GROK_XAI_API_BASE_URL: url,
@@ -34,6 +35,7 @@ export const finalText = 'fixture-done';
 export const firstPrompt = 'Run the upgrade fixture.';
 export const followUp = 'Repeat the upgrade fixture.';
 const command = 'echo fixture-ok';
+const childPrompt = 'Reply with just child-done.';
 
 function responses(res, model, call, hold) {
   const id = 'resp_' + randomUUID();
@@ -99,26 +101,38 @@ export function scriptedProvider(paths, observe = () => {}) {
       return res.end('{"type":"error","error":{"type":"not_found_error","message":"scripted stub"}}');
     }
     const tools = (body.tools || []).map(tool => tool.name || tool.function?.name).filter(Boolean);
-    const shell = tools.find(name => ['exec_command', 'Bash', 'bash', 'shell', 'run_terminal_command'].includes(name));
+    const shell = tools.find(name => ['exec_command', 'Bash', 'bash', 'shell', 'Shell'].includes(name));
     const input = [body.input, body.messages].find(Array.isArray) ?? [];
     const last = input.at(-1);
     const block = Array.isArray(last?.content) && last.content.find(part => part.type === 'tool_result');
     const resultId = block?.tool_use_id ?? last?.tool_call_id ?? last?.call_id;
     const result = issued.has(resultId) && (block || last.role === 'tool' || last.type === 'function_call_output');
     const output = Boolean(result && !block?.is_error && texts(block?.content ?? last.output ?? last.content)
-      .some(text => /^\s*fixture-ok\s*$/m.test(text)));
+      .some(text => /^\s*fixture-ok\s*$/m.test(shell === 'Shell' && text.startsWith('"') ? JSON.parse(text) : text)));
     let call = shell && !result ? { name: shell, id: (path === '/v1/messages' ? 'toolu_' : 'call_') + randomUUID(),
       args: shell === 'exec_command' ? { cmd: command } : { command, description: 'fixture' } } : null;
     const mode = observe({ path, model: body.model, tools, call: call?.name, output, backgroundResult: Boolean(result && resultId === backgroundCall), replayed: replayed(input) });
     let chatText = finalText;
-    if (shell === 'run_terminal_command') {
-      if (mode === 'background') {
-        if (backgroundCall) call = null; // The autonomous wake is a user reminder, not another tool result.
+    if (shell === 'Shell') {
+      if (['background', 'monitor', 'subagent'].includes(mode)) {
+        if (backgroundCall) call = null;
         if (call) {
           backgroundCall = call.id;
-          Object.assign(call.args, { command: 'sleep 2; echo fixture-ok', block_until_ms: 0 });
+          if (mode === 'subagent') {
+            call.name = 'Task';
+            call.args = { description: 'fixture child', prompt: childPrompt, subagent_type: 'generalPurpose', run_in_background: true };
+          } else {
+            call.args.block_until_ms = 0;
+            call.args.command = mode === 'monitor' ? 'sleep 1; echo fixture-ok; sleep 3; echo fixture-end' : 'sleep 2; echo fixture-ok';
+            if (mode === 'monitor') call.args.notify_on_output = { pattern: 'fixture-ok', reason: 'fixture watch' };
+          }
+        } else if (result) chatText = 'interim-answer';
+        // The parent wake quotes the child prompt but also contains the Task call.
+        else if (mode === 'subagent' && last.role === 'user' && texts(last.content).some(text => text.includes(childPrompt))
+          && !input.some(item => item.role === 'assistant' && item.tool_calls?.length)) {
+          await delay(1500);
+          chatText = 'child-done';
         }
-        if (result) chatText = 'interim-answer';
       }
       if (mode === 'effort') call = null;
       if (mode === 'turn-command' && result) chatText = 'fixture-ok';
