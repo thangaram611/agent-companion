@@ -228,23 +228,18 @@ Measured 2026-12-19 on Homebrew 7.0.21:
 | --- | --- | --- |
 | I1 | Done 2026-12-19. The formula, the tap and the README's Homebrew commands | `brew install thangaram611/tap/agent-companion`, `brew test`, `brew style` and `brew audit --strict --online` pass on the published tap |
 | I2 | Built 2026-12-19, waits for a release. `stableRoot` in `lib/hosts/runtime.mjs` maps a keg's folder to Homebrew's `opt` path. `setup.sh` uses it for the OpenCode link and `lib/ui-launcher.mjs` for the launcher. The user runs `bash "$(brew --prefix agent-companion)/libexec/setup.sh" --host opencode` | A link and a launcher made from one keg work from the next version's keg, and a rerun of setup after the upgrade exits 0: in the suites with a keg-shaped fixture, and live with Homebrew |
+| I2b | Built 2026-12-19, in the same release. From a keg, `setup.sh` refuses `--host claude`, `codex`, `copilot`, `both`, `all` and a detected host other than OpenCode, with exit 2 and the pointer to the doctor. The doctor's OpenCode hint from a keg is `bash "<opt path>/setup.sh" --host opencode` | Twelve refusals in the setup suite, each with no npm call and no launcher; the hint for a plain and a keg-shaped root; both seen live from a throwaway keg |
 | I3 | After the release: the formula points at it, depends on jq where the system has none, and its caveats print the OpenCode command | `brew upgrade`, `brew test`, `brew style` and `brew audit --strict --online` pass on the published tap |
 
-Not measured: a real OpenCode service loading the plugin through the `opt` link.
-Inferred: a clone install already loads through one link, and
-`opencode-plugin/server.js` finds `hooks/` beside its real folder, so the
-loader resolves links.
+A real OpenCode 2.5.1 service loaded the plugin through the `opt` link
+(2026-12-19, isolated homes and service port, no model turn): the plugin was
+active and the bridge connected, from the first version's folder and, after
+the keg moved to a second version, from that one.
 
-Open, found 2026-12-19 and not fixed:
-
-- `setup.sh` run from a keg still accepts `--host claude`, `codex` and
-  `copilot`. Codex's build fails there; the other two save the versioned
-  folder. Proposed: refuse them from a keg and name the host's own commands.
-- The doctor's OpenCode hint is the clone commands even when it runs from a
-  keg. Proposed: name the keg's `setup.sh` there.
-- An OpenCode link that already points into the Cellar folder is kept on a
-  rerun, because it resolves to the same plugin. Only a keg at 1.2.0 could
-  have made one, and no release told anyone to run setup from it.
+Open, found 2026-12-19 and not fixed: an OpenCode link that already points
+into the Cellar folder is kept on a rerun, because it resolves to the same
+plugin. Only a keg at 1.2.0 could have made one, and no release told anyone
+to run setup from it.
 
 
 ## Later

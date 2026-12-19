@@ -209,8 +209,9 @@ sender, mode, state and first line, including `not_delivered` messages.
   when the target is gone or older. An install without its own packages gets its host's packages folder on the launcher line, which `ui` reads. It keeps foreign files and other targets of equal, newer or unknown version.
 - **A Homebrew keg's folder is versioned.** `brew upgrade` deletes `Cellar/<name>/<old version>` at once.
   A path saved outside the install goes through `stableRoot` in `lib/hosts/runtime.mjs`, which returns
-  Homebrew's `opt` path: the OpenCode link and the launcher do. The keg serves OpenCode only. Homebrew
-  moves `README.md` and `LICENSE` out of the tree, so Codex's package cannot build there.
+  Homebrew's `opt` path: the OpenCode link, the launcher and the doctor's OpenCode hint do. The keg
+  serves OpenCode only, and `setup.sh` refuses the other hosts there. Homebrew moves `README.md` and
+  `LICENSE` out of the tree, so Codex's package cannot build from it.
 - **Keep the job marker out of the shared launcher.** Exiting on `AGENT_COMPANION_JOB`
   stops a marked Codex companion because its bridge is required. OpenCode's plugin
   returns early. Copilot ACP gets `--disable-mcp-server agent-bridge` and
