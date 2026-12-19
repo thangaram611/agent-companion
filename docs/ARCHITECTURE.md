@@ -365,6 +365,7 @@ and retains the model and reasoning effort. The unsupported `ask_user_question`
 client request fails that tool call and the turn continues.
 
 Grok can answer `end_turn` while a shell command, monitor or subagent runs.
+Grok Build 2.0.25 names each background command in `_x.ai/task_backgrounded` and `_x.ai/task_completed`.
 A foreground command that exceeds its wait becomes a background command.
 Each finished command or subagent and each monitor event can start another
 parent turn. Status shows the running command. After background work, the

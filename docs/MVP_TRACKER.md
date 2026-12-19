@@ -58,6 +58,10 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
 - Grok Build 1.0.98 (2026-12-02) uses the shared ACP adapter. Cold load replays
   history and keeps model and effort. Queue is the default. Interrupt stops the
   active turn. A second prompt queues, so steer is unavailable.
+- Grok Build 2.0.25 (2026-12-19, scripted model) replaced 1.x support. The
+  bridge follows its `task_backgrounded` and `task_completed` notices and reads
+  its `session.sqlite`. Cold load, interrupt, effort confirmation and the
+  background, monitor and subagent wakes were repeated. A signed-in turn was not.
 
 ## MVP Limitations
 
@@ -158,6 +162,11 @@ call again by itself (attempt 1 of 15) and the job finished. Its history keeps
 one `retry_state` row, which the result's work summary lists as a
 `rate_limited` error. That one read-only review used 497,313 tokens, 414,336
 of them cached input. What a job looks like once all 15 attempts fail is unmeasured.
+
+Grok Build 2.0.25 saves a session in `session.sqlite`. Measured 2026-12-19 with
+a scripted model answering HTTP 500: the failed call leaves no record there and
+the turn has no end, so the work summary lists no error for it. The job's
+result still reports the failure. How 2.x saves a retried 429 is unmeasured.
 
 Read on 2026-12-02, xAI's consumer terms (updated 2026-10-27) prohibit sharing
 account credentials and are silent on third-party clients. Its acceptable use

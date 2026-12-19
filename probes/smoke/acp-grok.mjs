@@ -47,7 +47,7 @@ try {
   assert.equal(job(secondId).historyId, job(firstId).historyId);
   assert.ok(second.content.includes(word));
 
-  const background = await wait(await send('Run exactly `sleep 8 && echo SLEPT > slept.txt` with run_terminal_command and block_until_ms: 0. Reply STARTED immediately. When notified of completion, reply RESTED.'));
+  const background = await wait(await send('Run exactly `sleep 8 && echo SLEPT > slept.txt` with the Shell tool and block_until_ms: 0. Reply STARTED immediately. When notified of completion, reply RESTED.'));
   assert.match(background.content, /\bRESTED\s*$/);
   assert.equal(readFileSync(join(work, 'slept.txt'), 'utf8'), 'SLEPT\n');
   assert.equal(background.meta.usage.source, 'grok-acp');
