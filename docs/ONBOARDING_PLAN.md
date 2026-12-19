@@ -3,6 +3,7 @@
 Status: approved 2026-12-03. Stage 1 is built on `feat/onboarding` (2026-12-04) and lands
 before the next release. The install reruns from GitHub in [Release readiness](RELEASE_READINESS.md)
 wait for the merge to `main`. Stage 2 lands with the Antigravity host. npm is cut.
+A Homebrew install was added on 2026-12-19; see [Homebrew](#homebrew).
 
 ## Goal
 
@@ -194,6 +195,38 @@ Baseline (2026-12-03, before any change): the ten affected suites pass,
 | H1 | [Architecture](ARCHITECTURE.md), [Live view plan](LIVE_VIEW_PLAN.md), [Defaults plan](DEFAULTS_PLAN.md), `CLAUDE.md` and the [tracker](MVP_TRACKER.md) say what the code now does | A read of each changed claim against the code |
 
 A to F are coding jobs. G and H are done by hand.
+
+## Homebrew
+
+Added 2026-12-19. The user's decision: Homebrew installs the command first,
+then OpenCode registers from Homebrew's copy. The other hosts keep their own
+installs.
+
+14. **A tap, not homebrew-core.** The formula lives in
+    `thangaram611/homebrew-tap`. Homebrew's audit asks 75 stars, 30 forks or
+    30 watchers of a core formula's repository. This one has 1, 1 and 0.
+15. **The formula installs the release tree** with its packages and puts
+    `agent-companion` on the PATH, run by Homebrew's Node. The keg holds what
+    a clone holds, so both run the same code.
+16. **Claude, Codex and Copilot are not served from Homebrew's copy.** Claude
+    and Codex copy the plugin into their own caches at install, so
+    `brew upgrade` could not update them. Copilot loads a local marketplace in
+    place; whether that survives an upgrade is not measured.
+
+Measured 2026-12-19 on Homebrew 7.0.21:
+
+| Fact | How it was established |
+| --- | --- |
+| The v1.2.0 tag archive needs no change: `npm ci` installs 134 packages with no native module, and the command and the bridge run from the copy | A copy of the archive, an empty home and Homebrew's Node 26.15.1 as the only Node |
+| Homebrew refuses to load a formula from a tap it does not trust; `brew install` with the formula named in full trusts that formula | `brew audit` before the install was refused; the install printed `Trusted formula` |
+| Homebrew moves `README.md` and `LICENSE` from `libexec` to the keg's root. `scripts/build-codex-marketplace.mjs` copies both, so Codex setup from the keg cannot build its package | The installed keg; the script's file list |
+| `setup.sh` resolves its root through symlinks, so from Homebrew it registers the versioned Cellar folder. The OpenCode link then dangles after `brew upgrade`, and a rerun refuses with an unlink instruction | `pwd -P` run through a symlinked root; the registration check in `setup.sh` |
+| A host's bridge writes `~/.local/bin/agent-companion`. Where that directory comes first on the PATH it runs in place of Homebrew's command, and Homebrew says so at install | The install on a machine with both |
+
+| Chunk | Change | Check |
+| --- | --- | --- |
+| I1 | Done 2026-12-19. The formula, the tap and the README's Homebrew commands | `brew install thangaram611/tap/agent-companion`, `brew test`, `brew style` and `brew audit --strict --online` pass on the published tap |
+| I2 | OpenCode registers from Homebrew's copy and the registration survives `brew upgrade`. Needs a release | Not designed yet. A link made from one keg loads the plugin from the next version's keg, and a rerun of setup after the upgrade does not refuse |
 
 ## Later
 

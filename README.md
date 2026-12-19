@@ -29,6 +29,16 @@ Copilot's experimental mode applies to the whole profile. It lets a finished job
 The bridge installs its packages when it first starts and adds the `agent-companion` command to `~/.local/bin`.
 Run `agent-companion doctor` to check the install and `agent-companion setup` to choose a default companion.
 
+**Or start with Homebrew.** It installs the `agent-companion` command with Node.js and the bridge's packages. It installs no host plugin.
+
+```bash
+brew install thangaram611/tap/agent-companion
+agent-companion doctor
+```
+
+Doctor lists the install commands for each host that lacks the plugin. A host's bridge still writes its launcher to `~/.local/bin`.
+If that directory comes before Homebrew's on your PATH, the launcher runs in place of Homebrew's command.
+
 **Or install from a clone.** OpenCode installs this way and the other hosts can. Source setup also needs jq.
 
 ```bash
@@ -217,6 +227,8 @@ its jobs to finish, then run `opencode reload`. This rebuilds its open directori
 
 Open a fresh session afterwards. Re-trust Codex's hooks when it asks. Restart a running OpenCode service after its jobs finish.
 
+`brew upgrade agent-companion` updates Homebrew's command only. Each host's plugin updates with its row above.
+
 ## Removal
 
 Close active sessions after their jobs finish. Use the same host profile you installed into, including `CLAUDE_CONFIG_DIR` for a Claude marketplace install. The commands are the same for a native install and a clone unless the row says otherwise. Run OpenCode's from the original checkout.
@@ -239,7 +251,8 @@ Removal leaves the checkout, shared launcher (`~/.local/bin/agent-companion`),
 saved defaults, host records, install markers and Claude permission entries in place.
 Profile overrides also persist, including Copilot experimental mode, the OpenCode
 idle timeout and Codex's unload delay. Keep them for other users of the profile
-or revert the individual settings you changed.
+or revert the individual settings you changed. Remove Homebrew's command with
+`brew uninstall agent-companion`.
 
 ## Live view
 
