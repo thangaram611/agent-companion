@@ -42,7 +42,7 @@ including cleanup. Any failure exits nonzero.
 
 | Scenario | Required evidence |
 |---|---|
-| `command` | The real adapter drives the installed CLI. The loopback provider issues an advertised shell tool call for `echo fixture-ok`, receives its output on the matching tool result, and streams `fixture-done`. The adapter must complete with that answer and report token usage. |
+| `command` | The real adapter drives the installed CLI. The loopback provider issues an advertised shell tool call for `echo fixture-ok`, receives its output on the matching tool result, and streams `fixture-done`. The adapter must complete with that answer and report token usage. The saved transcript must be recognized and contain a command with exit code 0 and `fixture-ok` in its output. |
 | `cold-follow-up` | After the first process is closed, a fresh adapter and process open the saved history ID. The first tool request must include the prior user prompt and assistant answer before the new prompt. The second command and answer must also complete. |
 | `interrupt` | Grok starts the recorder’s cancellable shell command and waits for it to appear in progress. Other providers hold a model stream open. The adapter must interrupt the active turn and return an interrupted or cancelled outcome. The real process supervisor must verify the owned tree is gone after each scenario. |
 | `background` (Grok) | The provider receives the result of its background `Shell` call. After the first prompt ends, command exit wakes the parent. The bridge returns `interim-answer` and `fixture-done` separated by a blank line, reports partial usage and verifies tree cleanup. |

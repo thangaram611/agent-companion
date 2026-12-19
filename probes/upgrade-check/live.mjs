@@ -1,5 +1,6 @@
 // Hand-run only. Adapters are imported after moving the process into the probe home.
 import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ProcessSupervisor, readProcessTable } from '../../bridge-server/controller/process-supervisor.mjs';
@@ -62,7 +63,22 @@ function tapEvents(adapter, seen, retry) {
   };
 }
 
-export async function runScenarios({ tool, env, cwd, create, supervise = () => new ProcessSupervisor(), signal, wire, print }) {
+async function savedTranscript(request) {
+  const { locateTranscript, readTranscript } = await import('../../lib/transcripts.mjs');
+  const locator = locateTranscript(request);
+  return locator && readTranscript(locator);
+}
+
+function transcriptFailure(saved) {
+  if (!saved) return 'missing saved transcript';
+  if (!saved.format.recognized) return 'unrecognized transcript: ' + saved.format.detail;
+  if (!saved.items.some(i => i.kind === 'command' && i.exitCode === 0 && i.output.includes('fixture-ok'))) {
+    return 'missing successful fixture-ok command in saved transcript';
+  }
+}
+
+export async function runScenarios({ tool, env, cwd, create, supervise = () => new ProcessSupervisor(),
+  transcript = savedTranscript, signal, wire, print }) {
   let historyId, failed = false, cleanupFailed = false;
   for (const name of scenarios(tool)) {
     const start = performance.now();
@@ -137,11 +153,20 @@ export async function runScenarios({ tool, env, cwd, create, supervise = () => n
       check(called && output, 'missing shell call or fixture-ok in its tool result');
       check(!resume || replayed, 'first resumed request lacks the earlier user turn and answer');
       check(result.usage?.total_tokens > 0, 'missing turn usage');
+      if (name !== 'command') return;
+      // The native save can trail the answer. Keep the latest reason for the deadline.
+      const request = { companion: tool, historyId, nativeRefs: result.nativeRefs, env };
+      for (;;) {
+        failure = transcriptFailure(await transcript(request));
+        if (!failure) return;
+        await delay(100, undefined, { signal: deadline });
+      }
     }
     try {
       await Promise.race([turn(), once(deadline, 'abort').then(() => deadline.throwIfAborted())]);
-    } catch (error) { failure = error.code && typeof error.code === 'string' ? error.code : error.message; }
-    finally {
+    } catch (error) {
+      if (!deadline.aborted || !failure) failure = error.code && typeof error.code === 'string' ? error.code : error.message;
+    } finally {
       wire.observe = undefined;
       try {
         await bounded(systemClock, () => adapter.close(), 2000, 'adapter close timed out');

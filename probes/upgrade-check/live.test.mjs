@@ -111,7 +111,11 @@ test('hold streams its first frame until aborted and error returns HTTP 500 on t
   assert.equal((await post('/v1/chat/completions', { messages: [] })).status, 200);
 });
 
-async function simulate(tool, fault) {
+const saved = { format: { recognized: true }, items: [
+  { kind: 'command', command: ['/bin/zsh', '-lc', 'echo fixture-ok'], exitCode: 0, output: 'fixture-ok\n<shellId: 0 completed with exit code 0>' },
+] };
+
+async function simulate(tool, fault, transcript = () => saved) {
   const lines = [], starts = [], stopped = [], wire = {};
   let job = 0;
   const create = () => {
@@ -140,7 +144,7 @@ async function simulate(tool, fault) {
         }
         if (mode) return;
         wire.observe({ output: fault !== 'output' });
-        done.resolve({ outcome: 'completed', text: fault === 'answer' ? '' : finalText, usage: { total_tokens: fault === 'usage' ? 0 : 18 } });
+        done.resolve({ outcome: 'completed', nativeRefs: { id: n }, text: fault === 'answer' ? '' : finalText, usage: { total_tokens: fault === 'usage' ? 0 : 18 } });
       },
       async observe({ onProgress }) {
         if (this.activeCommand) onProgress({ activeCommand: this.activeCommand });
@@ -156,9 +160,39 @@ async function simulate(tool, fault) {
     const cleanupFault = (fault === 'cleanup' && job === 3) || (fault === 'background-cleanup' && job === 4);
     return { gone: !cleanupFault };
   } });
-  const code = await runScenarios({ tool, create, supervise, wire, signal: new AbortController().signal, print: line => lines.push(line) });
+  const code = await runScenarios({ tool, env: { HOME: '/fixture' }, create, supervise, transcript, wire, signal: new AbortController().signal, print: line => lines.push(line) });
   return { lines, code, starts, stopped };
 }
+
+test('only command checks the saved transcript for every live companion and retries a late save', async () => {
+  for (const tool of ['claude', 'codex', 'copilot', 'opencode', 'grok']) {
+    const reads = [];
+    const result = await simulate(tool, null, request => {
+      reads.push(request);
+      return reads.length === 1 ? null : saved;
+    });
+    assert.equal(result.code, 0, result.lines.join('\n'));
+    const expected = { companion: tool, historyId: 'saved-1', nativeRefs: { id: 1 }, env: { HOME: '/fixture' } };
+    assert.deepEqual(reads, [expected, expected]);
+  }
+});
+
+for (const [reason, transcript] of [
+  ['missing saved transcript', null],
+  ['unrecognized transcript: unknown row', { format: { recognized: false, detail: 'unknown row' }, items: saved.items }],
+  ['missing successful fixture-ok command', { format: { recognized: true }, items: [
+    { kind: 'command', exitCode: 1, output: 'fixture-ok' }, { kind: 'command', exitCode: 0, output: 'wrong' },
+    { kind: 'tool', exitCode: 0, output: 'fixture-ok' },
+  ] }],
+]) test('command fails at the deadline for ' + reason, async t => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', () => timeout(50));
+  const { code, lines } = await simulate('claude', null, () => transcript);
+  assert.equal(code, 1);
+  assert.match(lines[0], /^claude command fail /);
+  assert.ok(lines[0].includes(reason), lines[0]);
+  assert.ok(lines.slice(1).every(line => line.includes(' pass ')));
+});
 
 test('runner requires cold history on a fresh job and native interruption plus verified cleanup', async () => {
   const { lines, code, starts, stopped } = await simulate('claude');
