@@ -438,7 +438,9 @@ if [ "$DO_CODEX" = 1 ]; then
 fi
 if [ "$DO_OPENCODE" = 1 ]; then
   host_paths opencode "$SCRIPT_DIR"
-  echo "  Register the OpenCode plugin from $SCRIPT_DIR/opencode-plugin."
+  # From a Homebrew keg this is its opt path, which survives `brew upgrade`.
+  STABLE_ROOT=$(node -p 'require(process.argv[1]).stableRoot(process.argv[2])' "$SCRIPT_DIR/lib/hosts/runtime.mjs" "$SCRIPT_DIR")
+  echo "  Register the OpenCode plugin from $STABLE_ROOT/opencode-plugin."
   case "$OPENCODE_IDLE" in
     '') ;;
     default) echo "  Remove experimental.location_idle_timeout from the global config in $HOST_CONFIG_DIR." ;;
@@ -639,7 +641,7 @@ fi
 if [ "$DO_OPENCODE" = 1 ]; then
   STEP="OpenCode plugin"
   host_paths opencode "$SCRIPT_DIR"
-  plugin="$SCRIPT_DIR/opencode-plugin"
+  plugin="$STABLE_ROOT/opencode-plugin"
   if output=$(opencode plugin add "$plugin" 2>&1); then
     ok "$output"
   elif [[ "$output" == *"Plugin target must be an npm registry package or Git package specifier"* ]]; then

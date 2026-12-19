@@ -9,7 +9,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
+  renameSync,
   readdirSync,
   rmSync,
   statSync,
@@ -780,9 +782,7 @@ for (const [step, env, message, status] of [
   });
 }
 
-test('OpenCode and all register the checkout plugin and marker; both skips it', t => {
-  const f = setupFixture(t);
-  writeExecutable(path.join(f.bin, 'claude'), '#!/bin/sh\n[ "$1" != plugin ] || echo \'[]\'\nexit 0\n');
+function fakeOpenCodePluginAdd(f) {
   writeExecutable(path.join(f.bin, 'opencode'), `#!/bin/sh
 if [ "$1 $2" = "plugin add" ] && [ "$3" != --help ]; then
   echo "$3" >> "$HOME/plugin-add"
@@ -791,6 +791,44 @@ if [ "$1 $2" = "plugin add" ] && [ "$3" != --help ]; then
 fi
 exit 0
 `);
+}
+
+test('Homebrew OpenCode registration survives an upgrade', t => {
+  const f = setupFixture(t);
+  fakeOpenCodePluginAdd(f);
+  const prefix = path.join(f.tmp, 'prefix');
+  const cellar = path.join(prefix, 'Cellar/agent-companion');
+  const old = path.join(cellar, '1.0.0');
+  const next = path.join(cellar, '1.1.0');
+  const opt = path.join(prefix, 'opt/agent-companion');
+  mkdirSync(old, { recursive: true });
+  renameSync(f.source, path.join(old, 'libexec'));
+  mkdirSync(path.dirname(opt));
+  symlinkSync(old, opt);
+  const conf = path.join(f.home, 'xdg');
+  const link = path.join(conf, 'opencode/plugins/agent-companion');
+  const plugin = path.join(opt, 'libexec/opencode-plugin');
+  function setup(keg) {
+    const r = runSetup(path.join(keg, 'libexec'), f.home, f.codexHome, f.bin, f.log,
+      { XDG_CONFIG_HOME: conf }, ['--host', 'opencode', '--companion', 'none', '--yes']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return r.stdout;
+  }
+  const preview = setup(old);
+  assert.equal(readlinkSync(link), plugin);
+  assert.equal(readFileSync(path.join(f.home, 'plugin-add'), 'utf8').trim(), plugin);
+  assert.ok(preview.includes(`Register the OpenCode plugin from ${plugin}.`));
+  renameSync(old, next);
+  rmSync(opt);
+  symlinkSync(next, opt);
+  assert.equal(realpathSync(link), path.join(next, 'libexec/opencode-plugin'));
+  setup(next);
+});
+
+test('OpenCode and all register the checkout plugin and marker; both skips it', t => {
+  const f = setupFixture(t);
+  writeExecutable(path.join(f.bin, 'claude'), '#!/bin/sh\n[ "$1" != plugin ] || echo \'[]\'\nexit 0\n');
+  fakeOpenCodePluginAdd(f);
   const conf = path.join(f.home, 'xdg');
   const config = path.join(conf, 'opencode/opencode.jsonc');
   const copilotHome = fakeCopilot(f);
