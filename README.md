@@ -39,7 +39,15 @@ agent-companion doctor
 Doctor lists the install commands for each host that lacks the plugin. A host's bridge still writes its launcher to `~/.local/bin`.
 If that directory comes before Homebrew's on your PATH, the launcher runs in place of Homebrew's command.
 
-**Or install from a clone.** OpenCode installs this way and the other hosts can. Source setup also needs jq.
+OpenCode can register Homebrew's copy in place of a clone:
+
+```bash
+bash "$(brew --prefix agent-companion)/libexec/setup.sh" --host opencode
+```
+
+Homebrew's copy serves OpenCode only. Claude Code, Codex CLI and GitHub Copilot CLI install with their own commands above.
+
+**Or install from a clone.** OpenCode installs this way or from Homebrew's copy, and the other hosts can. Source setup also needs jq.
 
 ```bash
 git clone https://github.com/thangaram611/agent-companion.git
@@ -227,7 +235,9 @@ its jobs to finish, then run `opencode reload`. This rebuilds its open directori
 
 Open a fresh session afterwards. Re-trust Codex's hooks when it asks. Restart a running OpenCode service after its jobs finish.
 
-`brew upgrade agent-companion` updates Homebrew's command only. Each host's plugin updates with its row above.
+`brew upgrade agent-companion` updates Homebrew's command and an OpenCode registered from Homebrew's copy.
+Homebrew deletes the old version's files at once, so upgrade after OpenCode's jobs finish, then restart its service.
+Each other host's plugin updates with its row above.
 
 ## Removal
 
@@ -252,7 +262,8 @@ saved defaults, host records, install markers and Claude permission entries in p
 Profile overrides also persist, including Copilot experimental mode, the OpenCode
 idle timeout and Codex's unload delay. Keep them for other users of the profile
 or revert the individual settings you changed. Remove Homebrew's command with
-`brew uninstall agent-companion`.
+`brew uninstall agent-companion`. If OpenCode is registered from Homebrew's copy, unlink it first:
+run the commands above from `$(brew --prefix agent-companion)/libexec`.
 
 ## Live view
 

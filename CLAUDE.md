@@ -128,7 +128,7 @@ sender, mode, state and first line, including `not_delivered` messages.
 | `bridge-server/adapters/{codex,opencode,acp,claude}.mjs` | Provider protocols, history loading, delivery acknowledgement, native progress, usage and model selection. |
 | `scripts/cleanup-watcher.mjs` | Bridge-loss tree termination and the fenced terminal result; never more model work. |
 | `lib/state.mjs` | Atomic edits to shared companion, model and effort settings, and readiness checks shared by all hosts. |
-| `lib/hosts/` | Host registry, paths, lead identity, wake adapters and sandbox guard. |
+| `lib/hosts/` | Host registry, paths, lead identity, wake adapters, sandbox guard and the Homebrew stable root. |
 | `lib/hosts/opencode.mjs` | OpenCode paths, session identity and managed-service prompt wake. |
 | `lib/hosts/copilot.mjs` | Copilot paths, hook identity signing and verification, and wake selection. |
 | `lib/hosts/copilot-notice.mjs` | Per-session socket registration, notice delivery and acknowledgement. |
@@ -207,6 +207,10 @@ sender, mode, state and first line, including `not_delivered` messages.
   unloaded with the control. Set `setup.sh --opencode-idle-timeout` and run `opencode reload`.
 - **The bridge never moves the UI launcher backwards.** It writes a missing launcher or replaces its own
   when the target is gone or older. An install without its own packages gets its host's packages folder on the launcher line, which `ui` reads. It keeps foreign files and other targets of equal, newer or unknown version.
+- **A Homebrew keg's folder is versioned.** `brew upgrade` deletes `Cellar/<name>/<old version>` at once.
+  A path saved outside the install goes through `stableRoot` in `lib/hosts/runtime.mjs`, which returns
+  Homebrew's `opt` path: the OpenCode link and the launcher do. The keg serves OpenCode only. Homebrew
+  moves `README.md` and `LICENSE` out of the tree, so Codex's package cannot build there.
 - **Keep the job marker out of the shared launcher.** Exiting on `AGENT_COMPANION_JOB`
   stops a marked Codex companion because its bridge is required. OpenCode's plugin
   returns early. Copilot ACP gets `--disable-mcp-server agent-bridge` and

@@ -220,13 +220,32 @@ Measured 2026-12-19 on Homebrew 7.0.21:
 | The v1.2.0 tag archive needs no change: `npm ci` installs 134 packages with no native module, and the command and the bridge run from the copy | A copy of the archive, an empty home and Homebrew's Node 26.15.1 as the only Node |
 | Homebrew refuses to load a formula from a tap it does not trust; `brew install` with the formula named in full trusts that formula | `brew audit` before the install was refused; the install printed `Trusted formula` |
 | Homebrew moves `README.md` and `LICENSE` from `libexec` to the keg's root. `scripts/build-codex-marketplace.mjs` copies both, so Codex setup from the keg cannot build its package | The installed keg; the script's file list |
-| `setup.sh` resolves its root through symlinks, so from Homebrew it registers the versioned Cellar folder. The OpenCode link then dangles after `brew upgrade`, and a rerun refuses with an unlink instruction | `pwd -P` run through a symlinked root; the registration check in `setup.sh` |
+| `brew upgrade` deletes the old keg at once. Before the fix, `setup.sh` and the launcher saved the versioned Cellar folder: after the upgrade the OpenCode link dangled, the launcher exited 127, a rerun of setup refused with an unlink instruction, and a bridge start rewrote the launcher to the new Cellar folder | A throwaway formula in a local tap at two versions, a sandbox home and a fake `opencode`, on `c3542e9` |
+| With `stableRoot`, both go through `opt/<name>/libexec`: after the upgrade the link resolves, the launcher runs, a rerun of setup exits 0 and a bridge start leaves the launcher unchanged | The same probe on the fixed tree |
 | A host's bridge writes `~/.local/bin/agent-companion`. Where that directory comes first on the PATH it runs in place of Homebrew's command, and Homebrew says so at install | The install on a machine with both |
 
 | Chunk | Change | Check |
 | --- | --- | --- |
 | I1 | Done 2026-12-19. The formula, the tap and the README's Homebrew commands | `brew install thangaram611/tap/agent-companion`, `brew test`, `brew style` and `brew audit --strict --online` pass on the published tap |
-| I2 | OpenCode registers from Homebrew's copy and the registration survives `brew upgrade`. Needs a release | Not designed yet. A link made from one keg loads the plugin from the next version's keg, and a rerun of setup after the upgrade does not refuse |
+| I2 | Built 2026-12-19, waits for a release. `stableRoot` in `lib/hosts/runtime.mjs` maps a keg's folder to Homebrew's `opt` path. `setup.sh` uses it for the OpenCode link and `lib/ui-launcher.mjs` for the launcher. The user runs `bash "$(brew --prefix agent-companion)/libexec/setup.sh" --host opencode` | A link and a launcher made from one keg work from the next version's keg, and a rerun of setup after the upgrade exits 0: in the suites with a keg-shaped fixture, and live with Homebrew |
+| I3 | After the release: the formula points at it, depends on jq where the system has none, and its caveats print the OpenCode command | `brew upgrade`, `brew test`, `brew style` and `brew audit --strict --online` pass on the published tap |
+
+Not measured: a real OpenCode service loading the plugin through the `opt` link.
+Inferred: a clone install already loads through one link, and
+`opencode-plugin/server.js` finds `hooks/` beside its real folder, so the
+loader resolves links.
+
+Open, found 2026-12-19 and not fixed:
+
+- `setup.sh` run from a keg still accepts `--host claude`, `codex` and
+  `copilot`. Codex's build fails there; the other two save the versioned
+  folder. Proposed: refuse them from a keg and name the host's own commands.
+- The doctor's OpenCode hint is the clone commands even when it runs from a
+  keg. Proposed: name the keg's `setup.sh` there.
+- An OpenCode link that already points into the Cellar folder is kept on a
+  rerun, because it resolves to the same plugin. Only a keg at 1.2.0 could
+  have made one, and no release told anyone to run setup from it.
+
 
 ## Later
 
