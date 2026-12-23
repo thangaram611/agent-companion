@@ -128,6 +128,7 @@ sender, mode, state and first line, including `not_delivered` messages.
 | `bridge-server/controller/records.mjs` | Atomic records, inbox I/O, notice receipts, generation and writer fences, shared terminal result builder. |
 | `bridge-server/controller/process-supervisor.mjs` | Owned process groups, descendant census, termination and PID/birth-identity verification. |
 | `bridge-server/adapters/{codex,opencode,acp,claude}.mjs` | Provider protocols, history loading, delivery acknowledgement, native progress, usage and model selection. |
+| `bridge-server/adapters/opencode-guard.mjs` | Runs in a job's OpenCode server, not in Node: keeps it from taking the owner's saved automations. |
 | `scripts/cleanup-watcher.mjs` | Bridge-loss tree termination and the fenced terminal result; never more model work. |
 | `lib/state.mjs` | Atomic edits to shared companion, model and effort settings, and readiness checks shared by all hosts. |
 | `lib/hosts/` | Host registry, paths, lead identity, wake adapters, sandbox guard and the Homebrew stable root. |
@@ -194,6 +195,12 @@ sender, mode, state and first line, including `not_delivered` messages.
 - **Give OpenCode probes their own port first.** Any `opencode` command can
   start the managed service. Its fixed machine-wide port defaults to 49374.
   A test service there blocks the user's OpenCode. Stop the probe's service on exit.
+- **An OpenCode job must stay out of the owner's automations.** Any OpenCode server
+  runs every automation in the shared database if it gets the lease first, and a job's
+  end kills one midway. `opencode-guard.mjs` is loaded into the job's server through
+  `BUN_INSPECT_PRELOAD` and refuses the lease. It fails silently if Bun or OpenCode
+  changes, so run `node probes/upgrade-check/run.mjs --live opencode` after an upgrade.
+  `automations: false` and a separate database are not substitutes: see Negative Results.
 - **OpenCode answers before its catalog has loaded.** After a cold start on
   2.4.3, `/model/default` and `/model` were empty, then held one provider's
   models and a different default, for about half a second. The adapter reads

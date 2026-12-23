@@ -8,7 +8,7 @@ import { bounded, systemClock } from '../../bridge-server/controller/clock.mjs';
 import { configureGrokFixture, finalText, firstPrompt, followUp, scriptedProvider } from './provider.mjs';
 
 const check = (ok, message) => { if (!ok) throw new Error(message); };
-const scenarios = tool => ['command', 'cold-follow-up', 'interrupt', ...(tool === 'opencode' ? ['http-500'] : tool === 'grok' ? ['background'] : [])];
+const scenarios = tool => ['command', 'cold-follow-up', 'interrupt', ...(tool === 'opencode' ? ['http-500', 'automations'] : tool === 'grok' ? ['background'] : [])];
 
 async function adapterFactory(tool, env, url) {
   if (tool === 'codex') {
@@ -78,7 +78,7 @@ function transcriptFailure(saved) {
 }
 
 export async function runScenarios({ tool, env, cwd, create, supervise = () => new ProcessSupervisor(),
-  transcript = savedTranscript, signal, wire, print }) {
+  transcript = savedTranscript, overdueMs = 3000, signal, wire, print }) {
   let historyId, failed = false, cleanupFailed = false;
   for (const name of scenarios(tool)) {
     const start = performance.now();
@@ -121,6 +121,17 @@ export async function runScenarios({ tool, env, cwd, create, supervise = () => n
       check(history.historyId && (!resume || history.historyId === historyId), 'history identity mismatch');
       if (name === 'command') historyId = history.historyId;
       deadline.throwIfAborted();
+      if (name === 'automations') {
+        // Saved like the owner's own, due in a second, with no other server to
+        // run it. An unguarded job's server runs it on time.
+        const path = '/experimental/automation';
+        const { id } = (await adapter._request(path, { method: 'POST', body: { sessionID: history.historyId, name: 'fixture',
+          trigger: { type: 'at', at: 'in 1 second' }, action: { type: 'prompt', prompt: firstPrompt } } })).data.data;
+        await delay(overdueMs, undefined, { signal: deadline });
+        const automation = (await adapter._request(path + '/' + id)).data.data;
+        check(automation.status === 'active' && automation.runCount === 0, "the job's server ran a saved automation");
+        return;
+      }
       await adapter.deliver({ text: resume ? followUp : firstPrompt });
       deadline.throwIfAborted();
       if (tool === 'opencode') tapEvents(adapter, seen, retry);

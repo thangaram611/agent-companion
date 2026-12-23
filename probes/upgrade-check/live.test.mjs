@@ -152,6 +152,7 @@ async function simulate(tool, fault, transcript = () => saved) {
         return done.promise;
       },
       interrupt() { done.resolve({ outcome: fault === 'interrupt' ? 'completed' : 'interrupted' }); },
+      _request() { return { data: { data: { id: 'automation', status: 'active', runCount: fault === 'automations' ? 1 : 0 } } }; },
       close() {},
     };
   };
@@ -160,7 +161,7 @@ async function simulate(tool, fault, transcript = () => saved) {
     const cleanupFault = (fault === 'cleanup' && job === 3) || (fault === 'background-cleanup' && job === 4);
     return { gone: !cleanupFault };
   } });
-  const code = await runScenarios({ tool, env: { HOME: '/fixture' }, create, supervise, transcript, wire, signal: new AbortController().signal, print: line => lines.push(line) });
+  const code = await runScenarios({ tool, env: { HOME: '/fixture' }, create, supervise, transcript, wire, overdueMs: 0, signal: new AbortController().signal, print: line => lines.push(line) });
   return { lines, code, starts, stopped };
 }
 
@@ -213,8 +214,9 @@ test('runner requires cold history on a fresh job and native interruption plus v
 test('OpenCode lists observed event types only on a failed scenario', async () => {
   const { lines, code } = await simulate('opencode');
   assert.equal(code, 0);
-  assert.equal(lines.length, 4);
+  assert.equal(lines.length, 5);
   for (const line of lines) assert.match(line, /^opencode \S+ pass \d+ms$/);
+  assert.match((await simulate('opencode', 'automations')).lines[4], /^opencode automations fail \d+ms the job's server ran a saved automation/);
   const failed = await simulate('opencode', 'interrupt');
   assert.equal(failed.code, 1);
   assert.match(failed.lines[3], /^opencode http-500 fail \d+ms .* events=session.retry.scheduled,session.step.started request=/);

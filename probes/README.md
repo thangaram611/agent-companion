@@ -48,6 +48,7 @@ including cleanup. A scenario has 30 seconds. Any failure exits nonzero.
 | `interrupt` | Grok starts the recorder’s cancellable shell command and waits for it to appear in progress. Other providers hold a model stream open. The adapter must interrupt the active turn and return an interrupted or cancelled outcome. The real process supervisor must verify the owned tree is gone after each scenario. |
 | `background` (Grok) | The provider receives the result of its background `Shell` call. After the first prompt ends, command exit wakes the parent. The bridge returns `interim-answer` and `fixture-done` separated by a blank line, reports more tokens than the first prompt spent and verifies tree cleanup. |
 | `http-500` (OpenCode) | The provider returns HTTP 500. The adapter must observe failure or OpenCode scheduling a retry, at which point the probe interrupts it. Failed OpenCode scenarios list the event types observed on the adapter's `/api/event` stream. |
+| `automations` (OpenCode) | An automation due in one second is saved in the probe's database with no other OpenCode running. Three seconds later the job's server must not have run it. |
 
 The provider speaks Anthropic Messages to Claude, OpenAI Responses to Codex,
 and OpenAI Chat Completions to Grok's loopback model, Copilot's offline BYOK and OpenCode's isolated

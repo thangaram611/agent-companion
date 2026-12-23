@@ -4,10 +4,31 @@
 import { createServer } from 'node:http';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
+import { registerHooks } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, appendFileSync, renameSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
+
+// OpenCode 2.5.1's start, as measured: Bun runs BUN_INSPECT_PRELOAD before the
+// program, which then asks for the automations role with this statement.
+async function claimAutomations(path) {
+  const bunSqlite = `import { DatabaseSync } from 'node:sqlite';
+    export class Database extends DatabaseSync { run(sql) { this.exec(sql); } query(sql) { return this.prepare(sql); } }`;
+  registerHooks({ resolve: (name, context, next) => name === 'bun:sqlite'
+    ? { url: 'data:text/javascript,' + encodeURIComponent(bunSqlite), shortCircuit: true } : next(name, context) });
+  if (process.env.BUN_INSPECT_PRELOAD) await import(process.env.BUN_INSPECT_PRELOAD);
+  const { Database } = await import('bun:sqlite');
+  const db = new Database(path), now = Date.now();
+  const save = (key, value) => db.query(`insert into "kv" ("key", "value", "time_created", "time_updated") values (?, ?, ?, ?)
+    on conflict ("kv"."key") do update set "value" = ?, "time_updated" = ?
+    where json_extract("kv"."value", '$.owner') = ? or json_extract("kv"."value", '$.until') <= ? returning "key"`)
+    .all(key, value, now, now, value, now, 'job', now);
+  save('automation:leader', JSON.stringify({ owner: 'job', until: now + 60_000 }));
+  save('other', '{}');
+  db.close();
+  writeFileSync(path + '.env', String(process.env.BUN_INSPECT_PRELOAD));
+}
 
 const row = { pid: process.pid, ppid: process.ppid, pgid: process.pid, birthTime: `${process.pid}:${performance.timeOrigin}` };
 if (process.argv[2] === 'tool') {
@@ -33,6 +54,7 @@ if (process.argv[2] === 'tool') {
   log({ argv: process.argv.slice(2), cwd: process.cwd(), pwd: process.env.PWD });
   if (process.argv[2] !== 'serve') process.exit(90); // readiness must not probe
   if (mode === 'crash') process.exit(1);
+  if (mode === 'automations') await claimAutomations(process.env.FAKE_OPENCODE_DATABASE);
   const capture = mode === 'background' && JSON.parse(readFileSync(new URL('../fixtures/opencode-background-2.4.0.json', import.meta.url)))[process.env.FAKE_OPENCODE_CAPTURE || 'timeout'];
   let replaySession, replayRunning;
   const store = join(dir, 'history.json');

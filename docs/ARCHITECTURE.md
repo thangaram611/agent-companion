@@ -340,6 +340,9 @@ the canonical requested directory; the historical 2.0.25 tool-runtime cwd issue
 is why both are set. Events are filtered by session id; terminal transcript
 projection is bounded by this job's admitted user message and idle outcome.
 OpenCode 1.x is dropped. Permissions follow OpenCode's own server configuration.
+The server shares the owner's database, so it has their logins and they can open
+its sessions. `opencode-guard.mjs` runs inside it before OpenCode and keeps it from
+taking the owner's saved automations; see [Negative Results](#negative-results).
 
 Codex selects an executable/helper pair before each runtime starts, using
 `lib/codex-install.mjs`. The configured `CODEX_BIN` or PATH anchors the version;
@@ -815,6 +818,25 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   `/api/shell` command all unloaded at 118–120 s alongside the idle control.
   The bridge has no heartbeat. Set the directory timeout and reload OpenCode.
   [OpenCode measurements](OPENCODE_HOST_PLAN.md)
+- **OpenCode has no switch that keeps a server out of automations (2.5.1, 2026-12-23).**
+  Every server process asks for the role with a lease row, `automation:leader` in the
+  database's `kv` table, and the holder runs every saved automation until it exits.
+  With the owner's OpenCode closed, or opened during a job, the job's server ran a
+  one-time automation and killed it midway; it was recorded as done. The guard drops
+  that row in the job's own connection, and the owner's server then ran it to the end
+  in all three states. The job wrote the same tables as before. What did not work:
+  - `automations: false` for the job marked the owner's overdue automation `disabled`
+    and postponed it an hour.
+  - A separate `OPENCODE_DB` has none of the owner's logins, which live in that
+    database, and they cannot see the job's sessions. A copy has the logins, but a
+    login refreshed during the job is saved only in the copy, which can leave the
+    owner's own copy dead (read in the source, not measured).
+  - A lease held by the bridge also stops the owner's server when it opens.
+  - A server plugin loads only after the lease is taken. `serve --stdio` takes it too.
+  - A job in the owner's background service would start that service when it is
+    closed, leave it running and give up the owned process tree and the job marker.
+  - `BUN_OPTIONS` is ignored, because OpenCode's build ends its runtime options with
+    `--`. `BUN_INSPECT_PRELOAD` still works.
 - **The shared launcher must ignore `AGENT_COMPANION_JOB` (2026-11-23).**
   Codex requires the bridge at startup. Exiting the launcher in a marked Codex
   companion would stop the job. OpenCode skips registration in its plugin, and

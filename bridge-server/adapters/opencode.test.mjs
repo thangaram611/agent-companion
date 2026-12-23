@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { SANDBOX_HOME } from '../../test/sandbox-home.mjs';
 import { waitForResult, ManualClock, until, deferred } from '../../test/controller/helpers.mjs';
@@ -100,6 +101,19 @@ function setup(t, extra = {}) {
   const finish = (sent) => settle(waitForResult(controller, { thread: records.readJob(sent.jobId).thread, jobId: sent.jobId, timeoutMs: 100_000 }));
   return { dir, env, clock, provider, controller, records, adapters, supervisors, send, settle, finish, requests };
 }
+
+test("a job's server never takes the automations role in the owner's OpenCode database", async t => {
+  const path = join(realpathSync(mkdtempSync(join(SANDBOX_HOME, 'opencode-automations-'))), 'opencode.db');
+  const owner = new DatabaseSync(path);
+  t.after(() => owner.close());
+  owner.exec('CREATE TABLE kv (key text PRIMARY KEY, value text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL)');
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'automations', FAKE_OPENCODE_DATABASE: path });
+  assert.equal((await h.finish(await h.send())).outcome, 'completed');
+  // Only the role is refused: the job's other rows are saved, and the owner's server can still take it.
+  assert.deepEqual(owner.prepare('SELECT key FROM kv').all().map(r => r.key), ['other']);
+  owner.exec("INSERT INTO kv VALUES ('automation:leader', '{}', 0, 0)");
+  assert.equal(readFileSync(path + '.env', 'utf8'), 'undefined', 'a command the job runs must not inherit the guard');
+});
 
 test('openHistory waits for the final OpenCode default before delivering', async t => {
   const h = setup(t, { FAKE_OPENCODE_MODE: 'staged-catalog' });

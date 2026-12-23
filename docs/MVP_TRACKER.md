@@ -420,13 +420,16 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
   leaves without joining. Exiting the process there instead took 0.5 s. Dropping
   the variable needs that change, would load the person's installed plugins into
   each job, and would stop jobs on 1.0.118 and 1.0.119. Decide before dropping it.
-- OpenCode automations (measured 2026-12-23 on 2.5.1): a job's `opencode serve` runs
-  the owner's saved automations, from any folder, when no other OpenCode server was
-  running at its start, and keeps them until the job ends. One server per database
-  runs them, so none fired twice. A one-time automation whose command or prompt was
-  still running when the job ended was killed, recorded as done and not run again.
-  `{"automations": false}` for the job alone is no fix: it postponed the owner's
-  overdue automation by an hour in the shared database.
+- OpenCode automations (fixed 2026-12-23, measured on 2.5.1): a job's server took
+  over the owner's saved automations and cut one short when the job ended. A
+  [guard](ARCHITECTURE.md#negative-results) now keeps it out. Still open:
+  - The guard relies on `BUN_INSPECT_PRELOAD`, which Bun does not document, and on
+    OpenCode's lease row. If either changes, jobs still work but the take-over
+    returns. `run.mjs --live opencode` fails its `automations` row when that happens.
+  - OpenCode also publishes a Node build, `@opencode/cli-node`. Node ignores the
+    variable, so the guard cannot work there. Not measured.
+  - Ask OpenCode for a `serve` switch that leaves automations to other servers, then
+    drop the guard.
 - Phase 5: include a workspace-diff summary on failure, with explicit observation
   limits; partial assistant text does not establish what changed on disk.
 - Permission mirroring remains a separate decision: align companion access
