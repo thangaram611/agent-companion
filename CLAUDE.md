@@ -221,8 +221,10 @@ sender, mode, state and first line, including `not_delivered` messages.
   available, and our host plugin installs one for the wake (measured 2026-12-03:
   no answer in 30 s; 24 ms with `COPILOT_PLUGIN_DIR_ONLY=true`). The variable hides
   installed plugins from that process only. Never pass `--no-experimental`: Copilot
-  saves it to the profile, which turned the host's wake off. A person's own
-  extension still stops the job at its start deadline.
+  saves it to the profile, which turned the host's wake off. 1.0.129 opens the
+  session without the variable, but our marked extension leaves without joining and
+  the first turn waits 30 s for it (measured 2026-12-23). A person's own extension
+  loads in the job and costs the same 30 s if it never joins.
 - **Copilot's wake needs experimental mode.** Setup runs `copilot config experimental true`
   profile-wide. Copilot hides MCP server instructions by default, so tool descriptions
   must stand alone. Plugin calls time out at 180 s by default. Our manifest sets 1,320 s.

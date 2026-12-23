@@ -105,8 +105,8 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
 - A Copilot companion job runs without the person's installed Copilot plugins
   (`COPILOT_PLUGIN_DIR_ONLY=true`). With experimental mode on, Copilot 1.0.119
   does not open an ACP session while any extension is available, and our host
-  plugin installs one. A person's own extension still stops the job at its start
-  deadline.
+  plugin installs one. 1.0.129 opens it (2026-12-23). A person's own extension
+  now loads in the job; one that never joins delays the first turn by 30 s.
 - Live bridge check, 2026-11-23 (isolated homes, local Ollama `gpt-oss:20b`, 32k context): Copilot CLI 1.0.114 recalled the code word on the same thread and refused steer with `intervention_unavailable` (reason `capability`). Claude Code 2.1.330 steer joined two messages in one turn. On both companions, queue ran a second turn. Interrupt ended the first turn as `interrupted` and answered in the second.
 - OpenCode 1.x is dropped; only the authenticated 2.x HTTP contract is shipped.
 - Codex desktop remains unqualified. TUI-only rows require operator actions:
@@ -363,14 +363,27 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
 - Qualify GitHub-hosted Copilot models once this account can open a session.
   It still gets 403 on `session/new`.
 - Copilot local providers (found 2026-12-03 on 1.0.119): Copilot removes `COPILOT_OFFLINE` and `COPILOT_PROVIDER_*` from an MCP server's environment, so a Copilot lead cannot run a Copilot companion on a local provider.
-- Copilot ACP and extensions (found 2026-12-03, not reported upstream): with
-  experimental mode on, `copilot --acp` never answers `session/new` while any
-  extension is available. Any other tool that starts `copilot --acp` on a
-  profile with our host plugin gets no session. Recheck after each Copilot
-  upgrade and drop `COPILOT_PLUGIN_DIR_ONLY` once the session opens.
-- Copilot steering (found 2026-12-23): 1.0.129's `initialize` advertises
-  `_meta.steering.supported: true`. The registry's note that a second prompt
-  cancels the running turn was measured on 1.0.114. Re-measure before changing it.
+- Copilot ACP and extensions (found 2026-12-03 on 1.0.119, fixed upstream by
+  1.0.124, rechecked 2026-12-23 on 1.0.129): with our plugin and experimental mode
+  on, `session/new` answers within 0.15 s without `COPILOT_PLUGIN_DIR_ONLY`, and
+  another tool that starts `copilot --acp` gets a session and a turn in 0.5 s. A
+  marked job's first turn then waits 30 s, new or loaded, because our extension
+  leaves without joining. Exiting the process there instead took 0.5 s. Dropping
+  the variable needs that change, would load the person's installed plugins into
+  each job, and would stop jobs on 1.0.118 and 1.0.119. Decide before dropping it.
+- Copilot steering (measured 2026-12-23 on 1.0.129): `_session/steering` with
+  `sessionId` and `prompt` joins the running turn, during a command, a model call or
+  a slow start. The first prompt still gives the one answer. A foreground command
+  moves to the background so the model reads the message at once. With no turn
+  running it answers `promptRequired` and does nothing. Copilot's changelog dates it
+  to 1.0.125. A second `session/prompt` still cancels. The adapter does not use it yet.
+- OpenCode automations (measured 2026-12-23 on 2.5.1): a job's `opencode serve` runs
+  the owner's saved automations, from any folder, when no other OpenCode server was
+  running at its start, and keeps them until the job ends. One server per database
+  runs them, so none fired twice. A one-time automation whose command or prompt was
+  still running when the job ended was killed, recorded as done and not run again.
+  `{"automations": false}` for the job alone is no fix: it postponed the owner's
+  overdue automation by an hour in the shared database.
 - Phase 5: include a workspace-diff summary on failure, with explicit observation
   limits; partial assistant text does not establish what changed on disk.
 - Permission mirroring remains a separate decision: align companion access

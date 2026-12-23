@@ -360,7 +360,9 @@ A second Copilot `session/prompt` cancelled the running prompt
 (`stopReason: cancelled`) and answered the new one. The bridge therefore
 refuses steer. By default it holds the message until the turn ends, then
 sends the next prompt on the same connection. Interrupt sends `session/cancel`
-first.
+first. Copilot 1.0.129 still cancels on a second prompt and has a separate
+request, `_session/steering`, that joins the running turn (2026-12-23). The bridge
+does not use it yet.
 
 Grok Build 1.0.98 (2026-12-02) queues a second ACP prompt even with steer enabled.
 The bridge queues by default and supports interrupt. A cold load replays history

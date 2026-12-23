@@ -155,7 +155,8 @@ with `history_unavailable`. Queue is the default. Steer is unavailable because a
 second prompt cancels the running turn. Interrupt cancels, then sends the new text.
 A companion job runs without your installed Copilot plugins, so their tools, hooks and
 MCP servers are absent in it. With experimental mode on, an extension of your own in
-`$COPILOT_HOME/extensions/` stops the job at its 10-second start deadline (measured on 1.0.119).
+`$COPILOT_HOME/extensions/` loads in the job (measured on 1.0.129). On 1.0.119 it stopped the
+job at its 10-second start deadline.
 
 **Codex CLI.** Use `codex login` or configure API-key login. Inherit the configured
 model or request one explicitly. Codex checks effort for listed models. For an
