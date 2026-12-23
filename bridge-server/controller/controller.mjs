@@ -491,7 +491,9 @@ export class Controller {
     const saved = this.records.readResult(job.jobId);
     if (this.live.has(job.jobId) || saved?.stopEvidence?.gone || job.cleanup?.gone || !job.processes?.pid) return this.status({ thread });
     const supervisor = this.createSupervisor({ record: job.processes, clock: this.clock });
-    const stopEvidence = await supervisor.verifyGone();
+    // This runs once per bridge start, so ask again when the listing itself failed.
+    let stopEvidence = await supervisor.verifyGone();
+    for (let n = 1; stopEvidence.error && n < 5; n++) stopEvidence = await supervisor.verifyGone();
     if (!stopEvidence.gone) return this.status({ thread });
     const terminal = job.terminal;
     discardInterventions(job);

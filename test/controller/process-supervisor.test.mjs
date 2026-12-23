@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { systemClock } from '../../bridge-server/controller/clock.mjs';
 import { ProcessSupervisor, readProcessTable, pidAlive } from '../../bridge-server/controller/process-supervisor.mjs';
 import { ManualClock, until } from './helpers.mjs';
 import { fixtureSupervisor } from './fixture-table.mjs';
@@ -114,6 +115,162 @@ test('cleanup after a failed start finds the descendants before it kills the roo
   assert.deepEqual(tree.alive(), []);
 });
 
+// The real ps without its 1 s cap, which a loaded machine can miss five times in a row.
+const listing = () => readProcessTable(new ManualClock());
+
+test('a helper left by a root that exited before the first listing is signalled and verified gone', async (t) => {
+  const supervisor = new ProcessSupervisor({ processTable: async () => { await exited; return listing(); } });
+  const started = supervisor.spawn(['/bin/sh', '-c', 'sleep 60 >/dev/null & echo $!'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  started.catch(() => {});
+  const exited = once(supervisor.child, 'exit');
+  const helper = Number((await once(supervisor.child.stdout, 'data'))[0]);
+  t.after(() => { if (pidAlive(helper)) process.kill(helper, 'SIGKILL'); });
+  await assert.rejects(started, { message: 'runtime_unavailable' });
+  const evidence = await supervisor.terminate({ graceMs: 0 });
+  assert.equal(evidence.gone, true, evidence.error);
+  assert.equal(pidAlive(helper), false, 'the helper is gone when the tree is reported gone');
+  assert.ok(evidence.signals.some((s) => s.pid === helper && s.signal === 'SIGTERM'));
+});
+
+test('a helper that a named root starts just before it exits by itself is signalled and verified gone', async (t) => {
+  const supervisor = new ProcessSupervisor({ processTable: listing });
+  const started = supervisor.spawn(['/bin/sh', '-c', 'read x; sleep 60 >/dev/null & echo $!'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const exited = once(supervisor.child, 'exit'), output = once(supervisor.child.stdout, 'data');
+  await started;
+  assert.deepEqual(supervisor.serialize().processes.map((p) => p.pid), [supervisor.child.pid]);
+  supervisor.child.stdin.end('go\n');
+  const helper = Number((await output)[0]);
+  t.after(() => { if (pidAlive(helper)) process.kill(helper, 'SIGKILL'); });
+  await exited;
+  const evidence = await supervisor.terminate({ graceMs: 0 });
+  assert.equal(evidence.gone, true, evidence.error);
+  assert.equal(pidAlive(helper), false, 'the helper is gone when the tree is reported gone');
+  assert.ok(evidence.signals.some((s) => s.pid === helper && s.signal === 'SIGTERM'));
+});
+
+test('cleanup of a root that exited during a failed start closes what it left inside and outside its group', async (t) => {
+  const tree = await slowTree(t, 5);
+  await assert.rejects(tree.started, { message: 'ps timed out after 1000 ms' });
+  const exited = once(tree.supervisor.child, 'exit');
+  tree.supervisor.child.send('exit');
+  await exited;
+  assert.equal(tree.alive().length, 2);
+  assert.equal((await tree.supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(tree.alive(), []);
+});
+
+// A real root that exits by itself: before any listing, or after one that named it with
+// the birth time `named`. The rows are injected and nothing real is signalled.
+async function exitedRoot(rowsFor, signal, named) {
+  const signals = [], rows = new Map();
+  const supervisor = new ProcessSupervisor({
+    clock: { ...systemClock, now: () => Date.UTC(2026, 11, 23, 10, 0, 5, 900) },
+    onRecord: (record) => { supervisor.saved = record; },
+    processTable: async () => { if (!named) await exited; return new Map(rows); },
+    signal: (pid, sig) => { signals.push([pid, sig]); signal(rows, pid, sig); } });
+  const started = supervisor.spawn(['/bin/sh', '-c', 'read x'], { stdio: ['pipe', 'ignore', 'ignore'] });
+  const exited = once(supervisor.child, 'exit'), { pid } = supervisor.child;
+  if (named) { rows.set(pid, { pid, pgid: pid, ppid: 1, birthTime: named }); await started; rows.delete(pid); }
+  for (const row of rowsFor(pid)) rows.set(row.pid, { ppid: 1, ...row });
+  supervisor.child.stdin.end();
+  if (named) await exited; else await assert.rejects(started, { message: 'runtime_unavailable' });
+  return { supervisor, signals, rows, pgid: pid };
+}
+const at = (second) => `Wed Dec 23 10:00:0${second} 2026`;
+
+test('a process older than the spawn is left alone even in the group of a root that was never identified', async () => {
+  const { supervisor, signals } = await exitedRoot((pgid) => [
+    { pid: 990001, pgid, birthTime: 'Wed Dec 23 09:59:58 2026' },
+    { pid: 990002, pgid, birthTime: at(3) },
+    { pid: 990003, pgid, birthTime: at(4) },
+    { pid: 990004, pgid, birthTime: at(5) },
+    { pid: 990005, pgid, birthTime: at(6) },
+    { pid: 990006, pgid: 990006, birthTime: at(6) },
+  ], (rows, pid) => rows.delete(pid));
+  assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
+  // Linux ps can print a birth one second early, so the second before the spawn is not proof of an older process.
+  assert.deepEqual(signals, [990003, 990004, 990005].map((pid) => [pid, 'SIGTERM']), 'by pid only: a group signal would reach the older process');
+});
+
+test('a process older than a named root is left alone in the group that root left', async () => {
+  const { supervisor, signals } = await exitedRoot((pgid) => [
+    { pid: 990001, pgid, birthTime: at(4) },
+    { pid: 990002, pgid, birthTime: at(5) },
+    { pid: 990003, pgid, birthTime: at(6) },
+    { pid: 990004, pgid: 990004, birthTime: at(6) },
+  ], (rows, pid) => rows.delete(pid), at(5));
+  assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(signals, [[990002, 'SIGTERM'], [990003, 'SIGTERM']], 'by pid only: a group signal would reach the older process');
+});
+
+test('a helper forked while the group a named root left is killed is saved as a survivor', async () => {
+  const { supervisor, signals, rows } = await exitedRoot((pgid) => [{ pid: 990001, pgid, birthTime: at(6) }], (rows, pid, sig) => {
+    if (sig !== 'SIGKILL') return;
+    rows.set(990002, { ...rows.get(pid), pid: 990002, birthTime: at(7) }); rows.delete(pid);
+  }, at(5));
+  const evidence = await supervisor.terminate({ graceMs: 0 });
+  assert.deepEqual(signals, [[990001, 'SIGTERM'], [990001, 'SIGKILL']]);
+  assert.equal(evidence.gone, false);
+  assert.deepEqual(evidence.survivors.map((p) => p.pid), [990002]);
+  // Recovery at the next bridge start has only the saved record.
+  assert.equal((await new ProcessSupervisor({ record: supervisor.saved, processTable: async () => rows }).verifyGone()).gone, false);
+});
+
+// What the cleanup watcher starts from: a saved record and no child handle.
+function savedRoot(birthTime, rows, signal = () => {}) {
+  const signals = [], table = new Map(rows.map((row) => [row.pid, { ppid: 1, ...row }]));
+  const root = { pid: 990000, pgid: 990000, birthTime };
+  const supervisor = new ProcessSupervisor({ record: { ...root, processes: birthTime ? [root] : [] }, processTable: async () => new Map(table),
+    signal: (pid, sig) => { signals.push([pid, sig]); signal(table, pid, sig); } });
+  return { supervisor, signals };
+}
+
+test('terminate from a saved record adopts what a named root left in its group, and nothing older', async () => {
+  const left = [
+    { pid: 990001, pgid: 990000, birthTime: at(4) },
+    { pid: 990002, pgid: 990000, birthTime: at(5) },
+    { pid: 990003, pgid: 990000, birthTime: at(6) },
+    { pid: 990004, pgid: 990004, birthTime: at(6) },
+  ];
+  const { supervisor, signals } = savedRoot(at(5), left, (table, pid, sig) => { if (sig === 'SIGKILL') table.delete(pid); });
+  const evidence = await supervisor.terminate({ graceMs: 0 });
+  assert.deepEqual(signals, [[990002, 'SIGTERM'], [990003, 'SIGTERM'], [990002, 'SIGKILL'], [990003, 'SIGKILL']]);
+  assert.equal(evidence.gone, true);
+  const stuck = await savedRoot(at(5), left).supervisor.terminate({ graceMs: 0 });
+  assert.equal(stuck.gone, false);
+  assert.deepEqual(stuck.survivors.map((p) => p.pid), [990002, 990003]);
+});
+
+test('terminate from a saved record adopts nothing when the root’s pid was reused or the root was never named', async () => {
+  const helper = { pid: 990001, pgid: 990000, birthTime: at(6) };
+  const reused = savedRoot(at(5), [{ pid: 990000, pgid: 990000, birthTime: at(6) }, helper]);
+  assert.equal((await reused.supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(reused.signals, []);
+  const unnamed = savedRoot(null, [helper]);
+  assert.equal((await unnamed.supervisor.terminate({ graceMs: 0 })).gone, false);
+  assert.deepEqual(unnamed.signals, []);
+});
+
+for (const named of [undefined, at(5)]) test(`a row under the exited root’s own pid means the number was reused, so its group is not ours (${named ? 'named' : 'never named'})`, async () => {
+  const { supervisor, signals } = await exitedRoot((pgid) => [
+    { pid: pgid, pgid, birthTime: at(6) }, { pid: 990001, ppid: pgid, pgid, birthTime: at(6) },
+  ], () => {}, named);
+  assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(signals, []);
+});
+
+test('a helper of an unidentified root that survives SIGKILL is a survivor, and its saved record never verifies', async () => {
+  const { supervisor, signals, rows } = await exitedRoot((pgid) => [{ pid: 990001, pgid, birthTime: at(5) }], () => {});
+  const evidence = await supervisor.terminate({ graceMs: 0 });
+  assert.equal(evidence.gone, false);
+  assert.deepEqual(evidence.survivors.map((p) => p.pid), [990001]);
+  assert.deepEqual(signals, [[990001, 'SIGTERM'], [990001, 'SIGKILL']]);
+  // The watcher and recovery start from the record alone. They cannot know that the root exited.
+  const saved = new ProcessSupervisor({ record: supervisor.serialize(), processTable: async () => new Map(rows), signal: (pid) => rows.delete(pid) });
+  assert.equal((await saved.terminate({ graceMs: 0 })).gone, false);
+  assert.equal(rows.size, 0, 'the recorded helper is still signalled');
+});
+
 test('a close during a slow start does not wait for another listing', async (t) => {
   const { deferred } = await import('./helpers.mjs');
   const first = deferred();
@@ -210,6 +367,19 @@ test('a reported pid that names a process older than the root is a collision, no
   assert.equal(evidence.gone, true); assert.deepEqual(evidence.survivors, []);
   await supervisor._signal('SIGTERM');
   assert.equal(signals.some(([pid]) => pid === daemon.pid), false);
+});
+
+test('births compare in UTC when the bridge runs in a daylight-saving zone', async (t) => {
+  const zone = process.env.TZ;
+  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  process.env.TZ = 'America/New_York'; // Node applies this at once. 02:00 to 03:00 on 14 March 2027 does not exist there.
+  assert.equal(new Date(2027, 2, 14, 12).getTimezoneOffset(), 240);
+  const before = 'Sun Mar 14 02:59:59 2027', after = 'Sun Mar 14 03:00:01 2027';
+  for (const [rootBorn, reportedBorn, adopted] of [[before, after, true], [after, before, false]]) {
+    const root = { pid: 91001, pgid: 91001, ppid: 1, birthTime: rootBorn }, reported = { pid: 91002, pgid: 91002, ppid: 1, birthTime: reportedBorn };
+    const supervisor = new ProcessSupervisor({ record: { ...root, processes: [root] }, processTable: async () => new Map([root, reported].map((row) => [row.pid, row])) });
+    assert.equal(await supervisor.recordDescendant(reported.pid), adopted, `root ${rootBorn}, reported ${reportedBorn}`);
+  }
 });
 
 test('real sibling process tree stays alive when the first owned tree closes', async (t) => {

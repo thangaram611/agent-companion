@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { diskSnapshot as disk } from './helpers.mjs';
 import { Controller } from '../../bridge-server/controller/controller.mjs';
+import { ProcessSupervisor } from '../../bridge-server/controller/process-supervisor.mjs';
 import { Records } from '../../bridge-server/controller/records.mjs';
 import { setupController as setup, fakeAdapter, deferred } from './helpers.mjs';
 
@@ -315,6 +316,40 @@ test('startup recovery verifies absence without adopting live work or mutating s
   assert.equal(recovered.result.text, 'saved partial');
   assert.equal(recovered.result.selectedEffort, 'low');
   assert.equal(recovered.state, 'closed');
+});
+
+test('startup recovery asks again for a missed listing, five times at most, and never for a survivor', async () => {
+  const root = { pid: 91001, pgid: 91001, birthTime: 'old' };
+  for (const [misses, rows, state, listings] of [[1, [], 'closed', 2], [4, [], 'closed', 5], [Infinity, [], 'job_not_controlled', 5], [0, [root], 'job_not_controlled', 1]]) {
+    const h = setup();
+    const job = h.records.begin({ thread: 'old', companion: 'fake', cwd: h.dir, text: 'work', jobId: 'old', now: h.clock.now() }, 0);
+    h.records.writeJob({ ...job, state: 'running', processes: { ...root, processes: [root] } });
+    let calls = 0;
+    const fresh = new Controller({ records: h.records, clock: h.clock, createSupervisor: (options) => new ProcessSupervisor({ ...options, processTable: async () => {
+      if (++calls <= misses) throw new Error('ps timed out after 1000 ms');
+      return new Map(rows.map((row) => [row.pid, row]));
+    } }) });
+    assert.equal((await fresh.recover({ thread: 'old' })).state, state, `${misses} missed`);
+    assert.equal(calls, listings, `${misses} missed`);
+  }
+});
+
+test('startup recovery adopts and signals nothing, whatever the listing shows', async () => {
+  const root = { pid: 91001, pgid: 91001, ppid: 1, birthTime: 'Wed Dec 23 10:00:05 2026' }, later = 'Wed Dec 23 10:00:06 2026';
+  const helper = { pid: 91002, pgid: 91001, ppid: 1, birthTime: later };
+  for (const [rows, state] of [[[helper], 'closed'], [[{ ...root, birthTime: later }, helper], 'closed'], [[root, helper], 'job_not_controlled']]) {
+    const h = setup();
+    const job = h.records.begin({ thread: 'old', companion: 'fake', cwd: h.dir, text: 'work', jobId: 'old', now: h.clock.now() }, 0);
+    const processes = { pid: root.pid, pgid: root.pgid, birthTime: root.birthTime, processes: [{ pid: root.pid, pgid: root.pgid, birthTime: root.birthTime }] };
+    h.records.writeJob({ ...job, state: 'running', processes });
+    const signals = []; let supervisor;
+    const fresh = new Controller({ records: h.records, clock: h.clock, createSupervisor: (options) => supervisor = new ProcessSupervisor({ ...options,
+      processTable: async () => new Map(rows.map((row) => [row.pid, row])), signal: (...args) => signals.push(args) }) });
+    assert.equal((await fresh.recover({ thread: 'old' })).state, state);
+    assert.deepEqual(signals, []);
+    assert.deepEqual(supervisor.serialize(), processes);
+    assert.deepEqual(h.records.readJob('old').processes, processes);
+  }
 });
 
 test('a native outcome is durable before close; final publication waits for exit evidence', async () => {

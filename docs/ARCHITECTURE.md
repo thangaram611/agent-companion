@@ -492,6 +492,17 @@ again and can still identify the root and its descendants. If it cannot, it kill
 the root through its child handle and reports `cleanup_unverified` with the `ps`
 error, about 10 s after the spawn. Before 2026-12-23 one missed listing failed
 the start, and one missed during the close could leave the tree running.
+Once the root has exited, ancestry no longer finds what it left. Each
+listing then adopts the processes in the group the root led: none older than the
+root, and none at all once another process has the root's pid. If no listing ever
+named the root, the second before the spawn stands in for its birth. Adopted
+processes are signalled by pid, not by group, and verified like any recorded
+process. The cleanup watcher does the same from the saved record when the root it
+names is missing from the listing, and adds what it finds to that record.
+Recovery adopts and signals nothing; it checks the recorded processes only.
+Neither verifies the tree of a root that was never named.
+Recovery at bridge start asks up to five times when the listing fails, and does
+not ask again when it shows a survivor.
 A previous job still running elsewhere or never verified gone refuses the next send
 with `previous_job_unverified`. Closure attempts native interrupt
 and protocol close with bounded waits, then SIGTERM to the group and recorded
@@ -996,6 +1007,23 @@ These passive fixtures establish host signals, not the shipped cleanup implement
   `ps`: at load 14, three launches of `/usr/bin/true` within seven seconds took
   1.3 to 2.0 s, and the `ps` started right after each took about 0.1 s. The
   cause is not known. The supervisor keeps the 1 s cap and asks again.
+- **A root that exited does not mean its tree is gone (2026-12-23).** With
+  `sh -c 'sleep 60 & exit 0'` as the root, cleanup reported `gone: true` with the
+  helper alive in 57 of 60 runs on macOS. In 23 the root had exited before the
+  first listing was read, so nothing was recorded. In 34 the listing named the root
+  before it started the helper, which then had no living parent to be found
+  through. After a bridge loss the watcher left the helper of a root that exited
+  after the handoff in 20 of 20 runs. All three now adopt the group.
+- **A group signal is no surer than a signal per pid once the root has exited
+  (2026-12-23).** With a helper that ignores SIGTERM and starts a process every
+  20 ms, one process outlived the group's SIGKILL in 12 of 12 runs on macOS, and
+  SIGKILL by pid in 5 of 12 interleaved runs. Both report it as a survivor. The
+  cause is not known. Signals by pid cannot reach a process older than the root.
+- **Linux `ps` can print a birth one second early.** procps 4.0.4 adds whole
+  seconds since boot to a boot time without its fraction (source read 2026-12-23,
+  not measured). A root that was never named is therefore dated to the second
+  before its spawn, on every platform. On macOS 60 of 60 births read the spawn's
+  own second.
 - **Historical (retired design): Exec's resume limit is not a Codex limit.** App-server `thread/resume` rejoins
   a running turn across bridge death. See
   [`RELIABILITY_REMEDIATION.md` §2](RELIABILITY_REMEDIATION.md#running-thread-recovery--measured-2026-08-10).

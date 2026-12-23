@@ -29,8 +29,8 @@ export function readProcessTable(clock = systemClock) {
 }
 const identity = ({ pid, pgid, birthTime }) => ({ pid, pgid, birthTime });
 const matches = (record, row) => Boolean(row && record.birthTime && record.birthTime === row.birthTime);
-// ps lstart has one-second resolution; unparseable fixture values never compare.
-const bornBefore = (a, b) => { const x = Date.parse(a), y = Date.parse(b); return Number.isFinite(x) && Number.isFinite(y) && x < y; };
+// ps prints lstart in UTC (TZ above) to the second. Unparseable fixture values never compare.
+const bornAt = (birthTime) => Date.parse(`${birthTime} UTC`);
 
 // A process launch can stall past the cap while the next one is fast (measured
 // 2026-12-23, Negative Results). Where the job cannot go on without a listing,
@@ -58,6 +58,8 @@ export class ProcessSupervisor {
   async spawn(argv, opts = {}) {
     if (this.sealed || this.record.pid) throw new Error('runtime_already_started_or_closed');
     if (!Array.isArray(argv) || !argv.length) throw new Error('invalid argv');
+    // The second before the spawn: Linux ps can print a birth one second early.
+    this.spawnedAt = Math.floor(this.clock.now() / 1000) * 1000 - 1000;
     const child = this.child = spawnChild(argv[0], argv.slice(1), { ...opts, detached: true, shell: false });
     this.record.pid = child.pid ?? null;
     this.record.pgid = child.pid ?? null;
@@ -103,16 +105,32 @@ export class ProcessSupervisor {
       // system daemon born eleven days before our root; adopting it made cleanup
       // unverifiable (EPERM) and locked the conversation. Nothing we spawned can
       // be older than the root, so such a row is a collision, not a descendant.
-      if (this.record.birthTime && bornBefore(row.birthTime, this.record.birthTime)) return false;
+      if (bornAt(row.birthTime) < bornAt(this.record.birthTime)) return false;
       this._remember(row); this._publish(); return true;
     });
+  }
+  // Ancestry cannot find a helper whose root has exited, but it is still in the
+  // group the root led. A group keeps its number until its last member is gone,
+  // so the members are ours unless one is older than the root, or a new process
+  // already has the root's pid: then the group died and the number was reused.
+  // The cleanup watcher did not see the exit, but a named root missing from its listing
+  // has exited. Recovery adopts nothing: it never calls terminate().
+  _orphaned(table) { return (this.exited || (this.terminating && this.record.birthTime)) && !table.has(this.record.pid); }
+  async _list() {
+    const table = await this.processTable();
+    if (this._orphaned(table)) {
+      const since = this.record.birthTime ? bornAt(this.record.birthTime) : this.spawnedAt, known = this.record.processes.length;
+      for (const row of table.values()) if (row.pgid === this.record.pgid && !(bornAt(row.birthTime) < since)) this._remember(row);
+      if (this.record.processes.length > known) this._publish(); // Recovery has only the saved record.
+    }
+    return table;
   }
   _remember(row) {
     if (!this.record.processes.some((p) => p.pid === row.pid && p.birthTime === row.birthTime)) this.record.processes.push(identity(row));
   }
   census() { return this._track(() => this._census()); }
   async _census() {
-    const table = await this.processTable();
+    const table = await this._list();
     // Until Node observes the exit, the pid is still our own child's: this row is the root.
     const root = !this.record.birthTime && !this.exited && table.get(this.child?.pid);
     if (root) { this.record.birthTime = root.birthTime; this._remember(root); }
@@ -145,19 +163,21 @@ export class ProcessSupervisor {
   async verifyGone() {
     if (!this.record.pid && !this.record.processes.length) return { gone: true, survivors: [], checkedAt: this.clock.now() };
     try {
-      const table = await this.processTable();
-      const survivors = this.record.processes.filter((p) => matches(p, table.get(p.pid)));
       const unrecordedRoot = this.record.pid && !this.record.birthTime && !this.exited;
+      const table = await this._list();
+      const survivors = this.record.processes.filter((p) => matches(p, table.get(p.pid)));
       return { gone: survivors.length === 0 && !unrecordedRoot, survivors, checkedAt: this.clock.now() };
     } catch (err) {
       return { gone: false, survivors: this.record.processes, checkedAt: this.clock.now(), error: err.message };
     }
   }
   async _signal(sig) {
-    const table = await this.processTable();
+    const table = await this._list();
     const living = this.record.processes.filter((p) => matches(p, table.get(p.pid)));
     const targets = living.map((p) => p.pid);
-    if (living.some((p) => table.get(p.pid).pgid === this.record.pgid)) targets.unshift(-this.record.pgid);
+    // An orphaned group is signalled by pid: this listing adopted every member that is
+    // ours, and a group signal would also reach one that is not.
+    if (this.record.birthTime && !this._orphaned(table) && living.some((p) => table.get(p.pid).pgid === this.record.pgid)) targets.unshift(-this.record.pgid);
     for (const pid of targets) {
       try { this.signal(pid, sig); this.lastSignals.push({ pid, signal: sig, at: this.clock.now() }); }
       catch (err) { if (err.code !== 'ESRCH') this.lastSignals.push({ pid, signal: sig, error: err.code || err.message }); }

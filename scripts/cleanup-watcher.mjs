@@ -6,7 +6,8 @@ import { ProcessSupervisor } from '../bridge-server/controller/process-superviso
 import { systemClock } from '../bridge-server/controller/clock.mjs';
 
 // The watcher owns no provider protocol and can never resume or deliver work.
-// Its only durable write is the fenced, immutable result for this job.
+// It writes the fenced, immutable result for this job, and adds any process it finds
+// to the job record: the next bridge start verifies a survivor from that record alone.
 export async function cleanupJob({ job, records = new Records(), clock = systemClock, createSupervisor = (opts) => new ProcessSupervisor(opts) }) {
   const threadRecord = records.readThread(job.thread);
   const current = records.readJob(job.jobId);
@@ -14,7 +15,13 @@ export async function cleanupJob({ job, records = new Records(), clock = systemC
     records.log({ code: 'stale_generation', thread: job.thread, generation: job.generation });
     return null;
   }
-  const supervisor = createSupervisor({ record: job.processes, clock });
+  let known = job.processes?.processes.length;
+  const onRecord = (processes) => {
+    if (processes.processes.length === known) return;
+    try { records.writeJob({ ...current, processes }, 'watcher'); known = processes.processes.length; }
+    catch {} // A record that cannot be written must not stop the signals.
+  };
+  const supervisor = createSupervisor({ record: job.processes, clock, onRecord });
   const stopEvidence = await supervisor.terminate();
   const native = job.terminal;
   discardInterventions(job);

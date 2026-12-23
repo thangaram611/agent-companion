@@ -1,14 +1,16 @@
 import '../sandbox-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fork, spawnSync } from 'node:child_process';
+import { fork, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SANDBOX_HOME } from '../sandbox-home.mjs';
 import { snapshotWorktree } from '../../lib/worktree-snapshot.mjs';
-import { pidAlive } from '../../bridge-server/controller/process-supervisor.mjs';
+import { ProcessSupervisor, readProcessTable, pidAlive } from '../../bridge-server/controller/process-supervisor.mjs';
+import { Controller } from '../../bridge-server/controller/controller.mjs';
+import { systemClock } from '../../bridge-server/controller/clock.mjs';
 import { Records } from '../../bridge-server/controller/records.mjs';
 import { runCleanup, spawnCleanupWatcher } from '../../bridge-server/controller/watcher.mjs';
 import { cleanupJob } from '../../scripts/cleanup-watcher.mjs';
@@ -18,6 +20,7 @@ import { ManualClock, setupController, until } from './helpers.mjs';
 const treePath = fileURLToPath(new URL('./process-tree.mjs', import.meta.url));
 const watcherPath = fileURLToPath(new URL('./watcher-child.mjs', import.meta.url));
 const input = (jobId, thread = 'child') => ({ thread, jobId, companion: 'fake', cwd: SANDBOX_HOME, text: 'work', now: 1 });
+const cliPath = fileURLToPath(new URL('../../scripts/cleanup-watcher.mjs', import.meta.url));
 const makeRecords = () => new Records({ dir: mkdtempSync(join(SANDBOX_HOME, 'watcher-')), log: () => {} });
 
 test('bridge loss: detached watcher kills grouped grandchild and SIGTERM-ignoring child; fresh records read verified result', async (t) => {
@@ -99,6 +102,42 @@ test('production watcher CLI writes a durable result and exits without provider 
   await until(() => records.readResult(job.jobId), 'standalone watcher result');
   await until(() => !pidAlive(watcher.pid), 'standalone watcher exit');
   assert.equal(records.readResult(job.jobId).stopEvidence.gone, true);
+});
+
+test('watcher CLI ends a helper that a named root left behind after the handoff', async (t) => {
+  // No deadline for this listing: a loaded machine can take over a second.
+  const supervisor = new ProcessSupervisor({ processTable: () => readProcessTable(new ManualClock()) });
+  const started = supervisor.spawn(['/bin/sh', '-c', 'read x; sleep 60 >/dev/null & echo $!'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const exited = once(supervisor.child, 'exit'), output = once(supervisor.child.stdout, 'data');
+  await started; supervisor.stopCensus();
+  const records = makeRecords(), job = records.begin(input('left-helper'), 0);
+  records.handoff({ ...job, processes: supervisor.serialize() });
+  supervisor.child.stdin.end('go\n');
+  const helper = Number((await output)[0]);
+  t.after(() => { if (pidAlive(helper)) process.kill(helper, 'SIGKILL'); });
+  await exited;
+  const watcher = spawn(process.execPath, [cliPath, records.dir, job.jobId], { stdio: 'ignore' });
+  assert.equal((await once(watcher, 'exit'))[0], 0);
+  const { outcome, stopEvidence } = records.readResult(job.jobId);
+  assert.equal(outcome, 'stopped'); assert.equal(stopEvidence.gone, true);
+  assert.equal(pidAlive(helper), false, 'the helper is gone when the tree is reported gone');
+  assert.ok(stopEvidence.signals.length && stopEvidence.signals.every((s) => s.pid === helper), 'signalled by pid only');
+});
+
+test('a helper that outlives the watcher is saved, so the next bridge start does not call the tree gone', async () => {
+  const root = { pid: 990000, pgid: 990000, birthTime: 'Wed Dec 23 10:00:05 2026' };
+  const rows = new Map([[990001, { pid: 990001, ppid: 1, pgid: 990000, birthTime: 'Wed Dec 23 10:00:06 2026' }]]);
+  const createSupervisor = (options) => new ProcessSupervisor({ ...options, processTable: async () => rows, signal: () => {} });
+  const records = makeRecords(), job = records.begin(input('stuck-helper'), 0);
+  records.handoff({ ...job, processes: { ...root, processes: [root] } });
+  const clock = { ...systemClock, setTimeout: (fn) => setTimeout(fn, 0) };
+  const result = await runCleanup({ records, job: records.readJob(job.jobId), clock, createSupervisor });
+  assert.equal(result.detail, 'cleanup_unverified');
+  assert.deepEqual(result.stopEvidence.survivors.map((p) => p.pid), [990001]);
+  const nextBridge = new Controller({ records, clock, createSupervisor });
+  assert.equal((await nextBridge.recover({ thread: 'child' })).state, 'unknown');
+  rows.clear();
+  assert.equal((await nextBridge.recover({ thread: 'child' })).state, 'closed');
 });
 
 test('watcher failure persists only a bounded reason', async () => {
