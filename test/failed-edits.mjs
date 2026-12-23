@@ -12,6 +12,7 @@ const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, work =
 const claude = { companion: 'claude', sessionId: id(1), turn: id(3), work }, codex = { ...claude, companion: 'codex' };
 const opencode = { companion: 'opencode', sessionId: 'ses_fixture1', turn: 'msg_fixture3', work };
 // `edits` is what each edit item changed; `failed` is each failed call's name, input and reason. Both in order.
+// `summary` is the last change of each path and `commands` the commands that ran, where a recording needs them.
 export const recordings = {
   claude: { ...claude, file: 'claude/failed-edits.jsonl', edits: [['update note.txt'], ['add new.txt']],
     failed: [['Edit', /note\.txt/, /String to replace not found/], ['Write', /locked\/x\.txt/, /EACCES: permission denied/], ['Write', /secret\.txt/, /denied by your permission settings/]] },
@@ -35,7 +36,20 @@ export const recordings = {
   'opencode patch': { ...opencode, file: 'opencode/failed-patches.sql', edits: [['update note.txt', 'add before.txt'], ['add first.txt', 'add keep.txt'], ['update note.txt'], ['add new.txt'], ['delete del.txt']],
     failed: [['patch', /new\.txt/, /patchText: Missing key/], ['patch', /note\.txt/, /Failed to find expected lines/], ['patch', /absent\.txt/, /file does not exist/], ['patch', /locked\/x\.txt/, /EACCES: permission denied/],
       ['patch', /after\.txt/, /EACCES.*Completed before failure: note\.txt, before\.txt/], ['patch', /keep\.txt/, /Wrote keep\.txt but failed to remove locked\/keep\.txt/]] },
+  // Moves, with and without a content change, then calls that never started and one command that did.
+  // A file moved onto itself is gone after Codex's patch and stays after OpenCode's.
+  'codex moves': { ...codex, file: 'codex/moves-and-refused-calls.jsonl', commands: ['exit 3'],
+    edits: [['add m2.txt', 'delete m.txt'], ['add sub/m3.txt', 'delete m2.txt'], ['add m4.txt', 'delete sub/m3.txt'], ['add del.txt', 'delete del.txt'], ['add keep.txt'], ['add note2.txt', 'delete note.txt'], ['add note3.txt', 'delete note2.txt', 'add b.txt']],
+    summary: ['delete m2.txt', 'delete m.txt', 'delete sub/m3.txt', 'add m4.txt', 'delete del.txt', 'add keep.txt', 'delete note2.txt', 'delete note.txt', 'add note3.txt', 'add b.txt'],
+    failed: [['apply_patch', /m3\.txt/, /hunk for path 'm2\.txt' is empty/], ['apply_patch', /locked\/note\.txt/, /Failed to write file .*locked\/note\.txt/], ['apply_patch', /keep\.txt/, /Failed to remove original .*locked\/keep\.txt/], ['apply_patch', /note2\.txt/, /Failed to write file .*locked\/a\.txt/],
+      ['exec_command', /echo x/, /missing field `cmd`/], ['exec_command', /cmd/, /EOF while parsing/], ['nosuchtool', /a/, /unsupported call/], ['write_stdin', /99/, /Unknown process id 99/], ['view_image', /nope\.png/, /unable to locate image/]] },
+  'opencode moves': { ...opencode, file: 'opencode/moves-and-refused-calls.sql', commands: ['exit 3'],
+    edits: [['add m2.txt', 'delete m.txt'], ['add sub/m3.txt', 'delete m2.txt'], ['add m4.txt', 'delete sub/m3.txt'], ['update del.txt'], ['add keep.txt'], ['add note2.txt', 'delete note.txt'], ['add note3.txt', 'delete note2.txt', 'add b.txt']],
+    summary: ['delete m2.txt', 'delete m.txt', 'delete sub/m3.txt', 'add m4.txt', 'update del.txt', 'add keep.txt', 'delete note2.txt', 'delete note.txt', 'add note3.txt', 'add b.txt'],
+    failed: [['patch', /m3\.txt/, /hunk for path 'm2\.txt' is empty/], ['patch', /locked\/note\.txt/, /EACCES: permission denied/], ['patch', /keep\.txt/, /Wrote keep\.txt but failed to remove locked\/keep\.txt/], ['patch', /note2\.txt/, /Completed before failure: note2\.txt/],
+      ['shell', /echo x/, /command: Missing key/], ['shell', /\{\}/, /could not be parsed as JSON/], ['shell', /nope/, /Working directory does not exist/], ['shell', /soon/, /timeout: Expected number/]] },
 };
+for (const recording of Object.values(recordings)) recording.summary ??= [...new Set(recording.edits.flat())];
 // The job's record. `change` rewrites the recording first.
 export function failedEdits(name, dir, change = text => text) {
   const { companion, sessionId, turn, file } = recordings[name], path = join(dir, 'history'), sql = file.endsWith('.sql');

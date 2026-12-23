@@ -693,12 +693,23 @@ edit that a `PostToolUse` hook objects to did happen and stays an edit. Antigrav
 follows the same rule, inferred from a denied command: no failed edit has been recorded there.
 
 A patch that failed partway also lists what it changed. OpenCode names those files in its
-reason. Codex records every file the patch named, in no order, and only where it stopped.
+reason, joined by ", ", so a file name that contains ", " is split there and listed wrongly.
+Codex records every file the patch named, in no order, and only where it stopped.
 It applies files in the patch's order (measured on 0.180.0), so the reader takes that order
 from the call that carried the patch. A script that builds the file names leaves no order;
 the failed call then says that the record does not tell which files changed. Codex writes no
 `FileChange` record for a patch it refused before starting, such as a write outside the
 workspace. The refusal is only in the call's output.
+
+A moved file is the new path added and the old one deleted, as on Copilot. Codex records an
+update of the old path with a `move_path`. OpenCode lists the new path, and the reader takes
+the old one from the patch text, which a failed patch has too. A move that could not remove the old file lists only the new one.
+Neither record says whether the new path already existed.
+
+A shell call that never started is a failed tool call, not a command: bad arguments, or on
+OpenCode a missing folder. OpenCode's part then has an error and no metadata. Codex writes
+such a refusal, and one of an unknown tool, session or image, only as the call's output. For a missing folder
+Codex records a failed command with exit code -1, and the reader keeps it as one.
 
 Grok selects the job's time window from
 `$GROK_HOME/agent-host/sessions/<sessionId>/session.sqlite` (`GROK_HOME`
