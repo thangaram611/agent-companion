@@ -1125,3 +1125,32 @@ test('Grok ask-user gets method-not-found and the parent completes', async t => 
   assert.equal(result.outcome, 'completed');
   assert.equal(lines(h.trace).find(r => r.askUserAnswer)?.askUserAnswer.code, -32601);
 });
+
+// Measured on 2.0.25 (2026-12-23): Grok retries an HTTP 429 once, then refuses the
+// prompt. error.data is the reason, or holds it beside the counters of the calls that worked.
+const usedUp = "API error (status 429 Too Many Requests): subscription:free-usage-exhausted: You've used all the included free usage for model fixture for now. Usage resets over a rolling 24-hour window — tokens (actual/limit): 641435/600000. Upgrade to a Grok subscription for higher limits: https://grok.com/supergrok";
+for (const [call, data, usage] of [
+  ['first', usedUp, null],
+  ['second', { message: usedUp, promptUsage: { inputTokens: 11, outputTokens: 7, totalTokens: 18, cachedReadTokens: 0,
+    cacheCreationTokens: 0, reasoningTokens: 0, modelCalls: 1, numTurns: 1, usageIsIncomplete: true } },
+  { source: 'grok-acp', input_tokens: 11, output_tokens: 7, cached_input_tokens: 0, cache_write_input_tokens: 0,
+    reasoning_output_tokens: 0, total_tokens: 18, partial: true }],
+]) test(`Grok used up its allowance on the ${call} model call: the job reports the reason and the usage`, async t => {
+  const h = setup(t, { descriptor: getCompanionById('grok'), env: { ACP_FAKE_BATCHES: JSON.stringify([
+    [message('partial'), { error: { code: -32003, message: 'Rate limited', data } }]]) } });
+  const result = await h.finish(await h.send());
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.detail, usedUp);
+  assert.equal(result.text, 'partial\n\n' + usedUp);
+  assert.deepEqual(result.usage, usage);
+});
+
+// Measured on 2.0.25 (2026-12-23): a refused sign-in is "Internal error" with a reason that spans lines.
+test('Grok refuses the sign-in: the job detail is the reason on one line', async t => {
+  const h = setup(t, { descriptor: getCompanionById('grok'), env: { ACP_FAKE_BATCHES: JSON.stringify([[message('partial'), { error: { code: -32603, message: 'Internal error',
+    data: { message: 'Unauthorized (401) from http://127.0.0.1:1/v1/chat/completions: fixture bad credentials\n\n  Model:     fixture\n  Auth:      ApiKey', http_status: 401 } } }]]) } });
+  const result = await h.finish(await h.send());
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.detail, 'Unauthorized (401) from http://127.0.0.1:1/v1/chat/completions: fixture bad credentials Model: fixture Auth: ApiKey');
+  assert.equal(result.text, 'partial\n\n' + result.detail);
+});

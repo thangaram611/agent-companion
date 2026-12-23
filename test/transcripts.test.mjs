@@ -685,7 +685,8 @@ test('opencode: 2.4.0 synthetic shell output updates the running command across 
 // Grok Build 2.0.25, recorded 2026-12-19 with a scripted model.
 function grokFixture(t, name) {
   const sessionId = { session: '073d115b-e991-4b48-8345-1d239fe2f15b', background: 'c13ce7e3-7aad-4a37-b539-78e53cc76c5a',
-    running: '7727d4f7-e11f-4ef2-b9b7-17a54a4de946', cancelled: 'beed0631-c87d-4ecc-a26a-dca93e9a8e65' }[name];
+    running: '7727d4f7-e11f-4ef2-b9b7-17a54a4de946', cancelled: 'beed0631-c87d-4ecc-a26a-dca93e9a8e65',
+    'rate-limited': '1cdcb06c-5c3c-42e7-8bbf-aec60d12d320' }[name];
   const env = { GROK_HOME: join(temp(t), 'custom') };
   const path = join(env.GROK_HOME, 'agent-host', 'sessions', sessionId, 'session.sqlite');
   mkdirSync(dirname(path), { recursive: true });
@@ -771,6 +772,20 @@ test('Grok reports a spawn error and cancelled turn without inventing an exit co
   assert.deepEqual([command.command, command.status, command.exitCode, command.output], ['sleep 15', 'failed', null, '']);
   assert.deepEqual([usage.usage.input_tokens, usage.usage.output_tokens], [11, 7]);
   assert.deepEqual([end.kind, end.status, end.reason, Date.parse(end.at)], ['turn_end', 'failed', 'cancelled', 1797664933304]);
+});
+
+// Recorded 2026-12-23. A failed turn has no end; its reason is in the turn's metadata.
+test('Grok ends a turn that used up its allowance with the rate-limit error', async t => {
+  const { locator } = grokFixture(t, 'rate-limited');
+  const transcript = (await api()).readTranscript(locator);
+  const { items, format } = transcript;
+  assert.equal(format.recognized, true, format.detail);
+  assert.deepEqual(items.map(i => i.kind), ['user', 'assistant', 'command', 'error']);
+  const { status, error, at } = items.at(-1);
+  assert.deepEqual([status, error.type, Date.parse(at)], ['failed', 'NonRetriableError', 1798013419777]);
+  assert.match(error.message, /^API error \(status 429 Too Many Requests\): .*used all the included free usage.* Usage resets over a rolling 24-hour window/);
+  const { summarizeWork } = await import('../lib/work-summary.mjs');
+  assert.deepEqual(summarizeWork({ locator, transcript, items }).errors, [error]);
 });
 
 test('Grok follow ignores monitor progress and re-emits only the two calls when their tasks finish', async t => {

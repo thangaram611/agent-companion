@@ -224,7 +224,9 @@ message is the native one followed by the descriptor's `auth.nextSteps`. Native 
 line and are capped at 500 characters, including a trailing ellipsis when truncated.
 An ACP `MODEL_NOT_ALLOWED` with advertised model choices carries the bridge's
 full list in the reply and retains the provider error as its cause. Only message
-strings are copied, never error data, headers or response bodies.
+strings are copied, never error data, headers or response bodies. Grok is the
+one exception: its prompt error's message is only a class such as "Rate limited",
+so its descriptor reads the reason and the prompt counters from the error's data.
 OpenCode supplies the failed turn's idle error, falling back to its assistant
 error, and retains that turn's latest nonempty assistant text. Codex supplies
 turn/error notification messages; ACP supplies prompt errors.
@@ -647,7 +649,7 @@ includes cache reads. A result without counters can omit `usage` or carry
 | OpenCode | Native turn events and messages supply tokens and cost when reported. |
 | GitHub Copilot CLI | Prompt counters take precedence over the prompt's OTEL span. Streamed `usage_update` measures context occupancy. |
 | Google Antigravity | Sum the counters from the job's prompt responses. Later streamed work can lack counters, which marks usage `partial`. An upstream error can leave usage absent. |
-| Grok Build | Prompt counters come from `result._meta.usage`. Extended turns report partial usage for the first prompt. Whether input tokens include cache reads is unverified. |
+| Grok Build | Prompt counters come from `result._meta.usage`, or from a refused prompt's `error.data.promptUsage`, which Grok marks incomplete and the bridge reports as `partial`. Extended turns report partial usage for the first prompt. Whether input tokens include cache reads is unverified. |
 | Claude Code | Per-turn tokens and fresh-history cost follow the [companion protocol](#companion-matrix). |
 
 ## Host budgets

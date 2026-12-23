@@ -90,7 +90,7 @@ export class AcpConnection {
       if (pending) {
         clearTimeout(pending.timer);
         this.pendingRequests.delete(msg.id);
-        if (msg.error && !pending.receiptOnly) pending.reject(Object.assign(new Error(typeof msg.error.message === 'string' ? msg.error.message : ''), { code: msg.error.code }));
+        if (msg.error && !pending.receiptOnly) pending.reject(Object.assign(new Error(typeof msg.error.message === 'string' ? msg.error.message : ''), { code: msg.error.code, data: msg.error.data }));
         else pending.resolve(msg.result);
       }
       return;

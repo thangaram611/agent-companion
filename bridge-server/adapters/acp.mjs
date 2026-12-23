@@ -2,6 +2,7 @@ import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync } fr
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { AcpConnection } from './acp-protocol.mjs';
+import { appendProviderError } from '../provider-error.mjs';
 import { systemClock } from '../controller/clock.mjs';
 import { sumUsage } from '../../lib/usage.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
@@ -311,7 +312,10 @@ export class AcpAdapter {
     }, err => {
       accepted.reject(failure('DeliveryUnknown', err));
       if (conn.dead || !conn.isAlive()) throw failure('ProviderLost', err);
-      if (turn.promptId === promptId) turn.done.resolve({ outcome: 'failed', detail: err.message, error: err.message });
+      const { reason = err.message, ...counters } = acp.promptError?.(err.data) ?? {};
+      // A reason can span lines (Grok's 401 does). The detail is one bounded line, like the answer text.
+      const detail = appendProviderError('', reason);
+      if (turn.promptId === promptId) turn.done.resolve({ outcome: 'failed', detail, error: detail, ...counters });
     }).then(() => {
       // A superseded prompt can answer last. Drain its usage before publishing the newest outcome.
       if (--turn.pending === 0 && turn.outcome) turn.done.resolve({ outcome: turn.outcome });

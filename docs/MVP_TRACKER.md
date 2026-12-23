@@ -161,12 +161,18 @@ installed-host job got HTTP 429 ("sending requests too quickly"). Grok sent the
 call again by itself (attempt 1 of 15) and the job finished. Its history keeps
 one `retry_state` row, which the result's work summary lists as a
 `rate_limited` error. That one read-only review used 497,313 tokens, 414,336
-of them cached input. What a job looks like once all 15 attempts fail is unmeasured.
+of them cached input.
 
-Grok Build 2.0.25 saves a session in `session.sqlite`. Measured 2026-12-19 with
-a scripted model answering HTTP 500: the failed call leaves no record there and
-the turn has no end, so the work summary lists no error for it. The job's
-result still reports the failure. How 2.x saves a retried 429 is unmeasured.
+Grok Build 2.0.25 saves a session in `session.sqlite`. Measured 2026-12-23 with
+a scripted model answering HTTP 429: Grok announces 15 retries, makes one after
+about 2 s, or after `Retry-After` up to 120 s, and then fails the turn. The
+job reports Grok's full reason, not only "Rate limited". It reports usage, marked
+`partial`, when an earlier model call in the turn succeeded. A failed turn has no
+end in the store, but its metadata keeps the reason, which the work summary lists
+as an error. HTTP 500 is saved and reported the same way. A 429 that the retry
+recovers leaves no record. When a background wake is refused, the store keeps
+nothing and the job still ends `completed`. What xAI's own backend sends to 2.x
+is unmeasured.
 
 Read on 2026-12-02, xAI's consumer terms (updated 2026-10-27) prohibit sharing
 account credentials and are silent on third-party clients. Its acceptable use
