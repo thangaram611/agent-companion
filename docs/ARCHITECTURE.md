@@ -466,7 +466,7 @@ can choose `--session-id` versus `--resume` at spawn. Other adapters ignore that
 argument. Claude's `openHistory` checks that a saved transcript exists; delivery
 then checks the session id from init. Init cannot be awaited before sending input.
 
-For Copilot and Antigravity the adapter writes a receipt request immediately after
+For Copilot, Antigravity and Grok the adapter writes a receipt request immediately after
 each prompt. The response proves the CLI read past the prompt. A session update or
 permission request can acknowledge earlier, except the kinds in the descriptor's
 `setupUpdates`, which can cross the prompt write. ACP has no native turn id:

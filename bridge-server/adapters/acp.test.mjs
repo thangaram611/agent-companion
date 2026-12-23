@@ -300,18 +300,26 @@ for (const fault of ['die-before-ack', 'prompt-error']) {
   });
 }
 
-test('a late Copilot setup update does not acknowledge the prompt it follows', async t => {
-  // Recorded on 1.0.129: the config answer, our prompt, one more commands update. Here Copilot dies there.
-  const h = setup(t, { descriptor: getCompanionById('copilot'), env: { ACP_FAKE_MODELS: '["local-model"]', ACP_FIXTURE_FAULT: 'die-after-ack',
-    ACP_FAKE_RECEIPT: 'silent', ACP_FAKE_BATCHES: JSON.stringify([[{ sessionUpdate: 'available_commands_update', availableCommands: [] }]]) } });
+for (const [companion, update] of [
+  // Recorded on 1.0.129: the config answer, our prompt, one more commands update.
+  ['copilot', { sessionUpdate: 'available_commands_update', availableCommands: [] }],
+  // Recorded on 2.0.25: the config answer, our prompt, the config update or the commands update.
+  ['grok', { sessionUpdate: 'config_option_update', configOptions: [] }],
+  ['grok', { sessionUpdate: 'available_commands_update', availableCommands: [] }],
+  // The title for one prompt can land after the next prompt on the same connection.
+  ['grok', { sessionUpdate: 'session_info_update', title: 'Fixture' }],
+]) test(`a late ${companion} ${update.sessionUpdate} does not acknowledge the prompt it follows`, async t => {
+  // The CLI dies right after that update, without answering the receipt.
+  const h = setup(t, { descriptor: getCompanionById(companion), env: { ACP_FAKE_MODELS: '["local-model"]', ACP_FIXTURE_FAULT: 'die-after-ack',
+    ACP_FAKE_RECEIPT: 'silent', ACP_FAKE_BATCHES: JSON.stringify([[update]]) } });
   const result = await h.finish(await h.send({ model: 'local-model' }));
   assert.deepEqual(lines(h.trace).filter(f => f.method).map(f => f.method).slice(2, 4), ['session/set_config_option', 'session/prompt']);
   assert.equal(result.outcome, 'delivery_unknown');
   assert.equal(h.records.readJob(result.jobId).terminal.error, 'DeliveryUnknown');
 });
 
-test('the receipt acknowledges a Copilot prompt that has no update yet', async t => {
-  const h = setup(t, { descriptor: getCompanionById('copilot'), env: { ACP_FAKE_BATCHES: '[[]]' } });
+for (const companion of ['copilot', 'grok']) test(`the receipt acknowledges a ${companion} prompt that has no update yet`, async t => {
+  const h = setup(t, { descriptor: getCompanionById(companion), env: { ACP_FAKE_BATCHES: '[[]]' } });
   assert.equal((await h.send()).acknowledged, true);
   assert.deepEqual(h.progress, []);
 });
