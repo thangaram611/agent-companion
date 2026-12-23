@@ -213,7 +213,8 @@ export class CodexAdapter {
     const seen = { ...deferred(), text, turnId };
     this.steers.add(seen);
     try {
-      const result = await this._call('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, input: [{ type: 'text', text }] });
+      // The controller bounds every other request. A steer's confirmation outlasts any bound it could set.
+      const result = await bounded(this.clock, () => this._call('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, input: [{ type: 'text', text }] }), PROTOCOL_MS, 'ProtocolTimeout');
       if (result?.turnId !== turnId) throw failure('DeliveryUnknown', new Error('steer turn identity not confirmed'));
       // Acceptance is distinct from observing injection at a model boundary;
       // docs/RELIABILITY_REMEDIATION.md W3.3 measured 0.14–130 seconds.
@@ -248,20 +249,16 @@ export class CodexAdapter {
     if (this.lost || this.closed) return Promise.reject(this.lost || failure('ProviderLost'));
     const id = ++this.serial;
     return new Promise((resolve, reject) => {
-      const timer = this.clock.setTimeout(() => {
-        this.pending.delete(id);
-        reject(failure('ProtocolTimeout', new Error(method)));
-      }, PROTOCOL_MS);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject });
       try { this._write({ id, method, params }); }
-      catch (err) { this.clock.clearTimeout(timer); this.pending.delete(id); reject(err); }
+      catch (err) { this.pending.delete(id); reject(err); }
     });
   }
 
   _lost(cause) {
     if (this.lost) return;
     this.lost = failure('ProviderLost', cause);
-    for (const pending of this.pending.values()) { this.clock.clearTimeout(pending.timer); pending.reject(this.lost); }
+    for (const pending of this.pending.values()) pending.reject(this.lost);
     this.pending.clear();
     for (const steer of this.steers) steer.resolve(false);
     if (!this.terminal) this.done.reject(this.lost);
@@ -272,7 +269,7 @@ export class CodexAdapter {
     if (msg.id !== undefined && msg.method === undefined) {
       const pending = this.pending.get(msg.id);
       if (!pending) return; // Late acknowledgements never re-open delivery.
-      this.pending.delete(msg.id); this.clock.clearTimeout(pending.timer);
+      this.pending.delete(msg.id);
       if (msg.error) pending.reject(Object.assign(new Error(msg.error.message), { code: msg.error.code }));
       else pending.resolve(msg.result);
       return;

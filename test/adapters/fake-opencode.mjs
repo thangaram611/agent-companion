@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync, appendFileSync, renameSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, appendFileSync, renameSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 
 const row = { pid: process.pid, ppid: process.ppid, pgid: process.pid, birthTime: `${process.pid}:${performance.timeOrigin}` };
@@ -16,6 +17,12 @@ if (process.argv[2] === 'tool') {
   const dir = process.env.FAKE_OPENCODE_DIR;
   const mode = process.env.FAKE_OPENCODE_MODE;
   const log = (event) => appendFileSync(join(dir, 'requests.jsonl'), JSON.stringify({ pid: process.pid, ...event }) + '\n');
+  // One step waits for the test's release file: `boot` or a request path.
+  const hold = async (step) => {
+    if (step !== process.env.FAKE_OPENCODE_HOLD) return;
+    log({ held: step });
+    while (!existsSync(join(dir, 'release'))) await delay(5);
+  };
   const rows = [row];
   const saveRows = () => {
     const path = join(dir, `${process.pid}.json`);
@@ -88,11 +95,12 @@ if (process.argv[2] === 'tool') {
     const body = raw ? JSON.parse(raw) : undefined;
     const path = url.pathname;
     log({ path, query: url.search, method: req.method, body });
+    await hold(path);
     if (path === '/api/info') return reply(200, { version: '2.2.5', pid: process.pid });
     if (path === '/api/model' && (req.method !== 'GET' || url.searchParams.get('directory') !== process.cwd())) return reply(400, { error: 'model enumeration requires GET and directory' });
     if (path === '/api/model' || path === '/api/model/default') {
       catalogReads++;
-      if (mode === 'empty-catalog' || (mode === 'staged-catalog' && catalogReads === 1))
+      if ((mode === 'empty-catalog' && !existsSync(join(dir, 'catalog-loaded'))) || (mode === 'staged-catalog' && catalogReads === 1))
         return reply(200, { data: path === '/api/model' ? [] : null });
       if (mode === 'staged-catalog' && catalogReads <= 3)
         return reply(200, { data: path === '/api/model' ? [earlyModel] : currentDefault() });
@@ -210,8 +218,9 @@ if (process.argv[2] === 'tool') {
     if (mode === 'drop-stream') for (const stream of streams) stream.end();
     if (mode === 'die') setTimeout(() => process.exit(2), 25);
   });
-  server.listen(0, '127.0.0.1', () => {
+  server.listen(0, '127.0.0.1', async () => {
     if (mode === 'no-boot') return;
+    await hold('boot');
     process.stdout.write(`server listening on http://127.0.0.1:${server.address().port}\nserver pass`);
     setImmediate(() => process.stdout.write(`word ${password.slice(0, 8)}`));
     setTimeout(() => process.stdout.write(password.slice(8) + '\n'), 5);

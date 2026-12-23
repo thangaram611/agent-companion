@@ -11,7 +11,7 @@ import { fixtureSupervisor } from '../../test/controller/fixture-table.mjs';
 import { waitForResult, ManualClock, until } from '../../test/controller/helpers.mjs';
 import { Controller } from '../controller/controller.mjs';
 import { Records } from '../controller/records.mjs';
-import { bounded } from '../controller/clock.mjs';
+import { bounded, systemClock } from '../controller/clock.mjs';
 import { ClaudeAdapter, claudeTranscriptExists } from './claude.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
 
@@ -193,15 +193,33 @@ test('a matching interrupted result before init is retained during startup clean
   assert.equal(h.trace().some((frame) => frame.type === 'user'), false);
 });
 
-test('missing init times out as DeliveryUnknown, with no resend or late reopening', async (t) => {
-  const h = setup(t, { scenario: 'no-init' }), { adapter } = await h.launch();
-  const clock = new ManualClock(); await adapter.openHistory({ historyId: null });
-  const delivery = bounded(clock, () => adapter.deliver({ text: 'one' }), 10_000, 'DeliveryUnknown');
-  const rejected = assert.rejects(delivery, { code: 'DeliveryUnknown' });
-  await until(() => h.trace().some((frame) => frame.type === 'user'), 'one user write');
-  await clock.advance(10_000); await rejected; await adapter.close();
-  assert.equal(h.trace().filter((frame) => frame.type === 'user').length, 1);
-});
+// Claude prints nothing before the first user line, so its servers and hooks load inside the first delivery.
+for (const scenario of ['late-init', 'no-init']) {
+  test(`${scenario === 'late-init' ? 'init after 20 seconds runs the job' : 'missing init fails after 60 seconds as DeliveryUnknown'}, with one user write`, async (t) => {
+    const h = setup(t, { scenario }), clock = new ManualClock();
+    const controller = new Controller({ env: h.env, clock, records: new Records({ dir: join(h.dir, 'records') }),
+      createSupervisor: (options) => h.createSupervisor({ ...options, clock: systemClock }),
+      providers: { claude: { enabled: true, ready: true, create: () => h.create() } } });
+    const sending = controller.send({ thread: 'child', companion: 'claude', cwd: h.dir, text: 'one' });
+    await until(() => h.trace().some((frame) => frame.type === 'user'), 'one user write');
+    await clock.advance(20_000);
+    let result;
+    if (scenario === 'late-init') {
+      writeFileSync(h.env.FAKE_CLAUDE_TRACE + '.release', '');
+      const sent = await sending;
+      assert.equal(sent.acknowledged, true, sent.text);
+      result = await controller.wait({ thread: 'child', jobId: sent.jobId });
+      assert.equal(result.outcome, 'completed');
+    } else {
+      await clock.advance(40_000);
+      result = await sending;
+      assert.equal(result.outcome, 'delivery_unknown');
+      assert.match(result.text, /^Message delivery timed out after 60 seconds: /);
+    }
+    assert.equal(result.stopEvidence.gone, true);
+    assert.equal(h.trace().filter((frame) => frame.type === 'user').length, 1);
+  });
+}
 
 test('stdout loss without result rejects ProviderLost and retains partial progress', async (t) => {
   const h = setup(t, { scenario: 'stdout-loss' }), { adapter } = await h.launch();

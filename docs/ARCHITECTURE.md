@@ -490,6 +490,20 @@ can choose `--session-id` versus `--resume` at spawn. Other adapters ignore that
 argument. Claude's `openHistory` checks that a saved transcript exists; delivery
 then checks the session id from init. Init cannot be awaited before sending input.
 
+The controller owns the deadlines. `start`, `openHistory` and a job's first `deliver`
+get 60 s each. The first delivery is still part of the start: Claude prints nothing
+before the first message, so its servers and hooks load inside it. A later `deliver`, a
+native `intervene` and an interrupt get 10 s, because the runtime is already up. When a
+start or delivery bound passes, the job fails closed, its tree is removed and the lead
+reads which step timed out and after how many seconds.
+
+An adapter adds no timer to these steps. It sets one only where the controller has none:
+Codex and OpenCode on a steer, and OpenCode on requests about a running turn. Three
+shorter limits remain in the start. The process listings are described below. Codex's
+executable check allows 5 s for each `--version` and `xattr` call, because it blocks the
+whole bridge while it runs. OpenCode's catalog wait ends after 10 s, because an empty
+answer is also how OpenCode says that no default model exists.
+
 For Copilot, Antigravity and Grok the adapter writes a receipt request immediately after
 each prompt. The response proves the CLI read past the prompt. A session update or
 permission request can acknowledge earlier, except the kinds in the descriptor's
@@ -508,8 +522,8 @@ Codex retries that pid on its next report. Before 2026-11-18 such a failure
 failed three healthy Codex jobs as `ProviderLost`.
 The start and the close cannot go on without a listing, so each step that needs
 one asks up to five times. The first census reads the root's birth identity and
-its descendants from the same listing. Five misses fail the start after 5 s, half
-of its 10 s bound; a close or bridge loss stops the asking. Cleanup then asks
+its descendants from the same listing. Five misses fail the start after 5 s, well
+inside its 60 s bound; a close or bridge loss stops the asking. Cleanup then asks
 again and can still identify the root and its descendants. If it cannot, it kills
 the root through its child handle and reports `cleanup_unverified` with the `ps`
 error, about 10 s after the spawn. Before 2026-12-23 one missed listing failed
@@ -718,6 +732,10 @@ every 10 s (Claude 132 frames; Codex 131). Claude requested 1980 s and Codex
 1800 s. Progress does not extend that wall. The installed settings are Claude
 `timeout: 1320000` and Codex `tool_timeout_sec: 1320`; wait defaults to 480 s
 and caps at 1200 s, leaving 120 s below the configured wall.
+
+`companion_send` returns after the first acknowledgement and holds the lead's turn until
+then. A CLI that hangs in one start step is reported after 60 s plus cleanup. Three steps
+that each just pass take up to 180 s, far inside the wall.
 
 Esc, a cancelled wait or a stopped background wait ends the wait alone. The job
 continues until its native work ends, a lead or user cancels it, or the bridge
@@ -1037,6 +1055,19 @@ These passive fixtures establish host signals, not the shipped cleanup implement
   `ps`: at load 14, three launches of `/usr/bin/true` within seven seconds took
   1.3 to 2.0 s, and the `ps` started right after each took about 0.1 s. The
   cause is not known. The supervisor keeps the 1 s cap and asks again.
+- **A CLI that has not answered in 10 s is not stuck (2026-12-23).** On a Mac with
+  15 cores at load average 90 to 106, three Codex CLI 0.180.0 jobs in a row failed at
+  the bridge's 10 s start bound: one loading a session, two creating one. Half an hour
+  earlier a job had completed. A one-word Codex run timed by hand under that load
+  took 21 s. Each failed tree held 16 to 22 processes: the app-server, its MCP servers
+  and our own bridge, which Codex waits for. At load 17 to 27 six real Grok Build
+  starts failed at the same bound and five passed on a rerun. At load 182 to 211 Grok
+  2.0.25 on a scripted provider completed eight runs of eight, but opening the session
+  took up to 9.9 s and one whole start 16.4 s. In the 855 Codex jobs on
+  record that were acknowledged, the start took 1.6 s at the median and 10.7 s at most.
+  Two more Codex follow-ups had failed the same way on 2026-12-17. The bound is now
+  60 s per step, about three times that 21 s run. A CLI that never answers still fails,
+  with the step and the seconds in the message.
 - **A root that exited does not mean its tree is gone (2026-12-23).** With
   `sh -c 'sleep 60 & exit 0'` as the root, cleanup reported `gone: true` with the
   helper alive in 57 of 60 runs on macOS. In 23 the root had exited before the

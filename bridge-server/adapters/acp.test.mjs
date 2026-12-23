@@ -8,6 +8,7 @@ import { FAKE_ACP_AGENT, fakeAcpDescriptor } from '../../test/fake-acp-agent.mjs
 import { ManualClock, waitForResult, until } from '../../test/controller/helpers.mjs';
 import { Controller } from '../controller/controller.mjs';
 import { Records } from '../controller/records.mjs';
+import { systemClock } from '../controller/clock.mjs';
 import { ProcessSupervisor } from '../controller/process-supervisor.mjs';
 import { pidAlive } from '../../bridge-server/controller/process-supervisor.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
@@ -100,7 +101,7 @@ for (const fault of ['prompt-error', 'prompt-error-after-ack']) test(`ACP prompt
   assert.doesNotMatch(JSON.stringify(result), /SECRET_/);
 });
 
-function setup(t, { descriptor = fakeAcpDescriptor(), env = {}, clock } = {}) {
+function setup(t, { descriptor = fakeAcpDescriptor(), env = {}, clock, controllerClock } = {}) {
   const dir = mkdtempSync(join(SANDBOX_HOME, 'owned-acp-'));
   const bin = join(dir, 'agent.mjs');
   writeFileSync(bin, `#!${process.execPath}\nimport ${JSON.stringify(new URL('../../test/adapters/acp-fixture.mjs', import.meta.url).href)};\n${FAKE_ACP_AGENT}`, { mode: 0o700 });
@@ -109,7 +110,7 @@ function setup(t, { descriptor = fakeAcpDescriptor(), env = {}, clock } = {}) {
     ACP_FAKE_LOAD_SESSION: '1', ACP_FIXTURE_ROWS: rowsPath, ...env };
   const records = new Records({ dir: join(dir, 'records'), log: () => {} });
   const adapters = [], supervisors = [], progress = [], logs = [];
-  const controller = new Controller({ records, env: childEnv,
+  const controller = new Controller({ records, env: childEnv, clock: controllerClock,
     providers: { fake: { enabled: true, ready: true, modelAllowed: () => true, create() {
       const adapter = new AcpAdapter(descriptor, { clock, log: (...args) => logs.push(args) });
       const observe = adapter.observe.bind(adapter);
@@ -120,7 +121,7 @@ function setup(t, { descriptor = fakeAcpDescriptor(), env = {}, clock } = {}) {
       // Same fixture-only census seam as test/controller/fixture-table.mjs:
       // real spawned processes and signals, birth/ancestry from the fixture.
       // Production ps qualification belongs to process-supervisor.test.mjs.
-      const supervisor = new ProcessSupervisor({ ...options, processTable: async () => {
+      const supervisor = new ProcessSupervisor({ ...options, clock: systemClock, processTable: async () => {
         if (supervisor.child?.pid && !supervisor.exited) await until(() => lines(rowsPath).flat().some((r) => r.pid === supervisor.child.pid), 'fixture census');
         return new Map(lines(rowsPath).flat().filter((r) => pidAlive(r.pid)).map((r) => [r.pid, r]));
       } });
@@ -325,12 +326,47 @@ for (const companion of ['copilot', 'grok']) test(`the receipt acknowledges a ${
 });
 
 test('no native acknowledgement times out as DeliveryUnknown without resending', async (t) => {
-  const h = setup(t, { env: { ACP_FIXTURE_FAULT: 'silent' } });
-  const result = await h.send();
+  const clock = new ManualClock(), h = setup(t, { controllerClock: clock, env: { ACP_FIXTURE_FAULT: 'silent' } });
+  const sending = h.send();
+  await until(() => h.frames('session/prompt').length);
+  await clock.advance(60_000);
+  // The fake does not answer the cancel either. Cleanup waits 500 ms for it.
+  await until(() => [...clock.timers.values()].some(timer => timer.at === clock.time + 500));
+  await clock.advance(500);
+  const result = await sending;
   assert.equal(result.outcome, 'delivery_unknown'); assert.equal(h.frames('session/prompt').length, 1);
   assert.equal(h.records.readJob(result.jobId).terminal.error, 'DeliveryUnknown');
   assert.ok(result.stopEvidence.gone);
 });
+
+for (const [step, method, detail] of [
+  ['Runtime startup', 'initialize', 'runtime_unavailable'],
+  ['Session creation', 'session/new', 'history_create_failed'],
+  ['Session loading', 'session/load', 'history_unavailable'],
+]) for (const answers of [true, false]) {
+  test(`${step} ${answers ? 'answered after 20 seconds runs the job' : 'never answered fails after 60 seconds and removes the process'}`, async t => {
+    const clock = new ManualClock(), h = setup(t, { controllerClock: clock });
+    if (method === 'session/load') await h.finish(await h.send());
+    h.childEnv.ACP_FAKE_HOLD = method;
+    const sending = h.send();
+    await until(() => lines(h.trace).some(f => f.held));
+    await clock.advance(20_000);
+    if (answers) {
+      h.supervisors.at(-1).child.stdin.write(JSON.stringify({ method: '_fixture/release' }) + '\n');
+      const result = await h.finish(await sending);
+      assert.equal(result.outcome, 'completed', result.text);
+      return;
+    }
+    await clock.advance(39_999);
+    assert.equal(h.records.readJob(h.records.readThread('child').jobId).terminal, undefined);
+    await clock.advance(1);
+    const result = await sending;
+    assert.equal(result.outcome, 'failed'); assert.equal(result.detail, detail);
+    assert.match(result.text, new RegExp(`^${step} timed out after 60 seconds: `));
+    assert.equal(result.stopEvidence.gone, true);
+    assert.equal(pidAlive(h.supervisors.at(-1).child.pid), false);
+  });
+}
 
 test('transport death after acceptance rejects ProviderLost and preserves partial progress', async (t) => {
   const h = setup(t, { env: { ACP_FIXTURE_FAULT: 'die-after-ack', ACP_FAKE_TURN_MS: '60000' } });

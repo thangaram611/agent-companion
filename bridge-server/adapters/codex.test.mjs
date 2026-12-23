@@ -12,7 +12,9 @@ import { note, driftNote, threadItem } from '../../test/codex-wire-frames.mjs';
 import { waitForResult, ManualClock, until } from '../../test/controller/helpers.mjs';
 import { fixtureSupervisor } from '../../test/controller/fixture-table.mjs';
 import { Controller } from '../controller/controller.mjs';
+import { pidAlive } from '../controller/process-supervisor.mjs';
 import { Records } from '../controller/records.mjs';
+import { systemClock } from '../controller/clock.mjs';
 import { inspectCodexAppServerInstallation } from '../../lib/codex-install.mjs';
 import { codexAppServerContract, CODEX_PINNED_VERSION } from '../../lib/codex-app-server-contract.mjs';
 import { writeCompanionChecks } from '../../lib/state.mjs';
@@ -24,7 +26,7 @@ const terminal = (status = 'completed', text = 'answer', turnId = 'TURN1') => no
   threadId: 'T1', turn: { id: turnId, status, items: [threadItem('agentMessage', { id: 'answer', text, phase: 'final_answer' })] },
 });
 
-function setup(t, { fault = '', tree = false, env: extraEnv = {} } = {}) {
+function setup(t, { fault = '', tree = false, env: extraEnv = {}, manual = false } = {}) {
   const dir = mkdtempSync(join(SANDBOX_HOME, 'codex-adapter-'));
   const bin = fakeCodexBin(dir);
   writeFileSync(join(dir, 'codex-code-mode-host'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
@@ -33,7 +35,7 @@ function setup(t, { fault = '', tree = false, env: extraEnv = {} } = {}) {
   appendFileSync(bin, `
 import { existsSync, writeFileSync } from 'node:fs';
 import { fork } from 'node:child_process';
-let current, held;
+let current, held, waiting;
 const originalWrite = process.stdout.write.bind(process.stdout);
 process.stdout.write = (line) => {
   const frame = JSON.parse(String(line));
@@ -53,6 +55,8 @@ process.stdout.write = (line) => {
 const originalHandle = handle;
 handle = (msg) => {
   const fail = (message) => { trace(msg); out({ id: msg.id, error: { code: -32600, message } }); };
+  if (msg.method === 'fake/release') msg = waiting;
+  else if (msg.method && msg.method === process.env.CODEX_TEST_HOLD) { waiting = msg; trace({ method: 'fake/held' }); return; }
   if (msg.method === 'initialize' && process.env.CODEX_TEST_FAULT === 'startup') return fail('startup refused');
   if (msg.method === 'thread/resume' && !existsSync(process.env.CODEX_TEST_HISTORY)) return fail('no rollout found for thread id ' + msg.params.threadId);
   if (msg.method === 'turn/interrupt' && process.env.CODEX_TEST_FAULT === 'no-active') return fail('no active turn to interrupt');
@@ -86,7 +90,7 @@ if (process.argv[2] === 'app-server') {
   const createSupervisor = (opts) => {
     // The real supervisor and real processes; only ps is replaced by the
     // existing IPC identity fixture because the execution sandbox denies ps.
-    const supervisor = fixtureSupervisor(opts);
+    const supervisor = fixtureSupervisor({ ...opts, clock: systemClock });
     const spawn = supervisor.spawn.bind(supervisor);
     supervisor.spawn = async (argv, options) => {
       const child = await spawn(argv, { ...options, stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });
@@ -120,7 +124,7 @@ if (process.argv[2] === 'app-server') {
     adapters.push(adapter);
     return adapter;
   };
-  const controller = new Controller({ env, records, createSupervisor,
+  const controller = new Controller({ env, records, clock: manual ? clock : systemClock, createSupervisor,
     providers: { codex: { enabled: true, ready: true, modelAllowed: () => true, create } } });
   t.after(async () => {
     const closing = [];
@@ -197,12 +201,12 @@ test('explicit model persists across cold resume and network-off reaches turn/st
 });
 
 for (const fault of ['missing-id', 'lost', 'late']) test(`delivery ${fault} rejects DeliveryUnknown and never resends`, async (t) => {
-  const h = setup(t, { fault }); const sending = h.send();
+  const h = setup(t, { fault, manual: true }); const sending = h.send();
   await until(() => h.trace().some((m) => m.method === 'turn/start'));
   if (fault !== 'missing-id') {
     await h.emit(note('turn/started', { threadId: 'T1', turn: { id: 'TURN1' } }), terminal());
     assert.equal(h.records.readResult(h.records.readThread('child').jobId), null);
-    await h.clock.advance(10_000);
+    await h.clock.advance(60_000);
   }
   const result = await sending;
   assert.equal(result.outcome, 'delivery_unknown');
@@ -211,6 +215,46 @@ for (const fault of ['missing-id', 'lost', 'late']) test(`delivery ${fault} reje
   if (fault === 'late') assert.ok(h.trace().some((m) => m.method === 'fake/lateAck'));
   assert.equal(result.nativeRefs.nativeTurnId, undefined);
   assert.equal(result.stopEvidence.gone, true);
+});
+
+for (const [step, method, detail] of [
+  ['Runtime startup', 'initialize', 'runtime_unavailable'],
+  ['Session creation', 'thread/start', 'history_create_failed'],
+  ['Session loading', 'thread/resume', 'history_unavailable'],
+]) for (const answers of [true, false]) {
+  test(`${step} ${answers ? 'answered after 20 seconds runs the job' : 'never answered fails after 60 seconds and removes the process'}`, async (t) => {
+    const h = setup(t, { manual: true });
+    if (method === 'thread/resume') { const first = await h.send(); await h.emit(terminal()); await h.wait(first.jobId); }
+    h.env.CODEX_TEST_HOLD = method;
+    const sending = h.send();
+    await until(() => h.trace().some((m) => m.method === 'fake/held'));
+    await h.clock.advance(20_000);
+    if (answers) {
+      h.supervisors.at(-1).child.stdin.write(JSON.stringify({ method: 'fake/release' }) + '\n');
+      const sent = await sending;
+      assert.equal(sent.acknowledged, true, sent.text);
+      await h.emit(terminal());
+      assert.equal((await h.wait(sent.jobId)).outcome, 'completed');
+      return;
+    }
+    await h.clock.advance(39_999);
+    assert.equal(h.records.readJob(h.records.readThread('child').jobId).terminal, undefined);
+    await h.clock.advance(1);
+    const result = await sending;
+    assert.equal(result.outcome, 'failed'); assert.equal(result.detail, detail);
+    assert.match(result.text, new RegExp(`^${step} timed out after 60 seconds: `));
+    assert.equal(result.stopEvidence.gone, true);
+    assert.equal(pidAlive(h.supervisors.at(-1).child.pid), false);
+  });
+}
+
+test('a steer that Codex does not acknowledge fails after 10 seconds and leaves the turn running', async (t) => {
+  const h = setup(t); const sent = await h.send();
+  h.adapters[0]._write = () => {};
+  const steering = assert.rejects(h.adapters[0].steer({ text: 'lost' }), { code: 'ProtocolTimeout' });
+  await h.clock.advance(10_000); await steering;
+  await h.emit(terminal());
+  assert.equal((await h.wait(sent.jobId)).outcome, 'completed');
 });
 
 test('completion before the turn/start response is retained until observe', async (t) => {

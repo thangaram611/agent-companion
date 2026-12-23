@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { diskSnapshot as disk } from './helpers.mjs';
 import { Controller } from '../../bridge-server/controller/controller.mjs';
+import { delay } from '../../bridge-server/controller/clock.mjs';
 import { ProcessSupervisor } from '../../bridge-server/controller/process-supervisor.mjs';
 import { Records } from '../../bridge-server/controller/records.mjs';
 import { setupController as setup, fakeAdapter, deferred } from './helpers.mjs';
@@ -61,24 +62,38 @@ test('a missing-model explanation reaches the result without changing the histor
   assert.deepEqual([result.outcome, result.cause, result.detail, result.text], ['failed', 'companion_error', 'history_create_failed', message]);
 });
 
-for (const [step, method, detail] of [
+const startSteps = [
   ['Runtime startup', 'start', 'runtime_unavailable'],
   ['Session creation', 'openHistory', 'history_create_failed'],
   ['Session loading', 'openHistory', 'history_unavailable'],
   ['Message delivery', 'deliver', 'delivery_unknown'],
-]) test(`${step} timeout names the step and limit before the first turn`, async () => {
+];
+for (const [step, method, detail] of startSteps) test(`${step} that takes 20 seconds does not fail the job`, async () => {
+  const adapter = fakeAdapter(), h = setup({ adapter });
+  if (detail === 'history_unavailable') await h.finish((await h.send()).jobId);
+  const answer = adapter[method].bind(adapter);
+  adapter[method] = async args => { await delay(h.clock, 20_000); return answer(args); };
+  const pending = h.send();
+  await h.clock.advance(20_000);
+  const sent = await pending;
+  assert.equal(sent.acknowledged, true);
+  assert.equal((await h.finish(sent.jobId)).outcome, 'completed');
+});
+
+for (const [step, method, detail] of startSteps) test(`${step} timeout names the step and limit before the first turn`, async () => {
   const adapter = fakeAdapter();
   const h = setup({ adapter });
   if (detail === 'history_unavailable') await h.finish((await h.send()).jobId);
   adapter[method] = () => new Promise(() => {});
   const pending = h.send();
-  await h.clock.flush();
-  await h.clock.advance(10_000);
+  await h.clock.advance(59_999);
+  assert.equal(h.records.readJob(h.records.readThread('child').jobId).terminal, undefined);
+  await h.clock.advance(1);
   const result = await pending;
   assert.equal(result.detail, detail);
   assert.equal(result.cause, 'companion_error');
   assert.equal(result.outcome, method === 'deliver' ? 'delivery_unknown' : 'failed');
-  assert.equal(result.text, step + " timed out after 10 seconds: the companion's CLI did not answer. Start that CLI in a terminal to see what it is waiting for.");
+  assert.equal(result.text, step + " timed out after 60 seconds: the companion's CLI did not answer. Start that CLI in a terminal to see what it is waiting for.");
 });
 
 test('a session creation refusal reports the underlying explanation or an unknown cause', async () => {
@@ -110,7 +125,7 @@ test('lost acknowledgement becomes delivery_unknown with no resend', async () =>
   const h = setup({ lostAck: true });
   const first = h.send(), duplicate = h.send();
   await h.clock.flush();
-  await h.clock.advance(10_000);
+  await h.clock.advance(60_000);
   const [result, again] = await Promise.all([first, duplicate]);
   assert.equal(result.outcome, 'delivery_unknown');
   assert.equal(result.jobId, again.jobId);
@@ -118,6 +133,18 @@ test('lost acknowledgement becomes delivery_unknown with no resend', async () =>
   assert.equal(calls(h.adapters[0], 'observe').length, 0);
   assert.equal(h.supervisors[0].terminated, 1);
   assert.equal((await h.done(result.jobId)).outcome, 'delivery_unknown');
+});
+
+test('a queued message that a running companion does not acknowledge fails after 10 seconds', async () => {
+  const h = setup({ capabilities: { interventions: { default: 'queue', queue: 'bridge' } } });
+  const { jobId } = await h.send();
+  await h.controller.intervene({ jobId, thread: 'child', from: 'caller', text: 'next' });
+  h.adapters[0].deliver = () => new Promise(() => {});
+  h.adapters[0].terminal.resolve({ outcome: 'completed', text: 'answer' });
+  await h.clock.advance(9_999);
+  assert.equal(h.records.readResult(jobId), null);
+  await h.clock.advance(1);
+  assert.equal((await h.done(jobId)).outcome, 'delivery_unknown');
 });
 
 test('a job without pending calls survives six hours and ends on native completion', async () => {
@@ -388,7 +415,7 @@ test('one failed bridge-loss handoff does not strand another job', async () => {
 
 test('ambiguous delivery still attempts native interrupt before killing the runtime', async () => {
   const h = setup({ lostAck: true }); const sending = h.send(); await h.clock.flush();
-  await h.clock.advance(10_000); await sending;
+  await h.clock.advance(60_000); await sending;
   assert.equal(calls(h.adapters[0], 'interrupt').length, 1);
 });
 

@@ -13,6 +13,9 @@ import { snapshotWorktree, diffWorktrees } from '../../lib/worktree-snapshot.mjs
 import { selectTurnItems, summarizeWork } from '../../lib/work-summary.mjs';
 
 const TICK_MS = 1000;
+// Bounds each step up to the first acknowledgement. A healthy CLI on a loaded
+// machine needed more than 10 s (measured 2026-12-23, Negative Results).
+const START_MS = 60_000;
 const PROTOCOL_MS = 10_000;
 const startSteps = {
   runtime_unavailable: 'Runtime startup',
@@ -102,14 +105,14 @@ export class Controller {
       if (a.stopping) return;
       a.startSnapshot = this._snapshot(a);
       a.started = true;
-      await bounded(this.clock, () => a.adapter.start({ cwd: a.record.cwd, env: { ...this.env, AGENT_COMPANION_JOB: a.record.jobId }, ...selection, supervisor: a.supervisor, historyId: this.records.readThread(a.record.thread).historyId }), PROTOCOL_MS, 'runtime_unavailable');
+      await bounded(this.clock, () => a.adapter.start({ cwd: a.record.cwd, env: { ...this.env, AGENT_COMPANION_JOB: a.record.jobId }, ...selection, supervisor: a.supervisor, historyId: this.records.readThread(a.record.thread).historyId }), START_MS, 'runtime_unavailable');
       if (a.stopping) return;
       // What the runtime advertised at its start can rule a mode out.
       Object.assign(a.record.interventionModes, a.adapter.capabilities.interventions);
       const threadRecord = this.records.readThread(a.record.thread);
       // A follow-up opens saved history; a new thread creates it. The lead needs to know which one failed.
       phase = threadRecord.historyId ? 'history_unavailable' : 'history_create_failed';
-      const history = await bounded(this.clock, () => a.adapter.openHistory({ historyId: threadRecord.historyId, ...selection }), PROTOCOL_MS, phase);
+      const history = await bounded(this.clock, () => a.adapter.openHistory({ historyId: threadRecord.historyId, ...selection }), START_MS, phase);
       if (a.stopping) return;
       if (!history?.historyId || (threadRecord.historyId && history.historyId !== threadRecord.historyId)) throw error(phase);
       a.record.historyId = history.historyId;
@@ -204,7 +207,9 @@ export class Controller {
     a.nativeActive = true;
     a.turn = { nativeTurnId: null, messages: [input.id] };
     a.record.progress = {}; a.record.state = 'delivering'; this._persist(a);
-    const ack = await bounded(this.clock, () => a.adapter.deliver({ text: input.text, messageId: input.id }), PROTOCOL_MS, 'DeliveryUnknown');
+    // Claude loads its servers and hooks only after the first message, so the first delivery is still the start.
+    const ms = a.record.deliveredAt == null ? START_MS : PROTOCOL_MS;
+    const ack = await bounded(this.clock, () => a.adapter.deliver({ text: input.text, messageId: input.id }), ms, 'DeliveryUnknown');
     if (!ack?.nativeTurnId && ack?.acknowledged !== true) throw error('DeliveryUnknown');
     if (a.stopping) return ack;
     a.turn.nativeTurnId = ack.nativeTurnId ?? null;

@@ -160,12 +160,12 @@ runs as the next prompt.
 A companion job runs without your installed Copilot plugins, so their tools, hooks and
 MCP servers are absent in it. With experimental mode on, an extension of your own in
 `$COPILOT_HOME/extensions/` loads in the job (measured on 1.0.129). On 1.0.119 it stopped the
-job at its 10-second start deadline.
+job at its start deadline.
 
 **Codex CLI.** Use `codex login` or configure API-key login. Inherit the configured
 model or request one explicitly. Codex checks effort for listed models. For an
 unlisted model, the backend can refuse the level after saving it on resume.
-Configured MCP servers can delay startup. Rollouts stay under `$CODEX_HOME/sessions`
+Configured MCP servers can delay startup. Each start step may take 60 seconds. Rollouts stay under `$CODEX_HOME/sessions`
 until you remove them.
 
 **Google Antigravity.** Install with `brew install --cask antigravity-cli`, then run

@@ -133,6 +133,13 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   in a row exceed 1 s each (2026-12-23). Five in a row at one step of a close
   keep the job's outcome but report `cleanup_unverified`, and the thread refuses
   the next send. How long such a stall can last is not measured.
+- Each start step (runtime, session, first delivery) may take 60 s since 2026-12-23;
+  before, three healthy Codex jobs in a row failed at 10 s at load 90 to 106. The
+  slowest healthy step under such load is not measured, only a whole run of 21 s.
+  A queued message, an interrupt and a steer keep 10 s; no recorded job failed there.
+  A Codex `--version` or `xattr` call over 5 s still fails a start.
+  The same evening the Mac had stalls in which a plain `uptime` took over two minutes;
+  a start in such a stall still fails.
 - If a companion exits by itself, a helper that it started since the last process
   listing and that left its process group is missed, and cleanup reports the tree
   gone (2026-12-23). After a bridge SIGKILL no watcher runs, and recovery at the next
@@ -147,7 +154,7 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   turn continues until cancellation or bridge loss.
 - Claude reports cost only for fresh history; resumed native cost includes the
   conversation total. Tokens are per turn. User hooks and plugins load in the
-  child; slow hooks can push startup past the 10 s protocol delivery bound.
+  child; hooks and MCP servers that need over 60 s before the first answer fail the job.
   Claude transcripts remain under `~/.claude/projects` (or the configured Claude
   directory) without bridge cleanup, and follow-ups need those files.
 - Codex rollouts accumulate under `$CODEX_HOME/sessions` without automatic

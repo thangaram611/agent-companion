@@ -1,7 +1,7 @@
 import '../../test/sandbox-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SANDBOX_HOME } from '../../test/sandbox-home.mjs';
@@ -133,8 +133,20 @@ test('a permanently empty OpenCode default fails after the catalog deadline', as
   const start = h.clock.now();
   const result = await h.send();
   assert.equal(result.detail, 'history_create_failed');
-  assert.equal(h.records.readJob(result.jobId).terminal.at - start, 3000);
+  assert.equal(h.records.readJob(result.jobId).terminal.at - start, 10_000);
+  assert.match(result.text, /^OpenCode has no default model\./);
   assert.equal(h.requests().some(r => r.path?.endsWith('/prompt')), false);
+});
+
+test('an OpenCode default that loads after 5 seconds is used', async t => {
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'empty-catalog' });
+  const sending = h.send();
+  await until(() => h.requests().some(r => r.path === '/api/model/default'));
+  await h.clock.advance(5_000);
+  writeFileSync(join(h.dir, 'catalog-loaded'), '');
+  const sent = await h.settle(sending);
+  assert.equal(sent.acknowledged, true, sent.text);
+  assert.equal((await h.finish(sent)).outcome, 'completed');
 });
 
 test('a complete OpenCode catalog costs one quiet period across both reads', async t => {
@@ -244,7 +256,7 @@ for (const mode of ['no-ack', 'bad-ack', 'hang-ack']) test(`${mode} yields Deliv
   const sending = h.send();
   if (mode === 'hang-ack') {
     await until(() => h.requests().some(r => r.path?.endsWith('/prompt')));
-    await h.clock.advance(10_000);
+    await h.clock.advance(60_000);
   }
   const result = await h.settle(sending);
   assert.equal(result.outcome, 'delivery_unknown');
@@ -284,11 +296,52 @@ for (const mode of ['crash', 'no-boot']) test(`startup ${mode} becomes failed ru
   const sending = h.send();
   if (mode === 'no-boot') {
     await until(() => h.supervisors[0]?.record.birthTime);
-    await h.clock.advance(10_000);
+    await h.clock.advance(60_000);
   }
   const result = await h.settle(sending);
   assert.equal(result.outcome, 'failed'); assert.equal(result.detail, 'runtime_unavailable');
   assert.equal(result.stopEvidence.gone, true);
+});
+
+for (const [step, hold] of [
+  ['Runtime startup', 'boot'], ['Runtime startup', '/api/info'], ['Session creation', '/api/session'], ['Session loading', '/api/session/'],
+]) for (const answers of [true, false]) {
+  test(`${step} (${hold}) ${answers ? 'answered after 20 seconds runs the job' : 'never answered fails after 60 seconds and removes the process'}`, async t => {
+    const h = setup(t);
+    const saved = step === 'Session loading' && (await h.finish(await h.send())).nativeRefs.sessionId;
+    h.env.FAKE_OPENCODE_HOLD = saved ? hold + saved : hold;
+    const sending = h.send();
+    await until(() => h.requests().some(r => r.held));
+    await h.clock.advance(20_000);
+    if (answers) {
+      writeFileSync(join(h.dir, 'release'), '');
+      const sent = await h.settle(sending);
+      assert.equal(sent.acknowledged, true, sent.text);
+      assert.equal((await h.finish(sent)).outcome, 'completed');
+      return;
+    }
+    await h.clock.advance(39_999);
+    assert.equal(h.records.readJob(h.records.readThread('child').jobId).terminal, undefined);
+    await h.clock.advance(1);
+    const result = await h.settle(sending);
+    assert.equal(result.outcome, 'failed');
+    assert.match(result.text, new RegExp(`^${step} timed out after 60 seconds: `));
+    assert.equal(result.stopEvidence.gone, true);
+    assert.equal(pidAlive(h.supervisors.at(-1).child.pid), false);
+  });
+}
+
+test('a steer that OpenCode does not acknowledge fails after 10 seconds', async t => {
+  const h = setup(t), release = join(h.dir, 'release');
+  const { sessionId } = (await h.finish(await h.send())).nativeRefs;
+  Object.assign(h.env, { FAKE_OPENCODE_MODE: 'interventions', FAKE_OPENCODE_HOLD: `/api/session/${sessionId}/prompt` });
+  writeFileSync(release, '');
+  const sent = await h.send();
+  rmSync(release);
+  const steering = assert.rejects(h.adapters[1].steer({ text: 'lost', id: 'lost' }), { code: 'RequestTimeout' });
+  await until(() => h.requests().filter(r => r.held).length === 2);
+  await h.clock.advance(10_000); await steering;
+  assert.equal(h.records.readResult(sent.jobId), null);
 });
 
 test('unknown history throws HistoryUnavailable and never creates a replacement', async t => {

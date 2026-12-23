@@ -1,8 +1,9 @@
 // CLI-only fixture: no vendor imports, credentials or real Claude process.
 import { fork } from 'node:child_process';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 export function fakeClaudeBin(dir, name = 'claude-fake.mjs') {
@@ -60,7 +61,7 @@ export function runFakeClaude() {
     setTimeout(() => process.exit(1), 500);
   }
   if (scenario === 'stderr-flood') process.stderr.write('diagnostic\n'.repeat(100000));
-  createInterface({ input: process.stdin }).on('line', (line) => {
+  createInterface({ input: process.stdin }).on('line', async (line) => {
     let frame;
     try { frame = JSON.parse(line); } catch { return fail('invalid JSON request'); }
     trace(frame);
@@ -84,6 +85,8 @@ export function runFakeClaude() {
         frame.parent_tool_use_id !== null || frame.message?.role !== 'user' || typeof frame.message.content !== 'string') return fail('invalid user request');
     delivered = true;
     if (scenario === 'no-init') return;
+    // Servers and hooks load here on a real CLI. Wait for the test's release file.
+    if (scenario === 'late-init') while (!existsSync(process.env.FAKE_CLAUDE_TRACE + '.release')) await delay(5);
     if (scenario === 'early-error') {
       result({ subtype: 'error_during_execution', is_error: true, result: '', errors: ['Provider unavailable before init'] });
       return;

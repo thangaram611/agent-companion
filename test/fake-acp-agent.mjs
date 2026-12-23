@@ -18,6 +18,8 @@
 //                              updates (one question and its answer)
 //   ACP_FAKE_AUTH_REQUIRED     '1' → advertises Copilot login and refuses
 //                              `session/new` and `session/load` with -32000
+//   ACP_FAKE_HOLD              a method whose request waits, unread, for the
+//                              test's `_fixture/release`
 //   ACP_FAKE_ASK_PERMISSION    '1' → each prompt first asks
 //                              `session/request_permission` and records the answer
 //   ACP_FAKE_PERMISSION_KIND   the tool kind it asks about (`execute`)
@@ -164,6 +166,7 @@ const ask = (method, params) => new Promise((resolve) => {
 const running = new Map();    // sessionId -> { cancel }
 const batches = env.ACP_FAKE_BATCHES && JSON.parse(env.ACP_FAKE_BATCHES);
 const promptIds = [];
+let held;
 let nextBatch; // Tests can release a measured sequence of frames at a time.
 
 let buf = '';
@@ -183,6 +186,8 @@ process.stdin.on('data', (chunk) => {
 process.stdin.on('end', () => process.exit(0));
 
 function handle(msg) {
+  if (msg.method === '_fixture/release') msg = held;
+  else if (msg.method && msg.method === env.ACP_FAKE_HOLD) { held = msg; trace({ held: msg.method }); return; }
   trace(msg);
   // The client answering one of OUR requests.
   if (msg.id !== undefined && msg.method === undefined) {

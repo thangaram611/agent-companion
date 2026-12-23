@@ -74,7 +74,6 @@ class OpenCodeAdapter {
       let output = '';
       const { signal } = this.channel;
       const done = (error) => {
-        this.clock.clearTimeout(timer);
         signal.removeEventListener('abort', abort);
         for (const stream of [this.child.stdout, this.child.stderr]) { stream.off('data', read); stream.resume(); }
         output = ''; // bootstrap credentials never enter durable records/logs
@@ -94,7 +93,6 @@ class OpenCodeAdapter {
           done();
         }
       };
-      const timer = this.clock.setTimeout(() => done(failure('BootstrapTimeout')), 10_000);
       for (const stream of [this.child.stdout, this.child.stderr]) stream.on('data', read);
       signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted || this.child.exitCode !== null || this.child.signalCode !== null) abort();
@@ -111,7 +109,8 @@ class OpenCodeAdapter {
             ...(stream ? { accept: 'text/event-stream' } : {}) },
         }, resolve);
         req.on('error', reject);
-        timer = this.clock.setTimeout(() => req.destroy(failure('RequestTimeout')), 10_000);
+        // The controller bounds the start and each delivery. Requests about a running turn have only this bound.
+        if (this.nativeTurnId) timer = this.clock.setTimeout(() => req.destroy(failure('RequestTimeout')), 10_000);
         req.end(body === undefined ? undefined : JSON.stringify(body));
       });
       // A subscribed response may fail before observe starts consuming it.
@@ -133,12 +132,13 @@ class OpenCodeAdapter {
   // answers with what it has so far. On 2.4.3, five cold starts went from
   // empty to 28, 38 and then 40 models with gaps of at most 70 ms, and the
   // default model changed on the way. So an answer counts once it is non-empty
-  // and has not changed for 250 ms; after 3 seconds the last answer is used.
+  // and has not changed for 250 ms; after 10 seconds the last answer is used
+  // (3 until 2026-12-23, with no margin for a loaded machine).
   // Later reads on this adapter ask once. `model.updated` on the event stream
   // followed the full list in all five runs and could replace the quiet
   // period if it proves too weak.
   async _readCatalog(read, nonEmpty) {
-    this.catalogDeadline ??= this.clock.monotonic() + 3000;
+    this.catalogDeadline ??= this.clock.monotonic() + 10_000;
     let data = await read(), stableSince = this.clock.monotonic();
     for (;;) {
       const now = this.clock.monotonic();
