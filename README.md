@@ -407,7 +407,7 @@ Run the CI checks from the repository root. [CI workflow](.github/workflows/ci.y
 (cd bridge-server && npm ci --silent --no-audit --no-fund)
 bash -n setup.sh hooks/*.sh
 find . -name '*.mjs' -not -path './bridge-server/node_modules/*' -not -path './.worktrees/*' -print0 | xargs -0 -n1 node --check
-find . -name '*.test.mjs' -not -path './bridge-server/node_modules/*' -not -path './.worktrees/*' -print0 | xargs -0 node --test --experimental-test-coverage
+find . -name '*.test.mjs' -not -path './bridge-server/node_modules/*' -not -path './.worktrees/*' -print0 | xargs -0 node --test
 (cd bridge-server && npm audit --omit=dev --audit-level=moderate)
 ```
 

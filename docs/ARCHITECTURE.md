@@ -1054,6 +1054,17 @@ These passive fixtures establish host signals, not the shipped cleanup implement
   not measured). A root that was never named is therefore dated to the second
   before its spawn, on every platform. On macOS 60 of 60 births read the spawn's
   own second.
+- **A coverage report can fail a run whose tests all passed (2026-12-23).** On Node
+  26.15.1, `node --test --experimental-test-coverage` exits 1 when one file in its
+  coverage folder is empty or cut off. A run of CI's command at a load average of 25
+  to 28 ended that way: 1,203 of 1,203 tests passed, "Could not report code coverage
+  … coverage file is empty", exit 1. A two-line test beside a planted empty file
+  named `coverage-<pid>-<13-digit time>-<n>.json` reproduced the exit. Every Node
+  process a test starts inherits `NODE_V8_COVERAGE` and writes such a file as it
+  exits, and these suites stop real processes on purpose. Which process left the
+  empty file is not known: 32 runs of the four controller suites at a load of 47
+  left none. The report had no threshold and gated nothing, so CI runs the tests
+  without it.
 - **Historical (retired design): Exec's resume limit is not a Codex limit.** App-server `thread/resume` rejoins
   a running turn across bridge death. See
   [`RELIABILITY_REMEDIATION.md` §2](RELIABILITY_REMEDIATION.md#running-thread-recovery--measured-2026-08-10).
