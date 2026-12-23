@@ -229,7 +229,8 @@ one exception: its prompt error's message is only a class such as "Rate limited"
 so its descriptor reads the reason and the prompt counters from the error's data.
 OpenCode supplies the failed turn's idle error, falling back to its assistant
 error, and retains that turn's latest nonempty assistant text. Codex supplies
-turn/error notification messages; ACP supplies prompt errors.
+turn/error notification messages; ACP supplies prompt errors and, for Grok, the
+error that ends a refused background wake.
 Claude supplies `result.result` and `errors[]`, including failures before init.
 
 After native delivery acknowledgement, send returns `status: still_running`. A

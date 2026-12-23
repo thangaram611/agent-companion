@@ -171,8 +171,10 @@ job reports Grok's full reason, not only "Rate limited". It reports usage, marke
 end in the store, but its metadata keeps the reason, which the work summary lists
 as an error. HTTP 500 is saved and reported the same way. A 429 that the retry
 recovers leaves no record. When a background wake is refused, the store keeps
-nothing and the job still ends `completed`. What xAI's own backend sends to 2.x
-is unmeasured.
+nothing and Grok drops the wake from its history. The job waits for the other
+background work. The last wake to end decides: a refused one fails the job with
+Grok's reason, and an answered one completes it without reporting an earlier refusal.
+What xAI's own backend sends to 2.x is unmeasured.
 
 Read on 2026-12-02, xAI's consumer terms (updated 2026-10-27) prohibit sharing
 account credentials and are silent on third-party clients. Its acceptable use

@@ -21,6 +21,12 @@ const reportedModel = (result) => modelOption(result?.configOptions)?.currentVal
   ?? result?.models?.currentModelId;
 const thoughtLevel = (options) => options?.find(option => option.category === 'thought_level');
 const readFile = (path) => { try { return readFileSync(path, 'utf8'); } catch { return ''; } };
+// A reason can span lines (Grok's 401 does). The detail is one bounded line, like the answer text.
+const refused = (acp, err) => {
+  const { reason = err.message, ...counters } = acp.promptError?.(err.data) ?? {};
+  const detail = appendProviderError('', reason);
+  return { outcome: 'failed', detail, error: detail, ...counters };
+};
 const logWarning = (level, ...args) => { if (['WARN', 'ERROR', 'FATAL'].includes(level)) console.error('[acp]', ...args); };
 
 function binaryFor(descriptor, env) {
@@ -312,13 +318,11 @@ export class AcpAdapter {
     }, err => {
       accepted.reject(failure('DeliveryUnknown', err));
       if (conn.dead || !conn.isAlive()) throw failure('ProviderLost', err);
-      const { reason = err.message, ...counters } = acp.promptError?.(err.data) ?? {};
-      // A reason can span lines (Grok's 401 does). The detail is one bounded line, like the answer text.
-      const detail = appendProviderError('', reason);
-      if (turn.promptId === promptId) turn.done.resolve({ outcome: 'failed', detail, error: detail, ...counters });
+      if (turn.promptId === promptId) turn.done.resolve(refused(acp, err));
     }).then(() => {
       // A superseded prompt can answer last. Drain its usage before publishing the newest outcome.
-      if (--turn.pending === 0 && turn.outcome) turn.done.resolve({ outcome: turn.outcome });
+      if (--turn.pending === 0 && turn.outcome) turn.done.resolve(turn.outcome === 'completed' && turn.wakeError
+        ? { ...refused(acp, turn.wakeError), usage: turn.usage } : { outcome: turn.outcome });
     }, turn.done.reject);
     return accepted.promise;
   }
@@ -327,6 +331,9 @@ export class AcpAdapter {
     if (!turn || turn.finished || params?.sessionId !== this.sessionId) return;
     if (acknowledge) turn.acknowledge();
     if (this.connection.work?.background) turn.sawBackground = true;
+    // Follow-on work has no prompt answer to refuse. The last wake to end decides.
+    const wakeError = turn.followOn ? this.descriptor.acp.wakeError?.(params.update) : undefined;
+    if (wakeError !== undefined) turn.wakeError = wakeError;
     turn.followOn?.check(params);
     const active = turn.events.toolCalls.findLast((tool) => !['completed', 'failed', 'cancelled'].includes(tool.status));
     this.progress = { lastActivityAt: Date.now(), activeCommand: active ? active.input?.command || active.name : this.connection.work?.activeCommand ?? null,

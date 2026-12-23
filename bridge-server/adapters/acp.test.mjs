@@ -1154,3 +1154,44 @@ test('Grok refuses the sign-in: the job detail is the reason on one line', async
   assert.equal(result.detail, 'Unauthorized (401) from http://127.0.0.1:1/v1/chat/completions: fixture bad credentials Model: fixture Auth: ApiKey');
   assert.equal(result.text, 'partial\n\n' + result.detail);
 });
+
+// Measured on 2.0.25 (2026-12-23): a refused wake has no prompt answer. Its end carries the error.
+const refusedWake = (id, stop_reason, error) => [grokNotice('turn_completed', { prompt_id: `task-completed-${id}#x`, stop_reason, error }), queue()];
+const rateLimited = { code: -32003, message: 'Rate limited', data: usedUp };
+for (const [status, stopReason, error, reason] of [
+  [429, 'rate_limit', rateLimited, usedUp],
+  [500, 'error', { code: -32603, message: 'Internal error', data: { message: 'API error (status 500 Internal Server Error): fixture failure', http_status: 500 } },
+    'API error (status 500 Internal Server Error): fixture failure'],
+]) test(`Grok fails the job when a background wake is refused with ${status}`, async t => {
+  const h = setup(t, { descriptor: getCompanionById('grok'), env: { ACP_FAKE_BATCHES: JSON.stringify([
+    [...launch, grokEnd, finished(), queue(wake), ...refusedWake('call_a', stopReason, error)]]) } });
+  const result = await h.finish(await h.send());
+  assert.deepEqual([result.outcome, result.cause, result.detail], ['failed', 'companion_error', reason]);
+  assert.equal(result.text, 'interim\n\n' + reason);
+  assert.deepEqual([result.usage.input_tokens, result.usage.output_tokens, result.usage.partial], [22, 14, true]);
+});
+
+// Grok drops a refused wake from its history, so the next wake answers without that command's end.
+// The last wake to end decides the job.
+const twoWakes = async (t, first, second) => {
+  const h = await scriptedGrok(t, [[started(), started('call_b', 'sleep 14'), message('interim'), grokEnd],
+    [finished(), queue(wake), ...first], [finished('call_b'), queue('remote-turn-y'), ...second], [message('next'), grokEnd]]);
+  await h.begin();
+  await h.next();
+  await h.clock.advance(60_000);
+  assert.equal(h.adapter.turn.finished, false, 'the other command still holds the job');
+  await h.next();
+  await h.clock.advance(3000);
+  return { h, result: await h.adapter.turn.terminal };
+};
+const answered = id => [message('second'), wakeEnd(`task-completed-${id}#y`), queue()];
+test('Grok completes the job when a wake is answered after a refused one', async t => {
+  const { result } = await twoWakes(t, refusedWake('call_a', 'rate_limit', rateLimited), answered('call_b'));
+  assert.deepEqual([result.outcome, result.detail, result.text], ['completed', undefined, 'interim\n\nsecond']);
+});
+test('Grok fails the job when the last wake is refused, and not into the next prompt', async t => {
+  const { h, result } = await twoWakes(t, answered('call_a'), refusedWake('call_b', 'rate_limit', rateLimited));
+  assert.deepEqual([result.outcome, result.detail, result.text], ['failed', usedUp, 'interim\n\nsecond']);
+  await h.adapter.deliver({ text: 'again' });
+  assert.equal((await h.adapter.turn.terminal).outcome, 'completed');
+});
