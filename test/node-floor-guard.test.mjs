@@ -17,6 +17,7 @@ test('all Node floor declarations agree with bridge-server engines.node', () => 
     ['lib/doctor.mjs', /Node\.js (\d+) or newer/g],
     ['README.md', /Node\.js `>= (\d+)`/g],
     ['.github/workflows/ci.yml', /node-version: (\d+)/g],
+    ['.node-version', /^(\d+)$/gm],
     ['docs/RELEASE_READINESS.md', /CI runs on Ubuntu with Node (\d+)/g],
     ['docs/RELEASE_READINESS.md', /Require the green Node (\d+) baseline/g],
   ];
