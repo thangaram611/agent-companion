@@ -64,9 +64,9 @@
     ],
     "protocolVersion": 1,
     "updates": [
-      "config_option_update"
+      "available_commands_update"
     ]
   },
   "tool": "copilot",
-  "version": "1.0.118"
+  "version": "1.0.129"
 }

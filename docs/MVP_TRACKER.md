@@ -356,6 +356,15 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
   extension is available. Any other tool that starts `copilot --acp` on a
   profile with our host plugin gets no session. Recheck after each Copilot
   upgrade and drop `COPILOT_PLUGIN_DIR_ONLY` once the session opens.
+- Copilot prompt acknowledgement (found 2026-12-23 on 1.0.129): Copilot sends one
+  more `available_commands_update` after it answers a config change. In 1 of 6
+  recorded prompts it arrived after our prompt and before Copilot's first prompt
+  update. The adapter takes any session update as proof of delivery, so a Copilot
+  that died in that gap would be reported `failed`, not `delivery_unknown`. Not
+  reproduced in a job. Setup updates should not acknowledge a prompt.
+- Copilot steering (found 2026-12-23): 1.0.129's `initialize` advertises
+  `_meta.steering.supported: true`. The registry's note that a second prompt
+  cancels the running turn was measured on 1.0.114. Re-measure before changing it.
 - Phase 5: include a workspace-diff summary on failure, with explicit observation
   limits; partial assistant text does not establish what changed on disk.
 - Permission mirroring remains a separate decision: align companion access

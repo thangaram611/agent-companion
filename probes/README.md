@@ -96,8 +96,8 @@ supervisor through four fresh Copilot sessions: `turn-command` (`echo fixture-ok
 tool/output evidence), `effort` (set and confirm `thought_level: low`), `cancel`
 (interrupt once the model streams; require `cancelled`), and `signed-out`
 (no BYOK environment; require `session/new` -32000 and adapter `AUTH_REQUIRED`).
-It is hand-run, outside `node --test`. The Copilot fixtures were recorded
-2026-11-18 on Copilot CLI 1.0.113 with local `gpt-oss:20b`. Each selects the
+It is hand-run, outside `node --test`. Each fixture's first line names the
+Copilot version and the time it was recorded; the model is local `gpt-oss:20b`. Each selects the
 requested model after `session/new` and confirms `currentValue` before
 prompting. `cancel` interrupts once the model streams (its first thought or
 message chunk); 1.0.113 answers that prompt without usage counters.
