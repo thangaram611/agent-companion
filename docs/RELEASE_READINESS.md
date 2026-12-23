@@ -88,7 +88,7 @@ GitHub Copilot CLI companion:
 
 Codex CLI companion:
 
-- **Wire contract generated from codex-cli 0.172.0**:
+- **Wire contract generated from codex-cli 0.180.0**:
   `lib/codex-app-server-contract.json` records provenance. The sibling test
   compares the installed CLI's schema; a version-only change passes, a schema
   change fails. The adapter reports `contractStatus: match|drift|unverified`

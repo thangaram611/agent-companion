@@ -1,5 +1,5 @@
 {
-  "codexVersion": "0.172.0",
+  "codexVersion": "0.180.0",
   "clientRequests": [
     {
       "method": "account/gatewayOAuth/cancel",
@@ -32,6 +32,14 @@
       "method": "account/logout",
       "paramsRequired": false,
       "required": []
+    },
+    {
+      "method": "account/organizationMessages/dismiss",
+      "paramsRequired": true,
+      "required": [
+        "messageId",
+        "scopeId"
+      ]
     },
     {
       "method": "account/rateLimitResetCredit/consume",
@@ -778,7 +786,7 @@
       "optional": false,
       "params": {
         "authMode": "enum:apikey|chatgpt|chatgptAuthTokens|headers|agentIdentity|personalAccessToken|bedrockApiKey|bedrockAccessKeys?",
-        "planType": "enum:free|go|plus|pro|prolite|promax|team|self_serve_business_prolite|self_serve_business_usage_based|business|ent26|enterprise_cbp_automation|enterprise_cbp_usage_based|enterprise|edu|edu_plus|edu_pro|sci|sci_plus|unknown?",
+        "planType": "enum:free|go|plus|pro|prolite|promax|team|self_serve_business_prolite|self_serve_business_usage_based|business|ent26|hc_consumption|law|finserv|enterprise_cbp_automation|enterprise_cbp_usage_based|enterprise|edu|edu_plus|edu_pro|sci|sci_plus|unknown?",
         "reason": "enum:workspaceRoutingReady|unknown?"
       }
     },
@@ -1139,6 +1147,7 @@
       "key": "params.threadId",
       "optional": true,
       "params": {
+        "durationMs": "integer?",
         "environmentId": "string?",
         "error": "string?",
         "failureReason": "enum:reauthenticationRequired?",
@@ -1540,6 +1549,16 @@
       }
     },
     {
+      "method": "thread/sample/textDelta",
+      "routing": "global",
+      "key": null,
+      "optional": false,
+      "params": {
+        "delta": "string",
+        "requestId": "any"
+      }
+    },
+    {
       "method": "thread/search/partial",
       "routing": "global",
       "key": null,
@@ -1760,6 +1779,7 @@
   "threadItems": {
     "agentMessage": {
       "delivery": "enum:async?",
+      "fileEnvironment": "MessageFileEnvironment?",
       "id": "string",
       "memoryCitation": "MemoryCitation?",
       "moderation": "AgentMessageModeration?",
@@ -1828,6 +1848,8 @@
     },
     "functionCallOutput": {
       "id": "string",
+      "isSteer": "boolean?",
+      "kind": "enum:toolResult|delegation|automation?",
       "name": "string",
       "namespace": "string?",
       "output": "any",
@@ -1842,6 +1864,7 @@
       "failure": "ImageGenerationFailure?",
       "generationId": "string?",
       "id": "string",
+      "imageMetadata": "object?",
       "inputImages": "ImageGenerationInputImage[]?",
       "revisedPrompt": "string?",
       "savedPath": "string?",
@@ -2248,6 +2271,7 @@
       "totalTokens": "integer"
     },
     "Turn": {
+      "clientTurnId": "string?",
       "completedAt": "integer?",
       "durationMs": "integer?",
       "error": "TurnError?",
