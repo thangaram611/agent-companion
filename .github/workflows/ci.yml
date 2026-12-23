@@ -20,11 +20,11 @@ jobs:
       - name: Shell syntax
         run: bash -n setup.sh hooks/*.sh
       - name: JavaScript syntax
-        run: find . -name '*.mjs' -not -path './bridge-server/node_modules/*' -print0 | xargs -0 -n1 node --check
+        run: find . -name '*.mjs' -not -path './bridge-server/node_modules/*' -not -path './.worktrees/*' -print0 | xargs -0 -n1 node --check
       # Root discovery includes the sync-exec timeout and runtime sandbox guards.
       - name: Tests with coverage
         run: |
-          find . -name '*.test.mjs' -not -path './bridge-server/node_modules/*' -print0 \
+          find . -name '*.test.mjs' -not -path './bridge-server/node_modules/*' -not -path './.worktrees/*' -print0 \
             | xargs -0 node --test --experimental-test-coverage
       - name: Production dependency audit
         run: npm audit --omit=dev --audit-level=moderate

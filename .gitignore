@@ -6,5 +6,6 @@ default-model
 *.log
 .DS_Store
 .drafts/
+.worktrees/
 probes/direct-lead/runs/
 __pycache__/

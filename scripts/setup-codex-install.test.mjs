@@ -351,7 +351,7 @@ test('setup --with-tests runs the same test files as root discovery, including c
   assert.match(r.stdout, /^Dependencies: installed; tests: passed$/m);
   const args = readFileSync(path.join(f.home, 'node-test.args'), 'utf8').trimEnd().split('\n');
   const found = args.filter(a => !a.startsWith('--')).map(file => path.relative(f.source, file)).sort();
-  const expected = readdirSync(REPO_ROOT, { recursive: true }).filter((f) => f.endsWith('.test.mjs') && !f.startsWith('bridge-server/node_modules/')).sort();
+  const expected = readdirSync(REPO_ROOT, { recursive: true }).filter((f) => f.endsWith('.test.mjs') && !f.startsWith('bridge-server/node_modules/') && !f.startsWith('.worktrees/')).sort();
   assert.deepEqual(found, expected);
 });
 
