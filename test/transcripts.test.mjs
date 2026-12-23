@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { USAGE_COUNTERS } from '../lib/usage.mjs';
+import { sweep } from './copilot-follow-up.mjs';
 
 // Captured 2026-11-15: codex/claude runtime homes; Copilot/OpenCode turn-3
 // snapshots. Antigravity uses synthetic agy 1.5.13 steps. JSONL strings
@@ -382,6 +383,40 @@ test('Copilot model text is retained without assuming duplication with assistant
   const next = readTranscript(loc, { after: first.cursor });
   assert.equal(next.items.length, 1); assert.equal(next.items[0].text, 'separate assistant message');
   assert.notEqual(next.items[0].id, model.id);
+});
+test('Copilot: every record of an ordinary job is known, a follow-up included, and says what happened', async t => {
+  const { readTranscript } = await api();
+  const path = join(temp(t), 'events.jsonl'), loc = { companion: 'copilot', kind: 'jsonl', path, sessionId: 'saved' };
+  writeFileSync(path, sweep.saved);
+  const { items, format } = readTranscript(loc);
+  assert.deepEqual(format, { recognized: true, version: '1.0.129', detail: 'native transcript' });
+  const of = (kind, ...fields) => items.filter(i => i.kind === kind).map(i => fields.length === 1 ? i[fields[0]] : fields.map(f => i[f]));
+  assert.deepEqual(of('user', 'text'), ['SWEEP one', 'plain two'], "a subagent's prompt is not a message to the companion");
+  assert.deepEqual(of('assistant', 'text'), ['I will start.', 'Waiting for it.', 'It ended.', 'It ended.', 'plain answer'], 'a step without text is no answer');
+  assert.deepEqual(of('reasoning', 'text'), ['I should look first.']);
+  assert.deepEqual(items.filter(i => i.name === 'agent_message').map(i => i.text), ['Child is working.', 'child answer']);
+  assert.deepEqual(items.filter(i => i.name === 'subagent').map(i => i.status), ['completed', 'failed']);
+  assert.deepEqual(items.filter(i => i.kind === 'error').map(i => [i.error.message, i.terminal]), [['400 child refusal', false]], "a subagent's error does not end the job");
+  assert.deepEqual(of('command', 'command', 'status', 'exitCode'), [
+    ['echo oops >&2; exit 3', 'completed', 3], ['echo child-shell', 'completed', 0],
+    ['sleep 60', 'cancelled', null], // stop_bash
+    ['sleep 1; exit 5', 'completed', 5], // read_bash
+    ['sleep 1; exit 6', 'completed', 6], // detached, read after its notice
+    ['sleep 8; exit 7', 'completed', 7], // the notice itself
+    ['sleep 60', 'running', null]]); // left behind
+  const work = '/tmp/fixture/work/', change = (change, name) => ({ path: work + name, change });
+  assert.deepEqual(of('edit', 'name', 'paths'), [
+    ['apply_patch', [change('add', 'kept.txt'), change('add', 'moved.txt'), change('add', 'gone.txt')]],
+    ['apply_patch', [change('update', 'kept.txt'), change('add', 'renamed.txt'), change('delete', 'moved.txt'), change('delete', 'gone.txt')]],
+    ['apply_patch', [change('add', 'half.txt')]]]);
+  const failed = items.filter(i => i.kind === 'tool' && i.status === 'failed' && i.output).map(i => [i.name, i.output.slice(0, 27)]);
+  assert.deepEqual(failed, [['create', "Tool 'create' does not exis"], ['apply_patch', 'Patch partially applied bef'], ['fix-boom', "MCP server 'fix': boom-resu"],
+    ['agent_completed', '<system_notification>\nAgent'], ['read_agent', 'Agent failed. agent_id: id-']], 'a failure gives its reason');
+  assert.ok(!JSON.stringify(items).includes('iVBORw0KGgo'), "an image's bytes stay in the transcript");
+  appendFileSync(path, JSON.stringify({ type: 'session.future_event', data: {} }) + '\n');
+  const next = readTranscript(loc);
+  assert.equal(next.format.recognized, false);
+  assert.deepEqual(next.items.filter(i => i.kind === 'unrecognized').map(i => i.nativeType), ['session.future_event']);
 });
 test('unsettled abort and unseen subtypes remain visible instead of being guessed', async t => {
   const { readTranscript } = await api();

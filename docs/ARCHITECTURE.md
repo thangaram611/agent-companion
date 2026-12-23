@@ -623,6 +623,11 @@ Codex and OpenCode items are selected by native turn ID. Claude also includes jo
 Copilot saves every job of a thread in one session, so its items are selected by the job's
 time window, from the job's start until its stop is decided (2026-12-23; the whole session
 was used before, and one failed job failed every later job on its thread).
+Its edits are the `fileEdits` a finished tool reports, whatever the tool's name: an edit
+that failed stays a failed tool call, and a patch that failed partway also lists what it
+changed. A background command stays open until a read, a stop or Copilot's notice says how
+it ended. A subagent's records share the file, marked by `agentId`: its commands, edits and
+errors belong to the job, but its text is not the answer and its error does not end the job.
 Grok selects the job's time window from
 `$GROK_HOME/agent-host/sessions/<sessionId>/session.sqlite` (`GROK_HOME`
 defaults to `~/.grok`). This includes parent wake answers. Grok's synthetic

@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createFollow, JobTranscript } from './follow.mjs';
 import { codexItem, uiFixture } from '../../test/ui-fixture.mjs';
-import { jobs, saved } from '../../test/copilot-follow-up.mjs';
+import { jobs, saved, sweep } from '../../test/copilot-follow-up.mjs';
+import { itemLines } from './rows.mjs';
 
 const LAUNCH = fileURLToPath(new URL('../../hooks/launch-ui.sh', import.meta.url));
 const follow = (f, jobId) => createFollow({ dir: f.states.claude, jobId, env: f.env, now: () => f.NOW, alive: () => true });
@@ -106,6 +107,35 @@ test("a Copilot follow-up shows its own turn, its first message as the task and 
   assert.deepEqual(shown(1), [['task', 'second'], ['assistant', 'a good answer']]);
   assert.deepEqual(shown(2, [{ id: 'q', from: 'caller', mode: 'queue', text: 'REFUSE fourth' }]),
     [['task', 'SLOW third'], ['assistant', 'slow answer'], ['lead', 'REFUSE fourth'], ['error', '400 fixture refusal']]);
+});
+
+test("a Copilot job's rows say what each step did, and its follow-up opens on its task", t => {
+  const path = join(uiFixture(t).root, 'events.jsonl');
+  writeFileSync(path, sweep.saved);
+  // The first row of each item; an edit has one for each file.
+  const rows = i => {
+    const job = { companion: 'copilot', result: {}, record: { ...sweep.jobs[i], transcript: { companion: 'copilot', kind: 'jsonl', path, sessionId: 'saved' } } };
+    const view = new JobTranscript();
+    view.poll(job, true);
+    const { list, labels } = view.select(job);
+    return list.flatMap(item => {
+      const all = itemLines(item, { ended: true, cwd: '/tmp/fixture/work', label: labels.get(item.id) });
+      return (item.kind === 'edit' ? all : all.slice(0, 1)).map(({ segs, right }) => segs.map(([text]) => text).join('').replace(/\s+/g, ' ').slice(0, 28) + (right ? ` [${right[0][0]}]` : ''));
+    });
+  };
+  assert.deepEqual(rows(0), [
+    'task SWEEP one', 'think I should look first.', 'I will start.', '$ echo oops >&2; exit 3 [exit 3]',
+    '✎ kept.txt added', '✎ moved.txt added', '✎ gone.txt added',
+    '✎ kept.txt updated', '✎ renamed.txt added', '✎ moved.txt deleted', '✎ gone.txt deleted',
+    '▸ create {"path":"/tmp/fixtu [failed]', '▸ apply_patch *** Begin Patc [failed]', '✎ half.txt added',
+    '▸ skill {"skill":"fixture-sk', '▸ skill {"skill":"fixture-sk', '▸ view {"path":"/tmp/fixture', '▸ fix-boom {} [failed]',
+    '▸ task {"description":"run c', '▸ subagent', '▸ agent_message', '$ echo child-shell [ok]', '▸ agent_message',
+    '▸ task {"description":"bad c', '▸ subagent [failed]', '$ sleep 60 [cancelled]', '✗ query: 400 child refusal',
+    '▸ agent_completed [failed]', '▸ read_agent {"agent_id":"id [failed]', '▸ stop_bash {"shellId":"stop',
+    '$ sleep 1; exit 5 [exit 5]', '▸ read_bash {"shellId":"read', '$ sleep 1; exit 6 [exit 6]', '$ sleep 8; exit 7 [exit 7]', '$ sleep 60 [unfinished]',
+    'Waiting for it.', '▸ shell_detached_completed', '▸ read_bash {"shellId":"deta', 'It ended.',
+    '▸ shell_completed', '▸ read_bash {"shellId":"wait', 'It ended.']);
+  assert.deepEqual(rows(1), ['task plain two', 'plain answer']);
 });
 
 test('a job whose transcript is not found yet says so, and a missing record is an error', t => {

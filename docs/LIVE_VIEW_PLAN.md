@@ -176,7 +176,8 @@ Outcome (2026-11-15):
   Claude and Copilot bookkeeping). Mappings were extended from structure-only,
   scrubbed samples taken locally. Read-only over real stores: Codex 150/150 and
   Copilot 33/33 files fully recognized, Claude 146/150 (31 of 44,397 items in
-  four rare types stay explicit).
+  four rare types stay explicit). Copilot follow-ups came later: each one read as
+  unrecognized until 2026-12-23, when the records of 1.0.129 were swept.
 - Defects fixed: a Copilot in-turn provider failure (429 after Copilot's own
   retries) arrived as reply text with `end_turn` and was reported completed;
   its native `session.error` now makes the result failed. The ACP adapter
