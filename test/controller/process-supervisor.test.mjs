@@ -225,6 +225,18 @@ function savedRoot(birthTime, rows, signal = () => {}) {
   return { supervisor, signals };
 }
 
+test('a census records the process that takes it as the owner, and a check names only another living one', async () => {
+  const owner = { pid: 990100, pgid: 990100, birthTime: at(1) }, self = { pid: process.pid, pgid: process.pid, birthTime: at(2) };
+  const root = { pid: 990000, pgid: 990000, birthTime: at(5) }, rows = new Map([owner, self].map((row) => [row.pid, row]));
+  const supervisor = new ProcessSupervisor({ record: { ...root, owner, processes: [root] }, processTable: async () => rows });
+  const { gone, owner: living } = await supervisor.verifyGone();
+  assert.equal(gone, true); assert.deepEqual(living, owner);
+  assert.deepEqual(supervisor.serialize().owner, owner, 'a check does not take the job over');
+  await supervisor.census();
+  assert.deepEqual(supervisor.serialize().owner, self);
+  assert.equal(Object.hasOwn(await supervisor.verifyGone(), 'owner'), false);
+});
+
 test('terminate from a saved record adopts what a named root left in its group, and nothing older', async () => {
   const left = [
     { pid: 990001, pgid: 990000, birthTime: at(4) },

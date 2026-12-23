@@ -554,10 +554,15 @@ Neither the watcher nor recovery verifies the tree of a root that was never name
 without a birth time cannot be told from a later process with the same number.
 Recovery runs at bridge start and before a follow-up whose previous job is not verified
 gone. It asks up to five times when the listing fails, which adds at most about 5 s to
-that send, and does not ask again when it shows a survivor. A send skips it for a job
-that is stopping without a saved result. Its tree can be gone while another bridge
-still reads its transcript, and recovery would take the answer from that bridge.
-Bridge start does not make that exception.
+that send, and does not ask again when it shows a survivor.
+A job without a saved result belongs to the process that writes it. Each census records
+the process that took it as the owner, by pid and birth: the bridge from the listing
+that names the root, then the cleanup watcher from its first one. Recovery writes
+nothing while another living process owns the job, because the tree can be gone
+while that owner still reads the transcript. When the owner is gone or this same process,
+or the record is from a release that named none, a gone tree is enough. A saved result
+needs no owner. Between a handoff and the watcher's first listing recovery can write the
+result once the tree is gone; it has the outcome and text the watcher would write.
 A previous job still running elsewhere or still not verified gone refuses the send
 with `previous_job_unverified`. Recovery keeps a saved result as it was, so its detail
 stays `cleanup_unverified`; without one it writes and publishes a `bridge_loss` result.
@@ -590,7 +595,7 @@ and `COPILOT_HOME` respectively when the bridge receives them.
 | Path | Meaning |
 | --- | --- |
 | `threads/<thread>.json` | `thread`, `companion`, latest `jobId`, lead (`host`, `session`, optional agent id), title, canonical cwd, model/effort overrides, native history and generation. The title defaults to the first task line. |
-| `jobs/<id>.json` | `thread`, `jobId`, `companion`, task, interventions, turns, native references, snapshots, process identities, progress and writer authority. |
+| `jobs/<id>.json` | `thread`, `jobId`, `companion`, task, interventions, turns, native references, snapshots, process identities with the owner's, progress and writer authority. |
 | `results/<id>.json` | `thread`, `jobId`, `companion`, immutable answer, outcome, usage, work summary and cleanup evidence. |
 | `reads/<thread>.json` | Last fully read job id and generation. A separate cursor under the thread lock survives controller rewrites of the thread record. |
 | `locks/<thread>.lock` | Exclusive lock for thread mutations. A second writer waits up to 200 ms for a live holder. A stale lock then fails closed with `RECORD_BUSY`. |
@@ -1166,6 +1171,15 @@ These passive fixtures establish host signals, not the shipped cleanup implement
   not measured). A root that was never named is therefore dated to the second
   before its spawn, on every platform. On macOS 60 of 60 births read the spawn's
   own second.
+- **A gone tree does not mean nobody is finishing the job (2026-12-24).** A close ends
+  the tree, then takes the end snapshot and reads the transcript before it saves the
+  result. With that snapshot held for 3 s, a second bridge that started meanwhile
+  recorded the completed job as `bridge_loss` in 5 of 5 runs (two real bridges, real
+  `ps`, a fake Codex). The answer text survived. The work summary did not, and the lead
+  was never woken, since the first bridge no longer had a result to report. The writer
+  fence did not help: both bridges write as `controller`. With the owner on the record
+  the second bridge left the job alone in 10 of 10 runs, five of them with a follow-up
+  sent from it, and the lead was woken once.
 - **A coverage report can fail a run whose tests all passed (2026-12-23).** On Node
   26.15.1, `node --test --experimental-test-coverage` exits 1 when one file in its
   coverage folder is empty or cut off. A run of CI's command at a load average of 25

@@ -58,12 +58,12 @@ export class Controller {
   }
   async send({ thread, lead, title, companion, cwd, text, model, effort, savedEffortHint, hostSessionId }) {
     this._requireThread(thread);
-    // The last job may have been left unverified and be gone by now. While it is stopping
-    // without a result, another bridge may still be finishing it: leave that one alone.
+    // The last job may have been left unverified and be gone by now.
     const last = this.status({ thread });
-    if (last && last.state !== 'closed' && (last.result || last.job.state !== 'stopping')) {
+    if (last && last.state !== 'closed') {
       const { job, result } = await this.recover({ thread });
-      if (result && !last.result) this.onResult(job, result);
+      // An owner that finished during the check has published its own result.
+      if (result?.cause === 'bridge_loss' && !last.result) this.onResult(job, result);
     }
     if (this.lost) throw error('bridge_loss');
     if (typeof cwd !== 'string' || !isAbsolute(cwd)) throw error('INVALID_CWD');
@@ -507,7 +507,8 @@ export class Controller {
   }
   // Reconciles a thread's last job at bridge start and before a follow-up, never for
   // an observer. It never signals or takes over an old runtime: only positive absence
-  // permits recovery, and a helper left in the root's group counts as present.
+  // permits recovery, and a helper left in the root's group counts as present. A job
+  // without a saved result belongs to the bridge or watcher that runs it while that lives.
   async recover({ thread }) {
     this._requireThread(thread);
     const threadRecord = this.records.readThread(thread);
@@ -520,7 +521,9 @@ export class Controller {
     // This runs once per start or send, so ask again when the listing itself failed.
     let stopEvidence = await supervisor.verifyGone();
     for (let n = 1; stopEvidence.error && n < 5; n++) stopEvidence = await supervisor.verifyGone();
-    if (!stopEvidence.gone) return this.status({ thread });
+    if (!stopEvidence.gone || (stopEvidence.owner && !saved)) return this.status({ thread });
+    // The owner may have finished and exited since the record was read.
+    if (this.records.readResult(job.jobId)?.stopEvidence?.gone) return this.status({ thread });
     const terminal = job.terminal;
     discardInterventions(job);
     if (!saved) this.records.writeResult(buildResult(job, {

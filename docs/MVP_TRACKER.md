@@ -138,7 +138,8 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   check can prove their last job gone: one whose companion was never named in a listing
   (ten missed in a row, or a bridge killed right after the spawn), and one whose bridge
   was killed before the spawn. Start a new thread.
-- A bridge killed while it was closing a job leaves that job to the next bridge start.
+- A job whose record its bridge can no longer write stays with that bridge while it
+  lives: a follow-up from there closes it, one from another bridge is refused (2026-12-24).
 - Each start step (runtime, session, first delivery) may take 60 s since 2026-12-23;
   before, three healthy Codex jobs in a row failed at 10 s at load 90 to 106. The
   slowest healthy step under such load is not measured, only a whole run of 21 s.

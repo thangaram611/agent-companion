@@ -131,6 +131,10 @@ export class ProcessSupervisor {
   census() { return this._track(() => this._census()); }
   async _census() {
     const table = await this._list();
+    // Whoever takes the census runs the job and writes its result: the bridge, then the watcher.
+    // The listing that names the root sets this too, so recovery never meets one without the other.
+    const self = table.get(process.pid);
+    if (self) this.record.owner = identity(self);
     // Until Node observes the exit, the pid is still our own child's: this row is the root.
     const root = !this.record.birthTime && !this.exited && table.get(this.child?.pid);
     if (root) { this.record.birthTime = root.birthTime; this._remember(root); }
@@ -166,7 +170,8 @@ export class ProcessSupervisor {
       const unrecordedRoot = this.record.pid && !this.record.birthTime && !this.exited;
       const table = await this._list();
       const survivors = this.record.processes.filter((p) => matches(p, table.get(p.pid)));
-      return { gone: survivors.length === 0 && !unrecordedRoot, survivors, checkedAt: this.clock.now() };
+      const { owner } = this.record, owned = owner?.pid !== process.pid && matches(owner, table.get(owner?.pid));
+      return { gone: survivors.length === 0 && !unrecordedRoot, survivors, checkedAt: this.clock.now(), ...(owned && { owner }) };
     } catch (err) {
       return { gone: false, survivors: this.record.processes, checkedAt: this.clock.now(), error: err.message };
     }

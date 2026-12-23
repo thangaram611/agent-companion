@@ -122,6 +122,8 @@ test('watcher CLI ends a helper that a named root left behind after the handoff'
   assert.equal(outcome, 'stopped'); assert.equal(stopEvidence.gone, true);
   assert.equal(pidAlive(helper), false, 'the helper is gone when the tree is reported gone');
   assert.ok(stopEvidence.signals.length && stopEvidence.signals.every((s) => s.pid === helper), 'signalled by pid only');
+  assert.equal(supervisor.serialize().owner.pid, process.pid);
+  assert.equal(records.readJob(job.jobId).processes.owner.pid, watcher.pid, 'the watcher replaced the bridge as the owner');
 });
 
 test('a helper that outlives the watcher is saved, so the next bridge start does not call the tree gone', async () => {
