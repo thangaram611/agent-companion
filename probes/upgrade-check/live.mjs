@@ -145,8 +145,8 @@ export async function runScenarios({ tool, env, cwd, create, supervise = () => n
       if (name === 'background') {
         check(backgroundResult, 'missing background shell tool result');
         check(result.outcome === 'completed' && result.text === 'interim-answer\n\n' + finalText, 'missing parent wake answer');
-        // The ACP adapter marks prompt usage partial only when end_turn opens its follow-on wait.
-        check(result.usage?.partial && result.usage.total_tokens > 0, 'missing extended prompt usage');
+        // Each scripted call reports 18 tokens. Two answer the prompt; more means the wake was counted.
+        check(result.usage?.total_tokens > 36, 'missing wake usage');
         return;
       }
       check(result.outcome === 'completed' && result.text?.trim() === finalText, 'missing completed final answer');

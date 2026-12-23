@@ -139,7 +139,7 @@ async function simulate(tool, fault, transcript = () => saved) {
         if (mode === 'background') {
           wire.observe({ backgroundResult: fault !== 'background-call' });
           done.resolve({ outcome: 'completed', text: fault === 'wake' ? finalText : 'interim-answer\n\n' + finalText,
-            usage: { total_tokens: 18, partial: fault !== 'partial' } });
+            usage: { total_tokens: fault === 'wake-usage' ? 36 : 54 } });
           return;
         }
         if (mode) return;
@@ -232,12 +232,12 @@ test('live CLI reports each scenario and cleans its home when the selected execu
   assert.deepEqual(readdirSync(tmp), []);
 });
 
-test('Grok background requires a correlated shell result, extended usage, wake paragraph and cleanup', async () => {
+test('Grok background requires a correlated shell result, wake usage, wake paragraph and cleanup', async () => {
   const ok = await simulate('grok');
   assert.equal(ok.code, 0, ok.lines.join('\n'));
   assert.deepEqual(ok.stopped, [1, 2, 3, 4]);
   assert.match(ok.lines[3], /^grok background pass /);
-  for (const fault of ['background-call', 'wake', 'partial', 'background-cleanup']) {
+  for (const fault of ['background-call', 'wake', 'wake-usage', 'background-cleanup']) {
     const bad = await simulate('grok', fault);
     assert.equal(bad.code, 1, fault);
     assert.match(bad.lines[3], /^grok background fail /);

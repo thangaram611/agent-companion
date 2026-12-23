@@ -68,8 +68,8 @@ function validateCapture(scenario, rows, observed) {
     return;
   }
   requireThat(client('session/prompt').length === 1, `${scenario}: expected one prompt`);
-  const stop = answer(client('session/prompt')[0])?.result?.stopReason;
-  requireThat(stop === (scenario === 'cancel' ? 'cancelled' : 'end_turn'), `${scenario}: unexpected prompt stop reason`);
+  const prompt = answer(client('session/prompt')[0])?.result;
+  requireThat(prompt?.stopReason === (scenario === 'cancel' ? 'cancelled' : 'end_turn'), `${scenario}: unexpected prompt stop reason`);
   if (scenario === 'cancel') {
     const firstUpdate = rows.findIndex(row => row.dir === 'agent' && row.frame.method === 'session/update');
     const cancel = rows.findIndex(row => row.dir === 'client' && row.frame.method === 'session/cancel');
@@ -102,9 +102,9 @@ function validateCapture(scenario, rows, observed) {
     const prefix = scenario === 'subagent' ? 'subagent-completed-' : 'task-completed-';
     const wakes = notices.filter(u => u.sessionUpdate === 'turn_completed' && u.prompt_id.startsWith(prefix));
     const count = monitor ? 2 : 1;
-    requireThat(wakes.length === count && observed.result.usage?.partial
+    requireThat(wakes.length === count && observed.result.usage?.input_tokens > prompt._meta.usage.inputTokens
       && observed.result.text === 'interim-answer' + '\n\nfixture-done'.repeat(count),
-      `${scenario}: missing parent wake completion, partial usage or extended answer`);
+      `${scenario}: missing parent wake completion, wake usage or extended answer`);
   }
   if (scenario === 'turn-command') {
     const updates = rows.filter(row => row.dir === 'agent' && row.frame.method === 'session/update').map(row => row.frame.params?.update);

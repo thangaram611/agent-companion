@@ -262,7 +262,7 @@ export class AcpAdapter {
     const conn = this.connection;
     this.progress = null;
     const events = { messageChunks: [], thoughtChunks: [], toolCalls: [], plans: [] };
-    const turn = this.turn = { done: deferred(), events, sinceMs: Date.now(), finished: false, pending: 0, sawBackground: conn.work?.background };
+    const turn = this.turn = { done: deferred(), events, wakes: [], sinceMs: Date.now(), finished: false, pending: 0, sawBackground: conn.work?.background };
     const acp = this.descriptor.acp;
     conn.sessionCollectors.set(this.sessionId, {
       events,
@@ -279,7 +279,7 @@ export class AcpAdapter {
     });
     turn.terminal = turn.done.promise.then(({ outcome, ...detail }) => {
       const { usage } = turn;
-      if (usage && turn.extended) usage.partial = true;
+      if (usage && turn.extended && !turn.wakesCounted) usage.partial = true;
       return { outcome, text: events.messageChunks.join(''), usage, ...detail,
         nativeRefs: { sessionId: this.sessionId, promptRequestId: turn.promptId },
         cause: outcome === 'completed' ? 'native_complete' : 'companion_error' };
@@ -323,8 +323,16 @@ export class AcpAdapter {
       if (turn.promptId === promptId) turn.done.resolve(refused(acp, err));
     }).then(() => {
       // A superseded prompt can answer last. Drain its usage before publishing the newest outcome.
-      if (--turn.pending === 0 && turn.outcome) turn.done.resolve(turn.outcome === 'completed' && turn.wakeError
-        ? { ...refused(acp, turn.wakeError), usage: turn.usage } : { outcome: turn.outcome });
+      if (--turn.pending > 0 || !turn.outcome) return;
+      if (acp.wakeUsage) {
+        // An interrupted wake reports only after the turn has ended.
+        const spent = [turn.usage, ...turn.wakes.map(update => acp.wakeUsage(update, turn.usage?.model))];
+        turn.usage = sumUsage(spent);
+        turn.wakesCounted = turn.outcome !== 'interrupted' && spent.every(Boolean);
+      }
+      if (turn.outcome !== 'completed' || !turn.wakeError) return turn.done.resolve({ outcome: turn.outcome });
+      const failed = refused(acp, turn.wakeError);
+      turn.done.resolve({ ...failed, usage: turn.usage, unsavedError: { type: turn.wakeError.message, message: failed.detail } });
     }, turn.done.reject);
     return accepted.promise;
   }
@@ -336,7 +344,7 @@ export class AcpAdapter {
     if (this.connection.work?.background) turn.sawBackground = true;
     // Follow-on work has no prompt answer to refuse. The last wake to end decides.
     const wakeError = turn.followOn ? this.descriptor.acp.wakeError?.(params.update) : undefined;
-    if (wakeError !== undefined) turn.wakeError = wakeError;
+    if (wakeError !== undefined) { turn.wakeError = wakeError; turn.wakes.push(params.update); }
     turn.followOn?.check(params);
     const active = turn.events.toolCalls.findLast((tool) => !['completed', 'failed', 'cancelled'].includes(tool.status));
     this.progress = { lastActivityAt: Date.now(), activeCommand: active ? active.input?.command || active.name : this.connection.work?.activeCommand ?? null,

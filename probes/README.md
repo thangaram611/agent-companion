@@ -46,7 +46,7 @@ including cleanup. A scenario has 30 seconds. Any failure exits nonzero.
 | `command` | The real adapter drives the installed CLI. The loopback provider issues an advertised shell tool call for `echo fixture-ok`, receives its output on the matching tool result, and streams `fixture-done`. The adapter must complete with that answer and report token usage. The saved transcript must be recognized and contain a command with exit code 0 and `fixture-ok` in its output. |
 | `cold-follow-up` | After the first process is closed, a fresh adapter and process open the saved history ID. The first tool request must include the prior user prompt and assistant answer before the new prompt. The second command and answer must also complete. |
 | `interrupt` | Grok starts the recorder’s cancellable shell command and waits for it to appear in progress. Other providers hold a model stream open. The adapter must interrupt the active turn and return an interrupted or cancelled outcome. The real process supervisor must verify the owned tree is gone after each scenario. |
-| `background` (Grok) | The provider receives the result of its background `Shell` call. After the first prompt ends, command exit wakes the parent. The bridge returns `interim-answer` and `fixture-done` separated by a blank line, reports partial usage and verifies tree cleanup. |
+| `background` (Grok) | The provider receives the result of its background `Shell` call. After the first prompt ends, command exit wakes the parent. The bridge returns `interim-answer` and `fixture-done` separated by a blank line, reports more tokens than the first prompt spent and verifies tree cleanup. |
 | `http-500` (OpenCode) | The provider returns HTTP 500. The adapter must observe failure or OpenCode scheduling a retry, at which point the probe interrupts it. Failed OpenCode scenarios list the event types observed on the adapter's `/api/event` stream. |
 
 The provider speaks Anthropic Messages to Claude, OpenAI Responses to Codex,
@@ -89,7 +89,7 @@ on loopback. The signed-out case omits the custom model.
 `background` follows a shell command from `task_backgrounded` to `task_completed`.
 `subagent` follows a background child from spawn to finish. Each captures one
 parent wake. `monitor` captures two wakes, one on a matching output line and one
-on command exit. All three require partial usage and a separate paragraph per wake.
+on command exit. All three require more input tokens than the prompt spent and a separate paragraph per wake.
 
 `acp-record/record.mjs` drives the bridge's real `AcpAdapter` and process
 supervisor through four fresh Copilot sessions: `turn-command` (`echo fixture-ok` with

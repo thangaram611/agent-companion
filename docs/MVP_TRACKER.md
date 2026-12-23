@@ -128,7 +128,7 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   The catalog then reports “not checked”. Models requiring a session to
   enumerate are reported as such; reading the catalog starts no session.
 - Usage is present only when reported by the provider. Antigravity reports
-  prompt counters. Usage is partial if the turn continues after `end_turn`.
+  prompt counters only, so its usage is partial if the turn continues after `end_turn`.
   Execution and result records have no one-hour expiry.
 - Esc, including stopping a background wait, leaves the job running. A hung
   turn continues until cancellation or bridge loss.
@@ -178,10 +178,18 @@ job reports Grok's full reason, not only "Rate limited". It reports usage, marke
 `partial`, when an earlier model call in the turn succeeded. A failed turn has no
 end in the store, but its metadata keeps the reason, which the work summary lists
 as an error. HTTP 500 is saved and reported the same way. A 429 that the retry
-recovers leaves no record. When a background wake is refused, the store keeps
-nothing and Grok drops the wake from its history. The job waits for the other
-background work. The last wake to end decides: a refused one fails the job with
-Grok's reason, and an answered one completes it without reporting an earlier refusal.
+recovers leaves no record. A background wake refused on its first call leaves
+nothing in the store. One refused after an answered call leaves its text and
+command there, but no end or reason. A monitor's wakes behave the same. The job
+waits for the other background work. The last wake to end decides: a refused one
+fails the job with Grok's reason, which the work summary lists as an error, and an
+answered one completes it without reporting an earlier refusal.
+
+Each wake ends with its own token counters, and the job's usage adds them to the
+prompt's. Usage is `partial` only when something goes uncounted. Grok reports no
+tokens for a background subagent (`tokens_used` was 0 for one that spent some) or
+a refused call. An interrupted wake sent its counters 29 ms after the cancel, when
+the turn had ended, so they stay uncounted.
 What xAI's own backend sends to 2.x is unmeasured.
 
 Read on 2026-12-02, xAI's consumer terms (updated 2026-10-27) prohibit sharing

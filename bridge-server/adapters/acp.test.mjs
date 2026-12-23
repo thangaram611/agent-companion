@@ -1226,3 +1226,50 @@ test('Grok fails the job when the last wake is refused, and not into the next pr
   await h.adapter.deliver({ text: 'again' });
   assert.equal((await h.adapter.turn.terminal).outcome, 'completed');
 });
+
+// Measured on 2.0.25 (2026-12-23): a wake's end carries that wake's own counters, in the prompt's
+// shape. They repeat neither the prompt's nor another wake's. Call n here spends 100*2^(n-1) in
+// and 2^(n-1) out, so a sum names the calls it holds.
+const counters = (n, extra) => ({ inputTokens: 100 * n, outputTokens: n, totalTokens: 101 * n, cachedReadTokens: 0, cacheCreationTokens: 0,
+  reasoningTokens: 0, ...(n ? { modelUsage: { fixture: { inputTokens: 100 * n, outputTokens: n } } } : {}), ...extra });
+const spentEnd = (prompt_id, n, extra) => grokNotice('turn_completed', { prompt_id, stop_reason: 'end_turn', usage: counters(n), ...extra });
+const spentWake = (id, n, extra) => [queue('remote-turn-' + n), message('woke'), spentEnd(`task-completed-${id}#${n}`, n, extra), queue()];
+const spentAnswer = n => ({ ...endTurn, _meta: { modelId: 'fixture', usage: counters(n) } });
+const incomplete = { usageIsIncomplete: true };
+for (const [name, wakes, total, partial] of [
+  ['an answered background wake', [finished(), ...spentWake('call_a', 4)], 7],
+  ['both answered monitor wakes', [taskNotice('monitor_event', { task_id: 'call_a' }), ...spentWake('384238', 4), finished(), ...spentWake('call_a', 8)], 15],
+  ['the answered call of a refused wake', [finished(), ...spentWake('call_a', 4, { stop_reason: 'rate_limit', error: rateLimited, usage: counters(4, incomplete) })], 7, true],
+  ['nothing for a wake refused on its first call', [finished(), ...spentWake('call_a', 0, { stop_reason: 'rate_limit', error: rateLimited, usage: counters(0, incomplete) })], 3, true],
+]) test('Grok job usage counts ' + name, async t => {
+  // The prompt's own end repeats the counters its answer carries.
+  const h = await scriptedGrok(t, [[queue('own'), ...launch, spentEnd('own', 3), spentAnswer(3), queue()], wakes]);
+  await h.begin();
+  await h.next();
+  await h.clock.advance(3000);
+  const { usage } = await h.adapter.turn.terminal;
+  assert.deepEqual([usage.input_tokens, usage.output_tokens, usage.total_tokens, usage.model, usage.partial], [100 * total, total, 101 * total, 'fixture', partial]);
+});
+
+// Measured on 2.0.25 (2026-12-23): the end of an interrupted wake came 29 ms after the cancel, when the next prompt was already sent.
+test('Grok leaves an interrupted wake uncounted and says so, and keeps it out of the next turn', async t => {
+  const h = await scriptedGrok(t, [[queue('own'), ...launch, spentEnd('own', 3), spentAnswer(3), queue()],
+    [finished(), queue(wake), message('before the tool')],
+    [spentEnd('task-completed-call_a#x', 4, { stop_reason: 'cancelled', usage: counters(4, incomplete) }), queue('next'), message('next'), spentEnd('next', 16), spentAnswer(16), queue()]]);
+  await h.begin();
+  await h.next();
+  await h.adapter.interrupt();
+  const seen = ({ outcome, usage }) => [outcome, usage.output_tokens, usage.partial];
+  assert.deepEqual(seen(await h.adapter.turn.terminal), ['interrupted', 3, true]);
+  await h.adapter.deliver({ text: 'again' });
+  assert.deepEqual(seen(await h.adapter.turn.terminal), ['completed', 16, undefined]);
+});
+
+// Grok's saved session has no trace of a refused wake; only the wire tells why the job failed.
+test('Grok lists the refused wake that failed the job in the work summary', async t => {
+  const h = setup(t, { descriptor: getCompanionById('grok'), env: { ACP_FAKE_BATCHES: JSON.stringify([
+    [...launch, grokEnd, finished(), queue(wake), ...refusedWake('call_a', 'rate_limit', rateLimited)]]) } });
+  const result = await h.finish(await h.send());
+  assert.deepEqual([result.outcome, result.detail], ['failed', usedUp]);
+  assert.deepEqual(result.workSummary.errors, [{ type: 'Rate limited', message: usedUp }]);
+});

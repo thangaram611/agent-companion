@@ -340,7 +340,10 @@ export class Controller {
       nativeTurnId: a.record.nativeTurnId, nativeTurnIds: a.record.nativeTurnIds, interventions: a.record.interventions,
       startedAt: a.record.startedAt, finishedAt: a.record.stopDecidedAt });
     const worktree = await diffWorktrees(a.record.cwd, a.record.startSnapshot, a.record.endSnapshot, { env: this.env });
-    return { summary: summarizeWork({ locator: a.record.transcript, transcript, items, worktree, ended: true }),
+    // The adapter hands over an error that ended the job but is missing from the saved history.
+    const { unsavedError } = a.record.terminal ?? {};
+    const listed = unsavedError ? [...items, { kind: 'error', error: unsavedError }] : items;
+    return { summary: summarizeWork({ locator: a.record.transcript, transcript, items: listed, worktree, ended: true }),
       nativeError: items.find(item => item.kind === 'error' && item.terminal === true)?.error };
   }
   async _finish(a, cause) {

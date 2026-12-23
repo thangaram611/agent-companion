@@ -606,6 +606,9 @@ down to the original index second so Git rechecks same-size files at the timesta
 It stages changes in the temporary index and writes a tree. The real index, HEAD, refs
 and working files stay intact. Loose objects remain for git gc. After terminating the
 provider tree, the controller takes the end snapshot and reads the native transcript.
+The summary's commands, edits and errors are that saved history, plus an error the
+history omits. Only Grok's adapter hands one over: the refusal of the background wake
+that failed the job.
 It records a locator after acknowledgement, retrying at terminal if none was found.
 Terminal envelopes expose the immutable result's `workSummary` as `meta.work_summary` with empty collections and null values omitted,
 including after hook delivery. Commands (20), deduplicated
@@ -676,7 +679,7 @@ includes cache reads. A result without counters can omit `usage` or carry
 | OpenCode | Native turn events and messages supply tokens and cost when reported. |
 | GitHub Copilot CLI | Prompt counters take precedence over the prompt's OTEL span. Streamed `usage_update` measures context occupancy. |
 | Google Antigravity | Sum the counters from the job's prompt responses. Later streamed work can lack counters, which marks usage `partial`. An upstream error can leave usage absent. |
-| Grok Build | Prompt counters come from `result._meta.usage`, or from a refused prompt's `error.data.promptUsage`, which Grok marks incomplete and the bridge reports as `partial`. Extended turns report partial usage for the first prompt. Whether input tokens include cache reads is unverified. |
+| Grok Build | Prompt counters come from `result._meta.usage`, or from a refused prompt's `error.data.promptUsage`, plus the counters each background wake carries in the `turn_completed` that ends it. Usage is `partial` when something goes uncounted: a background subagent or a refused call, which Grok marks incomplete, interrupted background work, or a wake that ended without counters. Whether input tokens include cache reads is unverified. |
 | Claude Code | Per-turn tokens and fresh-history cost follow the [companion protocol](#companion-matrix). |
 
 ## Host budgets

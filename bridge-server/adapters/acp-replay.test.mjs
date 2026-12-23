@@ -45,10 +45,12 @@ function grokBatch(scenario) {
   const task = (name, fields) => notice(name, fields, '_x.ai/' + name);
   const queue = runningPromptId => ({ method: '_x.ai/queue/changed', params: { entries: [], runningPromptId } });
   const message = text => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
-  const end = prompt_id => notice('turn_completed', { prompt_id, stop_reason: 'end_turn' });
+  // Grok marks a prompt incomplete when it started a subagent, whose tokens it never reports.
+  const usage = { inputTokens: 11, outputTokens: 7 }, own = { ...usage, usageIsIncomplete: scenario === 'subagent' };
+  const end = (prompt_id, spent = usage) => notice('turn_completed', { prompt_id, stop_reason: 'end_turn', usage: spent });
   const wake = (id, suffix) => [queue('remote-turn-' + suffix), message('fixture-done'), end(id + '#' + suffix), queue()];
-  const interim = [message('interim-answer'), end('own'),
-    { stopReason: 'end_turn', _meta: { usage: { inputTokens: 11, outputTokens: 7 } } }, queue()];
+  const interim = [message('interim-answer'), end('own', own),
+    { stopReason: 'end_turn', _meta: { usage: own } }, queue()];
   if (scenario === 'subagent') return [notice('subagent_spawned', { subagent_id }), ...interim,
     ...wake('subagent-completed-' + subagent_id, 'x'), notice('subagent_finished', { subagent_id, will_wake: false })];
   const monitor = scenario === 'monitor';
@@ -450,7 +452,7 @@ function checkGrokAnswer(scenario, result) {
     if (result?.usage) assert.equal(result.usage.partial, undefined, 'an ordinary turn is not held open');
     return;
   }
-  assert.equal(result.usage.partial, true);
+  assert.equal(result.usage.partial, scenario === 'subagent' ? true : undefined, 'only a subagent goes uncounted');
   assert.equal(result.text, 'interim-answer' + '\n\nfixture-done'.repeat(scenario === 'monitor' ? 2 : 1));
 }
 
@@ -493,8 +495,9 @@ for (const scenario of grokScenarios) {
     if (scenario === 'cancel' && !meta?.usage) assert.equal(observed.result.usage, null);
     else {
       assert.ok(meta.usage.inputTokens > 0);
-      assert.equal(observed.result.usage.input_tokens, meta.usage.inputTokens);
-      assert.equal(observed.result.usage.output_tokens, meta.usage.outputTokens);
+      // The prompt's own counters, plus those each recorded wake ended with.
+      const total = { background: [33, 21], subagent: [33, 21], monitor: [44, 28] }[scenario] ?? [meta.usage.inputTokens, meta.usage.outputTokens];
+      assert.deepEqual([observed.result.usage.input_tokens, observed.result.usage.output_tokens], total);
       assert.equal(observed.result.usage.model, meta.modelId);
     }
     assert.equal(observed.result.outcome, scenario === 'cancel' ? 'interrupted' : 'completed');
