@@ -329,7 +329,8 @@ export class AcpAdapter {
   _activity(params, acknowledge = true) {
     const turn = this.turn;
     if (!turn || turn.finished || params?.sessionId !== this.sessionId) return;
-    if (acknowledge) turn.acknowledge();
+    // A setup update can cross the prompt write, so it says nothing about the prompt.
+    if (acknowledge && !this.descriptor.acp.setupUpdates?.includes(params.update?.sessionUpdate)) turn.acknowledge();
     if (this.connection.work?.background) turn.sawBackground = true;
     // Follow-on work has no prompt answer to refuse. The last wake to end decides.
     const wakeError = turn.followOn ? this.descriptor.acp.wakeError?.(params.update) : undefined;

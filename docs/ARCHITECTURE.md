@@ -466,9 +466,10 @@ can choose `--session-id` versus `--resume` at spawn. Other adapters ignore that
 argument. Claude's `openHistory` checks that a saved transcript exists; delivery
 then checks the session id from init. Init cannot be awaited before sending input.
 
-Copilot can acknowledge ACP delivery with a session update or permission request.
-For Antigravity the adapter writes a receipt request immediately after each
-prompt. The response proves the CLI read past the prompt. ACP has no native turn id:
+For Copilot and Antigravity the adapter writes a receipt request immediately after
+each prompt. The response proves the CLI read past the prompt. A session update or
+permission request can acknowledge earlier, except the kinds in the descriptor's
+`setupUpdates`, which can cross the prompt write. ACP has no native turn id:
 its JSON-RPC prompt id is retained as `nativeRefs.promptRequestId`. Retryable provider
 errors remain progress. Usage uses `lib/usage.mjs`'s shared counters and optional
 model/cost fields; absent usage is never invented as zero.

@@ -168,7 +168,7 @@ test('Copilot sets the session model before prompting and reapplies it after a c
   assert.equal(first.effectiveModel, 'local-model');
   assert.equal(lines(h.trace)[0].argv.includes('--model'), false);
   assert.deepEqual(lines(h.trace).filter(f => f.method).map(f => f.method),
-    ['initialize', 'session/new', 'session/set_config_option', 'session/prompt']);
+    ['initialize', 'session/new', 'session/set_config_option', 'session/prompt', '_agent_companion/received']);
   assert.deepEqual(h.frames('session/set_config_option')[0].params,
     { sessionId: first.nativeRefs.sessionId, configId: 'model', value: 'local-model' });
   const next = await h.finish(await h.send({ text: 'follow-up' }));
@@ -299,6 +299,22 @@ for (const fault of ['die-before-ack', 'prompt-error']) {
     assert.equal(h.frames('session/prompt').length, 1); assert.ok(result.stopEvidence.gone);
   });
 }
+
+test('a late Copilot setup update does not acknowledge the prompt it follows', async t => {
+  // Recorded on 1.0.129: the config answer, our prompt, one more commands update. Here Copilot dies there.
+  const h = setup(t, { descriptor: getCompanionById('copilot'), env: { ACP_FAKE_MODELS: '["local-model"]', ACP_FIXTURE_FAULT: 'die-after-ack',
+    ACP_FAKE_RECEIPT: 'silent', ACP_FAKE_BATCHES: JSON.stringify([[{ sessionUpdate: 'available_commands_update', availableCommands: [] }]]) } });
+  const result = await h.finish(await h.send({ model: 'local-model' }));
+  assert.deepEqual(lines(h.trace).filter(f => f.method).map(f => f.method).slice(2, 4), ['session/set_config_option', 'session/prompt']);
+  assert.equal(result.outcome, 'delivery_unknown');
+  assert.equal(h.records.readJob(result.jobId).terminal.error, 'DeliveryUnknown');
+});
+
+test('the receipt acknowledges a Copilot prompt that has no update yet', async t => {
+  const h = setup(t, { descriptor: getCompanionById('copilot'), env: { ACP_FAKE_BATCHES: '[[]]' } });
+  assert.equal((await h.send()).acknowledged, true);
+  assert.deepEqual(h.progress, []);
+});
 
 test('no native acknowledgement times out as DeliveryUnknown without resending', async (t) => {
   const h = setup(t, { env: { ACP_FIXTURE_FAULT: 'silent' } });
