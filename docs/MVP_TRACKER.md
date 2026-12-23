@@ -116,6 +116,10 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
 - In-flight survival across bridge replacement is deliberately given up.
   SIGINT/SIGTERM/EOF trigger watcher handoff; uncatchable bridge SIGKILL cannot
   execute that handoff. Startup never adopts a live/unverified tree.
+- On a very busy machine a job still fails at its start if five process listings
+  in a row exceed 1 s each (2026-12-23). Five in a row at one step of a close
+  keep the job's outcome but report `cleanup_unverified`, and the thread refuses
+  the next send. How long such a stall can last is not measured.
 - Catalog readiness reflects the last check unless a missing binary now resolves.
   The catalog then reports “not checked”. Models requiring a session to
   enumerate are reported as such; reading the catalog starts no session.

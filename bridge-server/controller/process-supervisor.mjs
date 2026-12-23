@@ -32,6 +32,16 @@ const matches = (record, row) => Boolean(row && record.birthTime && record.birth
 // ps lstart has one-second resolution; unparseable fixture values never compare.
 const bornBefore = (a, b) => { const x = Date.parse(a), y = Date.parse(b); return Number.isFinite(x) && Number.isFinite(y) && x < y; };
 
+// A process launch can stall past the cap while the next one is fast (measured
+// 2026-12-23, Negative Results). Where the job cannot go on without a listing,
+// ask five times.
+async function insist(operation, wanted = () => true) {
+  for (let left = 5; ; left--) {
+    try { return await operation(); }
+    catch (err) { if (left === 1 || !wanted()) throw err; }
+  }
+}
+
 export class ProcessSupervisor {
   constructor({ record = null, clock = systemClock, onRecord = () => {}, processTable = () => readProcessTable(clock), signal = (pid, sig) => process.kill(pid, sig) } = {}) {
     this.clock = clock;
@@ -56,13 +66,8 @@ export class ProcessSupervisor {
     child.once('exit', () => { this.exited = true; });
     this.starting = (async () => {
       await once(child, 'spawn');
-      const table = await this.processTable();
-      const row = table.get(child.pid);
-      if (!row || this.exited) throw new Error('runtime_unavailable');
-      this.record.birthTime = row.birthTime;
-      this.record.processes.push(identity(row));
-      this._publish();
-      await this.census();
+      await insist(() => this.census(), () => !this.sealed);
+      if (!this.record.birthTime) throw new Error('runtime_unavailable');
       if (!this.sealed) this._schedule();
       return child;
     })();
@@ -108,6 +113,9 @@ export class ProcessSupervisor {
   census() { return this._track(() => this._census()); }
   async _census() {
     const table = await this.processTable();
+    // Until Node observes the exit, the pid is still our own child's: this row is the root.
+    const root = !this.record.birthTime && !this.exited && table.get(this.child?.pid);
+    if (root) { this.record.birthTime = root.birthTime; this._remember(root); }
     const owned = new Set(this.record.processes.filter((p) => matches(p, table.get(p.pid))).map((p) => p.pid));
     let changed = true;
     while (changed) {
@@ -165,14 +173,15 @@ export class ProcessSupervisor {
     try {
       await this.quiesce();
       if (!this.record.pid && !this.record.processes.length) return { gone: true, survivors: [], startedAt, finishedAt: this.clock.now(), signals: [] };
-      // A failed spawn/ps still has a directly owned child handle. Signal that
-      // handle only while Node has not observed exit; never infer its identity.
-      if (this.child && !this.record.birthTime && !this.exited) this.child.kill('SIGKILL');
-      await this.census();
-      await this._signal('SIGTERM');
+      // After a failed start this census can still identify the root, and through
+      // it the descendants. If it cannot, a directly owned child handle remains.
+      // Signal that handle only while Node has not observed exit; never infer its identity.
+      try { await insist(() => this.census()); }
+      finally { if (this.child && !this.record.birthTime && !this.exited) this.child.kill('SIGKILL'); }
+      await insist(() => this._signal('SIGTERM'));
       if (!(await this.verifyGone()).gone && graceMs > 0) await delay(this.clock, graceMs);
-      await this.census(); // Catch children created during the grace period.
-      await this._signal('SIGKILL');
+      await insist(() => this.census()); // Catch children created during the grace period.
+      await insist(() => this._signal('SIGKILL'));
       let evidence = await this.verifyGone();
       for (let n = 0; !evidence.gone && n < 20; n++) {
         await delay(this.clock, 25);

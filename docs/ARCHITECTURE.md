@@ -482,12 +482,20 @@ A `ps` that fails or exceeds its 1 s cap while recording a reported pid is noted
 as `censusError`, as the periodic census notes its own, and never ends the job.
 Codex retries that pid on its next report. Before 2026-11-18 such a failure
 failed three healthy Codex jobs as `ProviderLost`.
+The start and the close cannot go on without a listing, so each step that needs
+one asks up to five times. The first census reads the root's birth identity and
+its descendants from the same listing. Five misses fail the start after 5 s, half
+of its 10 s bound; a close or bridge loss stops the asking. Cleanup then asks
+again and can still identify the root and its descendants. If it cannot, it kills
+the root through its child handle and reports `cleanup_unverified` with the `ps`
+error, about 10 s after the spawn. Before 2026-12-23 one missed listing failed
+the start, and one missed during the close could leave the tree running.
 A previous job still running elsewhere or never verified gone refuses the next send
 with `previous_job_unverified`. Closure attempts native interrupt
 and protocol close with bounded waits, then SIGTERM to the group and recorded
 pids, SIGKILL to survivors after 2 s, and absence verification by pid plus birth
 identity. The cleanup target is at most 5 s on an awake machine after the close
-decision. A signal acknowledgement
+decision, plus up to 1 s for each missed listing. A signal acknowledgement
 alone is never proof of exit.
 
 ## State
@@ -972,6 +980,14 @@ These passive fixtures establish host signals, not the shipped cleanup implement
 
 **Transport and process lifetime**
 
+- **One `ps` past its cap does not mean the machine cannot list processes
+  (2026-12-23).** Under a CPU load test (load average 60 to 130, macOS) three of
+  four jobs failed at about 2 s with `cleanup_unverified` and
+  `ps timed out after 1000 ms`, before any request was sent. Minutes later, at
+  load 62, the same listing took 0.07 to 0.09 s. The stall is not specific to
+  `ps`: at load 14, three launches of `/usr/bin/true` within seven seconds took
+  1.3 to 2.0 s, and the `ps` started right after each took about 0.1 s. The
+  cause is not known. The supervisor keeps the 1 s cap and asks again.
 - **Historical (retired design): Exec's resume limit is not a Codex limit.** App-server `thread/resume` rejoins
   a running turn across bridge death. See
   [`RELIABILITY_REMEDIATION.md` §2](RELIABILITY_REMEDIATION.md#running-thread-recovery--measured-2026-08-10).

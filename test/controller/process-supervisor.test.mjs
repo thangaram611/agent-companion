@@ -1,6 +1,7 @@
 import '../sandbox-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -62,6 +63,86 @@ test('a failed census cannot be reported as verified absence', async () => {
   const evidence = await supervisor.verifyGone();
   assert.equal(evidence.gone, false);
   assert.equal(evidence.error, 'ps unavailable');
+});
+
+// A real tree whose first `misses` listings exceed the 1 s cap, as on a loaded machine.
+async function slowTree(t, misses) {
+  const supervisor = new ProcessSupervisor({ processTable: async () => {
+    tree.calls++;
+    if (misses-- > 0) throw new Error('ps timed out after 1000 ms');
+    const [{ rows }] = await complete;
+    return new Map(rows.filter((row) => pidAlive(row.pid)).map((row) => [row.pid, row]));
+  } });
+  const tree = { supervisor, calls: 0 };
+  tree.started = supervisor.spawn([process.execPath, fixture, 'root', 'ignore'], { stdio: ['pipe', 'ignore', 'ignore', 'ipc'] });
+  tree.started.catch(() => {});
+  const complete = once(supervisor.child, 'message');
+  [{ rows: tree.rows }] = await complete;
+  tree.alive = () => tree.rows.map((row) => row.pid).filter(pidAlive);
+  t.after(() => { for (const pid of tree.alive()) process.kill(pid, 'SIGKILL'); });
+  return tree;
+}
+
+test('a start whose first four listings time out still records its tree and closes it', async (t) => {
+  const tree = await slowTree(t, 4);
+  const child = await tree.started;
+  const record = tree.supervisor.serialize();
+  assert.equal(record.pid, child.pid);
+  assert.equal(record.birthTime, tree.rows[0].birthTime);
+  assert.deepEqual(record.processes.map((p) => p.pid), tree.rows.map((p) => p.pid));
+  assert.equal((await tree.supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(tree.alive(), []);
+});
+
+test('listings that never work fail the start after five and its cleanup after five more, and say why', async (t) => {
+  const tree = await slowTree(t, Infinity);
+  await assert.rejects(tree.started, { message: 'ps timed out after 1000 ms' });
+  assert.equal(tree.calls, 5);
+  const exited = once(tree.supervisor.child, 'exit');
+  const evidence = await tree.supervisor.terminate({ graceMs: 0 });
+  assert.equal(tree.calls, 10);
+  assert.equal(evidence.gone, false); assert.equal(evidence.error, 'ps timed out after 1000 ms');
+  const { birthTime, processes } = tree.supervisor.serialize();
+  assert.equal(birthTime, null); assert.deepEqual(processes, []);
+  assert.equal((await exited)[1], 'SIGKILL', 'the owned child is still killed through its handle');
+});
+
+test('cleanup after a failed start finds the descendants before it kills the root', async (t) => {
+  const tree = await slowTree(t, 5);
+  await assert.rejects(tree.started, { message: 'ps timed out after 1000 ms' });
+  assert.equal((await tree.supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(tree.alive(), []);
+});
+
+test('a close during a slow start does not wait for another listing', async (t) => {
+  const { deferred } = await import('./helpers.mjs');
+  const first = deferred();
+  let calls = 0;
+  const supervisor = new ProcessSupervisor({ processTable: () => { calls++; return first.promise; } });
+  const started = supervisor.spawn([process.execPath, fixture, 'grandchild'], { stdio: ['pipe', 'ignore', 'ignore', 'ipc'] });
+  t.after(() => supervisor.child.kill('SIGKILL'));
+  await until(() => calls === 1);
+  supervisor.stopCensus();
+  first.reject(new Error('ps timed out after 1000 ms'));
+  await assert.rejects(started, { message: 'ps timed out after 1000 ms' });
+  assert.equal(calls, 1);
+});
+
+test('four late listings at any step of a close neither spare the tree nor leave it unverified', async () => {
+  const root = { pid: 91001, pgid: 91001, ppid: 1, birthTime: 'root' };
+  for (let step = 1; step <= 6; step++) {
+    const rows = new Map([[root.pid, root]]);
+    let calls = 0;
+    const supervisor = new ProcessSupervisor({ record: { ...root, processes: [root] },
+      processTable: async () => {
+        if (++calls >= step && calls < step + 4) throw new Error('ps timed out after 1000 ms');
+        return new Map(rows);
+      },
+      signal: (pid, sig) => { if (sig === 'SIGKILL') rows.delete(root.pid); } });
+    const evidence = await supervisor.terminate({ graceMs: 0 });
+    assert.equal(evidence.gone, true, `step ${step}: ${evidence.error}`);
+    assert.deepEqual(evidence.signals.map((s) => s.signal), ['SIGTERM', 'SIGTERM', 'SIGKILL', 'SIGKILL']);
+  }
 });
 
 test('a census that fails while recording a reported pid notes the error and does not reject', async () => {
