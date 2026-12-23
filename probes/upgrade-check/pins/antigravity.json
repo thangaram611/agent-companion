@@ -3,10 +3,12 @@
     "agentCapabilities": {
       "_meta": {
         "antigravity": {
+          "autoReview": true,
           "systemPrompt": {
             "append": true
           },
-          "tier": true
+          "tier": true,
+          "turnUsage": true
         }
       },
       "auth": {
@@ -14,14 +16,21 @@
       },
       "loadSession": true,
       "load_session": true,
+      "mcpCapabilities": {
+        "http": true
+      },
+      "mcp_capabilities": {
+        "http": true
+      },
       "promptCapabilities": {
-        "audio": false,
+        "audio": true,
         "embeddedContext": true,
         "image": true
       },
       "sessionCapabilities": {
         "additionalDirectories": {},
         "close": {},
+        "fork": {},
         "list": {},
         "load": {},
         "resume": {}
@@ -29,6 +38,7 @@
       "session_capabilities": {
         "additionalDirectories": {},
         "close": {},
+        "fork": {},
         "list": {},
         "load": {},
         "resume": {}
@@ -37,12 +47,11 @@
     "authMethods": [
       "agent-platform",
       "gemini-api-key",
-      "oauth-business",
       "oauth-personal"
     ],
     "protocolVersion": 1,
     "sessionOptions": "unprobed (requires sign-in)"
   },
   "tool": "antigravity",
-  "version": "1.5.21"
+  "version": "1.6.2"
 }
