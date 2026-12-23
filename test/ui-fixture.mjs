@@ -62,9 +62,10 @@ export function uiFixture(t) {
     { ...c, type: 'assistant', uuid: 'a4', message: { id: 'm4', content: [{ type: 'text', text: answer }] } },
   ]));
 
-  // Failed Copilot job: the captured 429 failure.
-  const failed = join(root, 'transcripts/copilot-events.jsonl');
-  json(failed, readFileSync(new URL('./fixtures/transcripts/copilot/failure.jsonl', import.meta.url), 'utf8'));
+  // Failed Copilot job: the captured 429 failure, moved into the job's time window.
+  const failed = join(root, 'transcripts/copilot-events.jsonl'), captured = Date.parse('2026-11-15T04:07:36Z');
+  json(failed, readFileSync(new URL('./fixtures/transcripts/copilot/failure.jsonl', import.meta.url), 'utf8')
+    .replace(/(?<="timestamp":")[^"]+/g, at => new Date(Date.parse(at) - captured + NOW - 61 * M - 10 * S).toISOString()));
   const rateLimit = 'Failed to get response from the AI model; retried 5 times (total retry wait time: 5.00 seconds) Last error: 429 FIXTURE overloaded: HTTP 429';
 
   const locator = (companion, path, sessionId) => ({ companion, kind: 'jsonl', path, sessionId });

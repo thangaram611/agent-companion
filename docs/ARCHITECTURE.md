@@ -606,7 +606,9 @@ unavailable sections. Unverified cleanup produces no end snapshot. The bridge-lo
 watcher does not compute a summary.
 
 Codex and OpenCode items are selected by native turn ID. Claude also includes joined input IDs.
-Copilot reads the whole native session transcript, so a resumed job can include earlier turns.
+Copilot saves every job of a thread in one session, so its items are selected by the job's
+time window, from the job's start until its stop is decided (2026-12-23; the whole session
+was used before, and one failed job failed every later job on its thread).
 Grok selects the job's time window from
 `$GROK_HOME/agent-host/sessions/<sessionId>/session.sqlite` (`GROK_HOME`
 defaults to `~/.grok`). This includes parent wake answers. Grok's synthetic
@@ -625,6 +627,8 @@ outcome to `failed` with cause `companion_error` and the native error type and
 message. On agy a corrupt image returned `end_turn` with
 `INVALID_ARGUMENT (code 400)` as reply text and a final error step. An error
 retried before an answer stays in the work summary and the turn stays completed.
+For Copilot and Antigravity only an error that ends the job's last turn counts:
+a queued message that is answered after a refused turn completes the job.
 
 Claude keeps its own transcripts under `~/.claude/projects` (or
 `CLAUDE_CONFIG_DIR/projects`). The bridge stores only the native session id as

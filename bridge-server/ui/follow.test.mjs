@@ -5,8 +5,9 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createFollow } from './follow.mjs';
+import { createFollow, JobTranscript } from './follow.mjs';
 import { codexItem, uiFixture } from '../../test/ui-fixture.mjs';
+import { jobs, saved } from '../../test/copilot-follow-up.mjs';
 
 const LAUNCH = fileURLToPath(new URL('../../hooks/launch-ui.sh', import.meta.url));
 const follow = (f, jobId) => createFollow({ dir: f.states.claude, jobId, env: f.env, now: () => f.NOW, alive: () => true });
@@ -90,6 +91,21 @@ test('a stopping job whose process is gone is read until its result, then the fo
   assert.equal(out.ended, true);
   assert.equal(first.job.result.outcome, 'interrupted');
   assert.deepEqual(second.items.map(item => item.text), ['Last words.'], 'the transcript is read to its end');
+});
+
+test("a Copilot follow-up shows its own turn, its first message as the task and its queued one as the lead's", t => {
+  const path = join(uiFixture(t).root, 'events.jsonl');
+  writeFileSync(path, saved);
+  const shown = (i, interventions = []) => {
+    const job = { companion: 'copilot', result: {}, record: { ...jobs[i], interventions, transcript: { companion: 'copilot', kind: 'jsonl', path, sessionId: 'saved' } } };
+    const view = new JobTranscript();
+    view.poll(job, true);
+    const { list, labels } = view.select(job);
+    return list.filter(item => ['user', 'assistant', 'error'].includes(item.kind)).map(item => [labels.get(item.id) ?? item.kind, item.text ?? item.error.message]);
+  };
+  assert.deepEqual(shown(1), [['task', 'second'], ['assistant', 'a good answer']]);
+  assert.deepEqual(shown(2, [{ id: 'q', from: 'caller', mode: 'queue', text: 'REFUSE fourth' }]),
+    [['task', 'SLOW third'], ['assistant', 'slow answer'], ['lead', 'REFUSE fourth'], ['error', '400 fixture refusal']]);
 });
 
 test('a job whose transcript is not found yet says so, and a missing record is an error', t => {

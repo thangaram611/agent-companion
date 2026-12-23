@@ -168,7 +168,9 @@ Outcome (2026-11-15):
 - Measured: Codex returns `thread.path` on both thread/start and thread/resume;
   the bridge's `nativeTurnId` is the transcript's native turn id for Codex,
   Claude and OpenCode across first, follow-up and failed turns; Copilot runs one
-  session per execution; Antigravity turns are selected by step timestamps.
+  session per execution (one per thread since follow-ups arrived on 2026-11-23, so
+  its turns are selected by event timestamps since 2026-12-23); Antigravity turns
+  are selected by step timestamps.
 - Fixtures from isolated captures missed the operator's real record types
   (Codex code-mode `exec`, extension tools, compaction, MCP and subagent calls;
   Claude and Copilot bookkeeping). Mappings were extended from structure-only,
