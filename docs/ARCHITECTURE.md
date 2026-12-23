@@ -686,11 +686,19 @@ changed. A background command stays open until a read, a stop or Copilot's notic
 it ended. A subagent's records share the file, marked by `agentId`: its commands, edits and
 errors belong to the job, but its text is not the answer and its error does not end the job.
 
-A Claude or Grok edit that failed is also a failed tool call with its reason, not an edit:
-the text was not found, the folder was read-only, or a rule, a hook or a missing approval
-refused it (2026-12-24, scripted model). A Claude edit that a `PostToolUse` hook objects to
-did happen and stays an edit. No failed edit has been recorded on Codex, OpenCode or
-Antigravity, so their readers still list one as an edit.
+On Claude, Grok, Codex and OpenCode too, an edit that failed is a failed tool call with its
+reason, not an edit: the text was not found, the file was missing, the folder was read-only,
+or a rule, a hook or a missing approval refused it (2026-12-24, scripted model). A Claude
+edit that a `PostToolUse` hook objects to did happen and stays an edit. Antigravity's reader
+follows the same rule, inferred from a denied command: no failed edit has been recorded there.
+
+A patch that failed partway also lists what it changed. OpenCode names those files in its
+reason. Codex records every file the patch named, in no order, and only where it stopped.
+It applies files in the patch's order (measured on 0.180.0), so the reader takes that order
+from the call that carried the patch. A script that builds the file names leaves no order;
+the failed call then says that the record does not tell which files changed. Codex writes no
+`FileChange` record for a patch it refused before starting, such as a write outside the
+workspace. The refusal is only in the call's output.
 
 Grok selects the job's time window from
 `$GROK_HOME/agent-host/sessions/<sessionId>/session.sqlite` (`GROK_HOME`

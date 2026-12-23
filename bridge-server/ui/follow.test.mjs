@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createFollow, JobTranscript } from './follow.mjs';
 import { codexItem, uiFixture } from '../../test/ui-fixture.mjs';
 import { jobs, saved, sweep } from '../../test/copilot-follow-up.mjs';
-import { failedEdits, work } from '../../test/failed-edits.mjs';
+import { failedEdits, recordings } from '../../test/failed-edits.mjs';
 import { itemLines } from './rows.mjs';
 
 const LAUNCH = fileURLToPath(new URL('../../hooks/launch-ui.sh', import.meta.url));
@@ -139,14 +139,16 @@ test("a Copilot job's rows say what each step did, and its follow-up opens on it
   assert.deepEqual(rows(1), ['task plain two', 'plain answer']);
 });
 
-for (const companion of ['claude', 'grok']) test(`a ${companion} job's rows show a failed edit as a failed call with its reason`, t => {
-  const record = failedEdits(companion, uiFixture(t).root), view = new JobTranscript();
+for (const [name, { companion, edits, failed, work }] of Object.entries(recordings)) test(`${name}: a job's rows show a failed edit as a failed call with its reason`, t => {
+  const record = failedEdits(name, uiFixture(t).root), view = new JobTranscript();
   view.poll({ companion, record, result: {} }, true);
   const rows = view.select({ companion, record, result: {} }).list.filter(item => ['edit', 'tool'].includes(item.kind))
-    .map(item => itemLines(item, { ended: true, cwd: work[companion].slice(0, -1) }).map(({ segs, right }) => segs.map(([text]) => text).join('') + (right ? ` [${right[0][0]}]` : '')));
-  assert.deepEqual(rows.slice(-2), [['✎ note.txt  updated'], ['✎ new.txt  added']]);
-  assert.equal(rows.length, companion === 'grok' ? 6 : 5);
-  for (const [head, ...reason] of rows.slice(0, -2)) { assert.match(head, /^▸ .* \[failed\]$/); assert.match(reason.join(''), /not found|denied/i); }
+    .map(item => itemLines(item, { ended: true, cwd: work.slice(0, -1) }).map(({ segs, right }) => segs.map(([text]) => text).join('') + (right ? ` [${right[0][0]}]` : '')));
+  const done = { add: 'added', update: 'updated', delete: 'deleted' };
+  assert.deepEqual(rows.filter(([head]) => head.startsWith('✎')), edits.map(paths => paths.map(p => p.split(' ')).map(([change, path]) => `✎ ${path}  ${done[change]}`)));
+  const calls = rows.filter(([head]) => /^▸ .* \[failed\]$/.test(head));
+  assert.equal(calls.length, failed.length);
+  for (const [i, [tool, , reason]] of failed.entries()) { assert.ok(calls[i][0].startsWith(`▸ ${tool}`)); assert.match(calls[i].slice(1).join('\n'), new RegExp(reason.source.replace('^', ''))); }
 });
 
 test('a job whose transcript is not found yet says so, and a missing record is an error', t => {
