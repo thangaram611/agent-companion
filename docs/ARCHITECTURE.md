@@ -375,8 +375,18 @@ still gives the one answer. The bridge uses it only when `initialize` returned
 message into the turn, so the lead reads `accepted: true, confirmed: false` and
 the record says `joined`. `promptRequired` means no turn was running and Copilot
 did nothing. No answer in 10 s is `DeliveryUnknown`, recorded `not_delivered` and
-never resent. Text after a steer gets its own paragraph, because Copilot
-separates the two model calls only by a `usage_update`.
+never resent. Text after a steer gets its own paragraph, as each new Copilot
+message does: every one has its own `messageId`.
+
+Copilot sends more than its answer as agent text (1.0.129, 2026-12-24, scripted
+model). Only the model's text has a `messageId`. Copilot's own lines have none:
+`Info: <file>` for a created file, `Info: … Retrying...`, `Info: Operation cancelled
+by user`, `Warning: …` and `Error: …`. A subagent's text and lines carry
+`_meta["github.com/copilot"].agentId`. The descriptor's `aside` names these and the
+adapter keeps them out of the answer and the partial text. An `Error:` line is still
+the text of a turn with no answer. When a reply is cut off and retried, the next
+message replaces it, as in Copilot's saved session. That session keeps an error, so
+the work summary lists it, and keeps nothing about a retry that worked.
 
 Measured on 1.0.129 through the controller (2026-12-23, scripted model): in 48 jobs
 steered around the turn's end, 13 messages joined, 8 became the next prompt and

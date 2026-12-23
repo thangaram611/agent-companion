@@ -775,6 +775,46 @@ async function scriptedAcp(t, companion, batches, env = {}) {
   return { ...h, adapter, clock, historyId, next, begin };
 }
 
+// The frames of Copilot CLI 1.0.129 (2026-12-24, scripted model), one turn each: only the model's text
+// has a messageId, a subagent's text and notices name its agent, and Copilot's own lines have neither.
+const said = (text, messageId, agentId) => ({ ...message(text), ...(messageId && { messageId }), ...(agentId && { _meta: { 'github.com/copilot': { agentId } } }) });
+const retrying = said('Info: Request failed due to a transient API error. Retrying...');
+const cut = said('Info: Response was interrupted due to a server error. Retrying...');
+const refused = said('Error: 400 fixture');
+const answers = [
+  ['a created file', [said('Making it.', 'one'), command('c'), said('Info: /work/a.txt'), completed('c'), usageUpdate, said('created it', 'two')], 'Making it.\n\ncreated it'],
+  ['a file named between two chunks of one message', [said('part one ', 'one'), said('Info: /work/a.txt'), said('part two', 'one')], 'part one part two'],
+  ['a retried model call', [retrying, usageUpdate, retrying, usageUpdate, said('recovered', 'one')], 'recovered'],
+  ['a warning', [said('Warning: Static context is using 77% of the context window.'), usageUpdate, said('done', 'one')], 'done'],
+  ['a cancelled turn', [said('Info: Operation cancelled by user'), { stopReason: 'cancelled' }], ''],
+  ['a cancelled turn with some text', [said('Let me ', 'one'), said('look.', 'one'), said('Info: Operation cancelled by user'), { stopReason: 'cancelled' }], 'Let me look.'],
+  ['a refused turn', [refused], 'Error: 400 fixture'],
+  ['a turn refused after a retry', [retrying, usageUpdate, refused], 'Error: 400 fixture'],
+  ['a refusal after some text', [said('Let me look.', 'one'), command('c'), completed('c'), usageUpdate, refused], 'Let me look.'],
+  ["a subagent's text", [command('task'), said('child ', 'one', 'kid'), said('answer', 'one', 'kid'), completed('task'), usageUpdate, said('parent answer', 'two')], 'parent answer'],
+  ["a subagent's file", [command('task'), said('Info: /work/kid.txt', null, 'kid'), completed('task'), usageUpdate, said('parent answer', 'two')], 'parent answer'],
+  ["a subagent's error and nothing else", [command('task'), said('Error: 400 child', null, 'kid'), completed('task')], ''],
+  ['a subagent talking while the parent writes one message', [usageUpdate, said('part one ', 'one'), usageUpdate, said('child one ', 'kid-one', 'kid'), said('part two ', 'one'),
+    said('child two', 'kid-one', 'kid'), command('kid-tool'), said('part three', 'one'), usageUpdate, said('Next.', 'two')], 'part one part two part three\n\nNext.'],
+  ['a reply cut off and started again', [said('Making it.', 'one'), command('c'), completed('c'), usageUpdate, said('Half ', 'two'), said('an ans', 'two'), cut, usageUpdate, said('Whole ', 'three'), said('answer', 'three')], 'Making it.\n\nWhole answer'],
+  ['a reply cut off twice', [said('Half', 'one'), cut, usageUpdate, said('Half again', 'two'), cut, usageUpdate, retrying, usageUpdate, said('Whole', 'three')], 'Whole'],
+  ['a reply cut off and never finished', [said('Half an ans', 'one'), cut, usageUpdate, refused], 'Half an ans'],
+  ['a call retried after a finished message', [said('First answer.', 'one'), usageUpdate, retrying, usageUpdate, said('Second answer.', 'two')], 'First answer.\n\nSecond answer.'],
+  ["a model's own Info: line", [said('Info: this is the model speaking', 'one')], 'Info: this is the model speaking'],
+  ['text without an id that is no notice', [message('plain '), message('text'), command('c'), completed('c'), message('more')], 'plain text\n\nmore'],
+];
+test("Copilot's answer is the model's own text", async t => {
+  // One process answers a prompt per case. Each prompt starts on an empty batch.
+  const turns = answers.map(([, updates]) => updates.at(-1).stopReason ? updates : [...updates, endTurn]);
+  const h = await scriptedAcp(t, 'copilot', turns.flatMap(turn => [turn, []]));
+  for (const [i, [name, , answer]] of answers.entries()) await t.test(name, async () => {
+    await h.begin();
+    const { outcome, text } = await h.adapter.observe({ onProgress() {} });
+    assert.deepEqual([outcome, text], [turns[i].at(-1).stopReason === 'cancelled' ? 'interrupted' : 'completed', answer]);
+    assert.equal(h.adapter.progress.partialText, answer, 'a running job shows the same text');
+  });
+});
+
 test('Antigravity holds a running command through its follow-on reply and quiet period', async t => {
   const h = await scriptedAgy(t, [[message('Starting.'), command('one'), message('\n\nWaiting.'), usageUpdate, endTurn],
     [completed('one'), message('\n\nDO'), message('NE'), usageUpdate],

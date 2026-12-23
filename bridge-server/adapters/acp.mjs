@@ -22,6 +22,8 @@ const reportedModel = (result) => modelOption(result?.configOptions)?.currentVal
   ?? result?.models?.currentModelId;
 const thoughtLevel = (options) => options?.find(option => option.category === 'thought_level');
 const readFile = (path) => { try { return readFileSync(path, 'utf8'); } catch { return ''; } };
+// The companion's own error line is the text only when the turn has no answer.
+const answerText = ({ messageChunks, errorNotice = '' }) => messageChunks.join('') || errorNotice;
 // A reason can span lines (Grok's 401 does). The detail is one bounded line, like the answer text.
 const refused = (acp, err) => {
   const { reason = err.message, ...counters } = acp.promptError?.(err.data) ?? {};
@@ -296,7 +298,7 @@ export class AcpAdapter {
       // A prompt's counters leave out the tokens of a subagent it started.
       if (usage && (turn.extended && !turn.wakesCounted || subagents().length > earlier.length)) usage.partial = true;
       this.denied.push(...denied);
-      return { outcome, text: events.messageChunks.join(''), usage, ...detail, denied: this.denied,
+      return { outcome, text: answerText(events), usage, ...detail, denied: this.denied,
         nativeRefs: { sessionId: this.sessionId, promptRequestId: turn.promptId },
         cause: outcome === 'completed' ? 'native_complete' : 'companion_error' };
     }).finally(() => { turn.finished = true; conn.sessionCollectors.delete(this.sessionId); });
@@ -317,7 +319,6 @@ export class AcpAdapter {
   // turn, not that the model read it: a stop can still cut it off. The controller sets no
   // deadline on a steer, so the request carries its own.
   async _requestSteer(text) {
-    this.turn.steered = true;
     const params = { sessionId: this.sessionId, prompt: [{ type: 'text', text }] };
     const result = await bounded(this.clock, () => this.connection._sendRequest(this.descriptor.acp.steeringMethod, params), PROTOCOL_MS, 'DeliveryUnknown')
       .catch(err => { throw failure('DeliveryUnknown', err); });
@@ -370,10 +371,6 @@ export class AcpAdapter {
     if (!turn || turn.finished || params?.sessionId !== this.sessionId) return;
     // A setup update can cross the prompt write, so it says nothing about the prompt.
     if (acknowledge && !this.descriptor.acp.setupUpdates?.includes(params.update?.sessionUpdate)) turn.acknowledge();
-    // A usage update opens each model call (1.0.129, 2026-12-23), so the text after it answers the steer.
-    if (turn.steered && params.update?.sessionUpdate === 'usage_update' && turn.events.messageChunks.length) {
-      this.connection.sessionCollectors.get(this.sessionId)._messageNeedsBreak = true;
-    }
     if (this.connection.work?.background) turn.sawBackground = true;
     // Follow-on work has no prompt answer to refuse. The last wake to end decides.
     const wakeError = turn.followOn ? this.descriptor.acp.wakeError?.(params.update) : undefined;
@@ -381,7 +378,7 @@ export class AcpAdapter {
     turn.followOn?.check(params);
     const active = turn.events.toolCalls.findLast((tool) => !['completed', 'failed', 'cancelled'].includes(tool.status));
     this.progress = { lastActivityAt: Date.now(), activeCommand: active ? active.input?.command || active.name : this.connection.work?.activeCommand ?? null,
-      retry: params.update?.retry ?? null, partialText: turn.events.messageChunks.join('') };
+      retry: params.update?.retry ?? null, partialText: answerText(turn.events) };
     this.onProgress?.(this.progress);
   }
   observe({ onProgress }) {

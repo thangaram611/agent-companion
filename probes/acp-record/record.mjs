@@ -5,11 +5,11 @@ import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir, userInfo } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { configureGrokFixture, scriptedProvider } from '../upgrade-check/provider.mjs';
+import { configureGrokFixture, noticesProvider, scriptedProvider } from '../upgrade-check/provider.mjs';
 import { createScrubber } from './scrub.mjs';
 
 export const SCENARIOS = ['turn-command', 'effort', 'cancel', 'signed-out'];
-export const COPILOT_SCENARIOS = [...SCENARIOS, 'steer'];
+export const COPILOT_SCENARIOS = [...SCENARIOS, 'steer', 'notices'];
 export const GROK_SCENARIOS = [...SCENARIOS, 'background', 'subagent', 'monitor'];
 const prompts = {
   background: 'Start the background shell fixture and report when it finishes.',
@@ -17,6 +17,7 @@ const prompts = {
   monitor: 'Monitor the shell fixture and report the match and the exit.',
   'turn-command': 'Run the shell command `echo fixture-ok` and reply with its output.',
   steer: 'Run the shell command `sleep 5; echo fixture-ok` once and reply with its output.',
+  notices: 'Create the fixture file, ask a subagent, then reply.',
   effort: 'Reply with just the word ready.',
   cancel: 'Write a detailed, numbered explanation of every integer from 1 to 10000. Do not summarize or stop early.',
 };
@@ -114,6 +115,14 @@ function validateCapture(scenario, rows, observed) {
     requireThat(answer(client('_session/steering')[0])?.result?.outcome === 'injected' && observed.steered.accepted
       && /fixture-ok[^]*PINEAPPLE/.test(observed.result.text), 'steer: expected injected and one answer to both messages');
   }
+  if (scenario === 'notices') {
+    const said = rows.map(row => row.frame.params?.update).filter(update => update?.sessionUpdate === 'agent_message_chunk')
+      .map(({ messageId, content, _meta }) => [_meta?.['github.com/copilot']?.agentId ? 'subagent' : messageId ? 'model' : 'copilot', content.text]);
+    const copilot = said.filter(([from]) => from === 'copilot').map(([, text]) => text);
+    requireThat(copilot.length === 3 && copilot.filter(text => /^Info: .* Retrying\.\.\.$/.test(text)).length === 2 && copilot.includes('Info: /fixture/cwd/a.txt')
+      && said.some(([from]) => from === 'subagent') && said.some(([from, text]) => from === 'model' && text === 'Half an ans'),
+      'notices: expected two retries, a created file, a subagent and a reply cut off');
+  }
   if (scenario === 'turn-command') {
     const updates = rows.filter(row => row.dir === 'agent' && row.frame.method === 'session/update').map(row => row.frame.params?.update);
     const command = updates.find(update => update?.sessionUpdate === 'tool_call' && (update.kind === 'execute' || update.title === 'run_terminal_command')
@@ -172,7 +181,7 @@ export async function recordAcp({ companion = 'copilot', selected = companion ==
   let provider;
   try {
     const { companionEnv, isolatedEnv, checkOllama } = await import('../free-backends/run.mjs');
-    if (!grok) await (check || checkOllama)({ signal });
+    if (!grok && selected.some(scenario => scenario !== 'notices')) await (check || checkOllama)({ signal });
     const { AcpAdapter } = await import('../../bridge-server/adapters/acp.mjs');
     const { ProcessSupervisor } = await import('../../bridge-server/controller/process-supervisor.mjs');
     const { getCompanionById } = await import('../../lib/companion-registry.mjs');
@@ -180,16 +189,18 @@ export async function recordAcp({ companion = 'copilot', selected = companion ==
     for (const scenario of selected) {
       signal?.throwIfAborted();
       const scenarioRoot = join(root, scenario);
-      const env = (grok ? isolatedEnv : companionEnv)({ root: scenarioRoot, companion, proxyUrl: 'http://127.0.0.1:11434', source });
-      if (grok) {
-        provider = scriptedProvider([], () => scenario);
+      const cwd = join(scenarioRoot, 'work');
+      let url = 'http://127.0.0.1:11434';
+      if (grok || scenario === 'notices') {
+        provider = grok ? scriptedProvider([], () => scenario) : noticesProvider(join(cwd, 'a.txt'));
         provider.listen(0, '127.0.0.1');
         await once(provider, 'listening');
-        const url = 'http://127.0.0.1:' + provider.address().port;
-        configureGrokFixture(env, url, scenario !== 'signed-out');
+        url = 'http://127.0.0.1:' + provider.address().port;
       }
+      const env = (grok ? isolatedEnv : companionEnv)({ root: scenarioRoot, companion, proxyUrl: url, source });
+      if (grok) configureGrokFixture(env, url, scenario !== 'signed-out');
+      else if (provider) env.COPILOT_MODEL = 'fixture';
       if (scenario === 'signed-out') for (const key of byokKeys) delete env[key];
-      const cwd = join(scenarioRoot, 'work');
       env.AGENT_RUNTIME_DIR = join(scenarioRoot, 'runtime');
       process.env.TMPDIR = env.TMPDIR; // Includes the adapter's private OTEL scratch directory.
       for (const dir of [cwd, env.HOME, env.TMPDIR, env.CODEX_HOME, env.CLAUDE_CONFIG_DIR, env.COPILOT_HOME,
@@ -257,7 +268,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   try {
     const args = process.argv.slice(2);
     const companion = args[0] === 'grok' || args[0] === 'copilot' ? args.shift() : 'copilot';
-    if (args.includes('--help')) console.log(`node probes/acp-record/record.mjs [copilot|grok] [scenario ...]\nOmit scenarios to record all. Copilot uses local Ollama. Grok uses a scripted loopback provider.`);
+    if (args.includes('--help')) console.log(`node probes/acp-record/record.mjs [copilot|grok] [scenario ...]\nOmit scenarios to record all. Copilot uses local Ollama, except notices. Grok and notices use a scripted loopback provider.`);
     else await recordAcp({ companion, selected: args.length ? args : undefined, signal: abort.signal });
   } catch (err) {
     // Native exceptions can contain paths or credentials. Only scrubbed errors

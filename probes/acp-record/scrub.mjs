@@ -22,8 +22,15 @@ export function createScrubber({ companion, paths = [], forbidden = [] } = {}) {
       replacements.set(dashPath(path), dashPath(to));
     }
   }
-  const pathPattern = replacements.size && new RegExp([...replacements.keys()]
-    .sort((a, b) => b.length - a.length).map(RegExp.escape).join('|'), 'g');
+  const longestFirst = [...replacements.keys()].sort((a, b) => b.length - a.length);
+  const pathPattern = replacements.size && new RegExp(longestFirst.map(RegExp.escape).join('|'), 'g');
+  // Copilot's tool titles keep only the end of a long path: `Creating ...8hr0000gp/T/run/work/a.txt`.
+  const shortened = (all, tail) => {
+    for (const path of longestFirst) for (let i = 1; i <= path.lastIndexOf('/'); i++) {
+      if (tail.startsWith(path.slice(i))) return replacements.get(path) + tail.slice(path.length - i);
+    }
+    return all;
+  };
   const ids = new Map();
   const renumber = (kind, value) => {
     if (value == null) return value;
@@ -33,7 +40,7 @@ export function createScrubber({ companion, paths = [], forbidden = [] } = {}) {
     return values.get(value);
   };
   const replaceText = value => {
-    if (pathPattern) value = value.replace(pathPattern, path => replacements.get(path));
+    if (pathPattern) value = value.replace(pathPattern, path => replacements.get(path)).replace(/\.\.\.([^\s.]\S*)/g, shortened);
     return companion === 'grok' ? value.replace(uuid, id => renumber('uuid', id)) : value;
   };
   const walk = value => {

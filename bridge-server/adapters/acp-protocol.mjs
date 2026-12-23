@@ -180,6 +180,7 @@ export class AcpConnection {
       if (!collector) return;
 
       let streamEvent = null;
+      if (kind !== 'agent_message_chunk') collector._messageStart = null; // Only a message can be cut off by the next line.
 
       switch (kind) {
         case 'agent_thought_chunk': {
@@ -192,20 +193,31 @@ export class AcpConnection {
         }
         case 'agent_message_chunk': {
           const text = update.content?.text || update.text || '';
-          if (text) {
+          const { messageChunks } = collector.events, { messageId } = update;
+          const aside = text && this.descriptor.acp.aside?.(update);
+          if (aside) {
+            if (aside === 'error') collector.events.errorNotice = text;
+            // The reply right before it was cut off. Its text goes once another message replaces it.
+            if (aside === 'retry') collector._cutFrom ??= collector._messageStart;
+            streamEvent = { type: 'aside', text };
+          } else if (text) {
             // When a thought/tool_call/plan interrupts the message stream,
             // Copilot's next message chunk arrives with no leading
             // whitespace, producing run-ons like "critique.The command..."
             // across the interruption. Insert a paragraph break at that
             // boundary — but skip if the prior chunk already ended with one.
-            if (collector._messageNeedsBreak) {
-              const last = collector.events.messageChunks.at(-1);
-              if (typeof last !== 'string' || !/\n\s*$/.test(last)) {
-                collector.events.messageChunks.push('\n\n');
-              }
-              collector._messageNeedsBreak = false;
+            // A message id says it outright: a new one is a new paragraph, and the
+            // same one goes on, whatever a background subagent sent in between.
+            if (!messageId || messageId !== collector._messageId) {
+              if (collector._cutFrom != null) messageChunks.length = collector._cutFrom;
+              collector._cutFrom = null;
+              collector._messageStart = messageId ? messageChunks.length : null;
+              if ((collector._messageNeedsBreak || (messageId && !this.descriptor.acp.verbatimMessages))
+                && messageChunks.length && !/\n\s*$/.test(messageChunks.at(-1))) messageChunks.push('\n\n');
+              collector._messageId = messageId;
             }
-            collector.events.messageChunks.push(text);
+            collector._messageNeedsBreak = false;
+            messageChunks.push(text);
             streamEvent = { type: 'message', text };
           }
           break;

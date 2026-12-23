@@ -401,11 +401,12 @@ async function runPrompt(msg) {
   if (cancelled) { done({ stopReason: 'cancelled' }); return; }
 
   const reply = promptText.startsWith('CONTINUATION') ? 'continued' : (env.ACP_FAKE_TEXT || 'ready');
-  out(update(sessionId, { sessionUpdate: 'agent_message_chunk', content: text(reply) }));
-  // As Copilot does, another model call answers a steer: a usage update, then its text.
-  for (const extra of steered) {
+  const messageId = n => env.ACP_FAKE_STEERING && { messageId: 'message-' + n };
+  out(update(sessionId, { sessionUpdate: 'agent_message_chunk', content: text(reply), ...messageId(0) }));
+  // As Copilot does, another model call answers a steer: a usage update, then its text as a new message.
+  for (const [i, extra] of steered.entries()) {
     out(update(sessionId, { sessionUpdate: 'usage_update', used: 10, size: 1000 }));
-    out(update(sessionId, { sessionUpdate: 'agent_message_chunk', content: text(extra) }));
+    out(update(sessionId, { sessionUpdate: 'agent_message_chunk', content: text(extra), ...messageId(i + 1) }));
   }
   const result = { stopReason: 'end_turn' };
   const usageMode = env.ACP_FAKE_USAGE || (agy ? 'agy' : 'quota');

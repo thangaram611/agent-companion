@@ -153,3 +153,34 @@ export function scriptedProvider(paths, observe = () => {}) {
   server.setTimeout(20_000, socket => socket.destroy());
   return server;
 }
+
+// One Copilot turn with each kind of text that is not its answer: a model call refused once and
+// retried, a file created, a subagent, and a reply cut off and started again.
+export function noticesProvider(file) {
+  const steps = [{ status: 500 }, { text: 'Making it.', call: ['create', { path: file, file_text: 'fixture\n' }] },
+    { call: ['task', { description: 'fixture child', prompt: childPrompt, agent_type: 'general-purpose', name: 'kid', mode: 'sync' }] },
+    { text: 'Half an ans', cut: true }, { text: finalText }];
+  return http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const messages = req.url.endsWith('/chat/completions') ? JSON.parse(Buffer.concat(chunks)).messages : [];
+    const step = !messages.length ? { status: 404 }
+      : texts(messages.at(-1).content).some(text => text.includes(childPrompt)) ? { text: 'child-done' } : steps.shift() ?? { status: 400 };
+    if (step.status) {
+      res.writeHead(step.status, { 'content-type': 'application/json' });
+      return res.end('{"error":{"message":"fixture failure"}}');
+    }
+    const base = { id: 'chatcmpl-' + randomUUID(), object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: 'fixture' };
+    const chunk = (delta, finish_reason = null) => ({ ...base, choices: [{ index: 0, delta, finish_reason }] });
+    const said = step.text ? [chunk({ role: 'assistant', content: step.text })] : [];
+    if (step.cut) {
+      sse(res, said, true);
+      await delay(300);
+      return res.destroy();
+    }
+    sse(res, [...said,
+      ...(step.call ? [chunk({ tool_calls: [{ index: 0, id: 'call_' + randomUUID(), type: 'function', function: { name: step.call[0], arguments: JSON.stringify(step.call[1]) } }] })] : []),
+      chunk({}, step.call ? 'tool_calls' : 'stop'),
+      { ...base, choices: [], usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 } }, '[DONE]']);
+  });
+}

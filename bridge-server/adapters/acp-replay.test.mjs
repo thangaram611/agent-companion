@@ -60,6 +60,14 @@ function grokBatch(scenario) {
     task('task_completed', { task_snapshot: { task_id } }), ...wake('task-completed-' + task_id, 'y')];
 }
 
+function copilotNotices(cwd) {
+  const said = (text, messageId, agentId) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId,
+    ...(agentId && { _meta: { 'github.com/copilot': { agentId } } }) });
+  return [said('Info: Request failed due to a transient API error. Retrying...'), said('Making it.', 'one'), said(`Info: ${cwd}/a.txt`),
+    said('child-done', 'two', 'kid'), said('Half an ans', 'three'), said('Info: Response was interrupted due to a server error. Retrying...'),
+    said('fixture-done', 'four'), { stopReason: 'end_turn', usage: { inputTokens: 1234, outputTokens: 56 } }];
+}
+
 function recording(t, selected = COPILOT_SCENARIOS, extraEnv = {}, options = {}) {
   const dir = scratch(), outputDir = join(dir, 'fixtures'), binary = join(dir, 'fake.mjs');
   // Reuse the existing Copilot usage injector; never invent a second fake.
@@ -86,6 +94,7 @@ function recording(t, selected = COPILOT_SCENARIOS, extraEnv = {}, options = {})
         ...(grok && !SCENARIOS.includes(scenario) ? { ACP_FAKE_BATCHES: JSON.stringify([grokBatch(scenario)]) } : {}),
         ...(scenario === 'turn-command' ? { ACP_FAKE_TEXT: 'fixture-ok\nΩ' } : {}),
         ...(scenario === 'cancel' ? { ACP_FAKE_TURN_MS: '30000' } : {}),
+        ...(scenario === 'notices' ? { ACP_FAKE_BATCHES: JSON.stringify([copilotNotices(join(env.HOME, '../../work'))]) } : {}),
         ...(scenario === 'steer' ? { ACP_FAKE_STEERING: '1', ACP_FAKE_TURN_MS: '500', ACP_FAKE_TEXT: 'fixture-ok' } : {}),
         ...(scenario === 'signed-out' ? { ACP_FAKE_AUTH_REQUIRED: '1' } : {}), ...extraEnv }, stderr);
     },
@@ -173,6 +182,13 @@ test('capture scrubs paths and opaque ids while preserving semantic ids and text
   assert.equal(rpc('agent', '99'), 'rpc-client-3');
 });
 
+test('capture restores a path that a tool title shortened', () => {
+  const scrub = createScrubber({ paths: [['/private/var/folders/ab/xy0000gp/T/run', '/fixture/root'], ['/private/var/folders/ab/xy0000gp/T/run/work', '/fixture/cwd']] });
+  assert.equal(scrub('Creating ...00gp/T/run/work/a.txt'), 'Creating /fixture/cwd/a.txt');
+  assert.equal(scrub('Creating .../work/a.txt'), 'Creating /fixture/cwd/a.txt');
+  assert.equal(scrub('wait...kept, ... kept and ...nothing/else'), 'wait...kept, ... kept and ...nothing/else');
+});
+
 for (const secret of ['ghp_example', 'gho_example', 'ghu_example', 'ghs_example', 'ghr_example',
   'github_pat_example', 'sk-example', 'sk-proj-example', 'Bearer example', 'bearer example',
   'ghp_', 'github_pat_', 'sk-', 'operator', '/Users/operator/unmapped']) {
@@ -187,17 +203,17 @@ test('normalizing an opaque id cannot hide a credential', () => {
   assert.throws(() => createScrubber()({ dir: 'agent', frame: { result: { sessionId: 'ghp_example' } } }), /Refusing ACP capture/);
 });
 
-test('recorder and replay round-trip all five scenarios through the real Copilot adapter', { timeout: 30_000 }, async t => {
+test('recorder and replay round-trip all six scenarios through the real Copilot adapter', { timeout: 30_000 }, async t => {
   const h = recording(t);
   const recorded = await h.run();
-  assert.equal(recorded.length, 5);
+  assert.equal(recorded.length, 6);
   for (const [index, entry] of recorded.entries()) {
     const [header, ...rows] = lines(entry.path);
     assert.equal(header.fixture, 'acp-replay'); assert.equal(header.companion, 'copilot');
     assert.equal(header.version, 'fake-acp-agent 1.0.0');
     assert.ok(Number.isFinite(Date.parse(header.recordedAt)));
     assert.equal(header.scenario, COPILOT_SCENARIOS[index]);
-    assert.equal(header.model, header.scenario === 'signed-out' ? null : 'gpt-oss:20b');
+    assert.equal(header.model, header.scenario === 'signed-out' ? null : header.scenario === 'notices' ? 'fixture' : 'gpt-oss:20b');
     assert.ok(rows.every(row => ['client', 'agent'].includes(row.dir) && row.frame.jsonrpc === '2.0'));
     const session = rows.find(row => row.dir === 'client' && row.frame.method === 'session/new');
     assert.equal(session.frame.params.cwd, '/fixture/cwd');
@@ -221,12 +237,13 @@ test('recorder and replay round-trip all five scenarios through the real Copilot
     assert.notEqual(env.HOME, '/unused-operator-home');
     if (scenario === 'signed-out') {
       for (const key of ['COPILOT_PROVIDER_BASE_URL', 'COPILOT_PROVIDER_TYPE', 'COPILOT_OFFLINE', 'COPILOT_MODEL']) assert.equal(env[key], undefined);
-    } else assert.equal(env.COPILOT_PROVIDER_BASE_URL, 'http://127.0.0.1:11434/v1');
+    } else if (scenario === 'notices') assert.doesNotMatch(env.COPILOT_PROVIDER_BASE_URL, /11434/, 'a scripted provider answers');
+    else assert.equal(env.COPILOT_PROVIDER_BASE_URL, 'http://127.0.0.1:11434/v1');
     assert.equal(existsSync(env.HOME), false, 'disposable home cleaned up');
   }
   assert.deepEqual(readdirSync(h.outputDir).sort(), COPILOT_SCENARIOS.map(s => `${s}.jsonl`).sort());
   const again = await h.run();
-  assert.equal(again.length, 5, 're-recording overwrites each fixture');
+  assert.equal(again.length, 6, 're-recording overwrites each fixture');
 });
 
 test('replay handles permission and unsupported agent requests with their own id space', { timeout: 15_000 }, async t => {
@@ -343,6 +360,7 @@ for (const scenario of COPILOT_SCENARIOS) {
       assert.equal(observed.result.outcome, scenario === 'cancel' ? 'interrupted' : 'completed');
       if (scenario === 'turn-command') assert.match(observed.result.text, /fixture-ok/);
       if (scenario === 'effort') assert.equal(observed.history.effectiveEffort, 'low');
+      if (scenario === 'notices') assert.equal(observed.result.text, 'Making it.\n\nfixture-done');
       if (scenario === 'steer') {
         assert.deepEqual(observed.steered, { accepted: true, confirmed: false, nativeTurnId: null });
         assert.match(observed.result.text, /fixture-ok[^]*PINEAPPLE/);

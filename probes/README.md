@@ -92,15 +92,17 @@ parent wake. `monitor` captures two wakes, one on a matching output line and one
 on command exit. All three require more input tokens than the prompt spent and a separate paragraph per wake.
 
 `acp-record/record.mjs` drives the bridge's real `AcpAdapter` and process
-supervisor through five fresh Copilot sessions: `turn-command` (`echo fixture-ok` with
+supervisor through six fresh Copilot sessions: `turn-command` (`echo fixture-ok` with
 tool/output evidence), `effort` (set and confirm `thought_level: low`), `cancel`
 (interrupt once the model streams; require `cancelled`), `signed-out`
-(no BYOK environment; require `session/new` -32000 and adapter `AUTH_REQUIRED`), and
+(no BYOK environment; require `session/new` -32000 and adapter `AUTH_REQUIRED`),
 `steer` (steer while `sleep 5; echo fixture-ok` runs; require `injected`, one prompt
-and one answer to both messages). The local model can skip the command or the
+and one answer to both messages), and `notices` (one turn with each kind of text that is
+not the answer: two retries, a created file, a subagent and a reply cut off). `notices`
+uses a scripted loopback provider and needs no Ollama. The local model can skip the command or the
 second word; the recorder then saves nothing, so run that scenario again.
 It is hand-run, outside `node --test`. Each fixture's first line names the
-Copilot version and the time it was recorded; the model is local `gpt-oss:20b`. Each selects the
+Copilot version and the time it was recorded; except in `notices`, the model is local `gpt-oss:20b`. Each selects the
 requested model after `session/new` and confirms `currentValue` before
 prompting. `cancel` interrupts once the model streams (its first thought or
 message chunk); 1.0.113 answers that prompt without usage counters.
@@ -124,7 +126,7 @@ the repository root:
 node probes/acp-record/record.mjs copilot
 ```
 
-That command records all five scenarios. Optional positional scenario names
+That command records all six scenarios. Optional positional scenario names
 select a subset. `COPILOT_BIN` may point to a particular CLI executable. The
 recorder reuses `free-backends/run.mjs`'s `checkOllama` and `companionEnv`: local
 Ollama at `http://127.0.0.1:11434`, model `gpt-oss:20b`, and **$0 provider cost**.
@@ -140,8 +142,8 @@ write the operator's `~/.grok`, `~/.copilot`, `~/.codex`, `~/.claude` or `~/.gem
 
 A Node tee in `COPILOT_BIN` or `GROK_BIN` forwards the original stdio bytes and records both
 directions. It scrubs each frame **before writing even a temporary capture**:
-root/home/cwd/tmp/binary paths become `/fixture/...`, opaque session, tool, request
-and agent ids are renumbered consistently, hostnames are scrubbed, and semantic ids and model text are retained.
+root/home/cwd/tmp/binary paths become `/fixture/...`, even one that a tool title
+shortened to `...` and its end. Opaque session, tool, request and agent ids are renumbered consistently, hostnames are scrubbed, and semantic ids and model text are retained.
 Token-like text (GitHub tokens, `github_pat_`, `sk-`, Bearer credentials), or a
 remaining operator username/home path, refuses the capture. No raw traffic log
 is saved. Failed scenarios exit nonzero and leave any previous fixture intact;
