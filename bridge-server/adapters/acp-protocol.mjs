@@ -378,8 +378,8 @@ export class AcpConnection {
 
   // `session/load`: the agent replays the session's history as
   // `session/update` notifications and answers only when it is done. Nothing
-  // collects reply text yet. On agy 1.5.13 (2026-11-22), replay before the
-  // response is the evidence that this id had history.
+  // collects reply text yet. A user message replayed before the response is
+  // the evidence that this id had history.
   async loadSession(sessionId, cwd) {
     const result = await this._sendRequest('session/load', { sessionId, cwd, mcpServers: [] }, SPAWN_INIT_TIMEOUT_MS);
     this.log('INFO', 'session/load ok:', { sessionId });

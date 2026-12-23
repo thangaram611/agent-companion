@@ -414,11 +414,18 @@ for (const effort of ['ultra', 'low']) test(`Antigravity effort refusal for ${ef
   assert.equal(h.records.readThread('child').effortOverride, undefined);
 });
 
-for (const [companion, selection] of [['antigravity', { model: 'gemini-3.8-flash', effort: 'low' }], ['copilot', { model: 'local-model' }]]) for (const replay of ['empty', 'other-session']) test(`${companion} refuses cold load with ${replay} replay before config or prompt`, async t => {
+// Copilot 1.0.129 replayed these from sessions stopped before the first turn, which never saved the task.
+const savedTitle = { sessionUpdate: 'session_info_update', title: 'exact text' };
+const savedError = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Error: Execution failed: tool initialization before the turn failed' } };
+for (const [companion, selection] of [['antigravity', { model: 'gemini-3.8-flash', effort: 'low' }], ['copilot', { model: 'local-model' }], ['grok', { model: 'local-model' }]]) for (const [name, replay] of [
+  ['empty', 'empty'], ['other-session', 'other-session'], ['title-only', JSON.stringify([savedTitle])], ['title-and-error', JSON.stringify([savedTitle, savedError])],
+]) test(`${companion} refuses cold load with ${name} replay before config or prompt`, async t => {
   const h = setup(t, { descriptor: getCompanionById(companion), env: { ACP_FAKE_LOAD_REPLAY: replay, ACP_FAKE_MODELS: '["auto","local-model"]' } });
   const first = await h.finish(await h.send());
   const next = await h.finish(await h.send({ ...selection, text: 'follow-up' }));
   assert.equal(h.records.readJob(next.jobId).terminal.error, 'HistoryUnavailable');
+  assert.equal(next.outcome, 'failed'); assert.equal(next.detail, 'history_unavailable');
+  assert.equal(next.text, "The companion's saved session does not hold this thread's first task, so a follow-up would run without it. Start a new thread and include the context.");
   assert.equal(h.records.readThread('child').historyId, first.nativeRefs.historyId);
   assert.equal(h.frames('session/new').length, 1);
   assert.equal(h.frames('session/load').length, 1);

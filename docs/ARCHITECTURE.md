@@ -352,8 +352,8 @@ replayed `session/update` notifications, including `user_message_chunk`, before
 answering `session/load`. The next model request included that history and the
 model recalled a code word from the first job. Copilot stores sessions in
 `$COPILOT_HOME/session-state` and `$COPILOT_HOME/session-store.db` (default
-home `~/.copilot`). The bridge requires replay for the saved session. Empty
-replay fails the job with `history_unavailable`. GitHub-hosted models still
+home `~/.copilot`). The bridge requires a replayed user message from the saved
+session. A load without one fails the job with `history_unavailable`. GitHub-hosted models still
 returned 403 on `session/new` for this account.
 
 A second Copilot `session/prompt` cancelled the running prompt
@@ -826,8 +826,10 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   CLI killed the command without a reply.
 - **A successful `session/load` can open an empty session.** A fresh process
   replayed known history before answering the load. An unknown id also
-  succeeded, with zero replayed updates. The adapter requires at least one
-  update for the requested id before the response or returns `HistoryUnavailable`.
+  succeeded, with zero replayed updates. The adapter requires a replayed user
+  message for the requested id before the response or returns `HistoryUnavailable`.
+  Other updates prove nothing: Copilot 1.0.129 (2026-12-23) replayed a title, and
+  a saved error as agent text, from sessions that never saved the first task.
   `session/resume` worked but replayed nothing. The bridge uses `session/load`.
 - **The first session update cannot prove prompt delivery.** Setup updates can
   cross the prompt write. The wire then stayed silent until first model output,

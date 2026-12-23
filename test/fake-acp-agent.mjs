@@ -13,6 +13,9 @@
 //   ACP_FAKE_PROTOCOL_VERSION  the protocolVersion it answers on `initialize` (1)
 //   ACP_FAKE_LOAD_SESSION      '1' → advertises and implements `session/load`
 //   ACP_FAKE_LOAD_FAIL         '1' → `session/load` answers -32602 (unknown id)
+//   ACP_FAKE_LOAD_REPLAY       what `session/load` replays before its answer:
+//                              `empty`, `other-session` or a JSON list of
+//                              updates (one question and its answer)
 //   ACP_FAKE_AUTH_REQUIRED     '1' → advertises Copilot login and refuses
 //                              `session/new` and `session/load` with -32000
 //   ACP_FAKE_ASK_PERMISSION    '1' → each prompt first asks
@@ -211,8 +214,11 @@ function handle(msg) {
       if (env.ACP_FAKE_LOAD_FAIL === '1' || !p.sessionId) { fail(-32602, 'Session not found: ' + p.sessionId); return; }
       // History replay, as the spec requires BEFORE the response: the client
       // must not mistake it for a live turn.
-      if (env.ACP_FAKE_LOAD_REPLAY !== 'empty') {
-        const id = env.ACP_FAKE_LOAD_REPLAY === 'other-session' ? 'unrelated-session' : p.sessionId;
+      const replay = env.ACP_FAKE_LOAD_REPLAY;
+      if (replay?.startsWith('[')) {
+        for (const entry of JSON.parse(replay)) out(update(p.sessionId, entry));
+      } else if (replay !== 'empty') {
+        const id = replay === 'other-session' ? 'unrelated-session' : p.sessionId;
         out(update(id, { sessionUpdate: 'user_message_chunk', content: text('earlier question') }));
         out(update(id, { sessionUpdate: 'agent_message_chunk', content: text('earlier answer') }));
       }

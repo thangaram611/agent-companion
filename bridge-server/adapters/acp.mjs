@@ -91,7 +91,7 @@ class ProtocolConnection extends AcpConnection {
       this.pendingRequests.set(id, { receiptOnly: method === this.descriptor.acp.receiptMethod, reject, resolve: (result) => {
         // Check at the response frame. A later update in the same stdout chunk is not replay.
         if (method === 'session/load' && this.awaitingReplayFor === params.sessionId) {
-          return reject(new Error('The companion replayed no history for the requested session.'));
+          return reject(new Error("The companion's saved session does not hold this thread's first task, so a follow-up would run without it. Start a new thread and include the context."));
         }
         if (['session/new', 'session/load'].includes(method)) {
           if (method === 'session/new') this.parentId = result?.sessionId;
@@ -111,7 +111,9 @@ class ProtocolConnection extends AcpConnection {
   _onNotification(msg) {
     super._onNotification(msg);
     if (msg.method === 'session/update') {
-      if (msg.params?.sessionId === this.awaitingReplayFor) this.awaitingReplayFor = null;
+      // Only the user's message shows that the task was saved. Without one, Copilot still
+      // replays the title, and a saved error as agent text (1.0.129, 2026-12-23).
+      if (msg.params?.sessionId === this.awaitingReplayFor && msg.params.update?.sessionUpdate === 'user_message_chunk') this.awaitingReplayFor = null;
       this.activity(msg.params);
     } else if (this.work && msg.params?.sessionId === this.parentId && this.work.notify(msg, () => {
       // A wake answers in the same job. Keep it apart from the answer before it.
