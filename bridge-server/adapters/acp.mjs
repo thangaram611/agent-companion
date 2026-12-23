@@ -191,6 +191,7 @@ export class AcpAdapter {
     this.env = env;
     this.log = log;
     this.clock = clock;
+    this.denied = []; // Every request the bridge refused in this job.
     const loadsHistory = descriptor.acp.loadSession === true;
     this.capabilities = { followUp: loadsHistory, modelSelection: descriptor.capabilities.modelSelection === true, loadsHistory,
       interventions: descriptor.capabilities.interventions };
@@ -267,14 +268,22 @@ export class AcpAdapter {
     const conn = this.connection;
     this.progress = null;
     const events = { messageChunks: [], thoughtChunks: [], toolCalls: [], plans: [] };
-    const turn = this.turn = { done: deferred(), events, wakes: [], sinceMs: Date.now(), finished: false, pending: 0, sawBackground: conn.work?.background };
     const acp = this.descriptor.acp;
+    const subagents = () => acp.subagents?.(this.sessionId, this.env) ?? [], earlier = subagents(), denied = [];
+    const turn = this.turn = { done: deferred(), events, wakes: [], sinceMs: Date.now(), finished: false, pending: 0, sawBackground: conn.work?.background };
+    const hasOpenWork = () => conn.work?.open || acp.hasOpenWork?.({ toolCalls: events.toolCalls, sessionId: this.sessionId, env: this.env,
+      earlier, denied: denied.map(call => call.toolCallId) });
     conn.sessionCollectors.set(this.sessionId, {
       events,
+      onEvent: event => {
+        if (event.decision !== 'reject') return;
+        denied.push(event);
+        // No answer follows a denied call, so nothing later would end a wait it leaves empty.
+        if (!hasOpenWork()) turn.followOn?.resolve('completed');
+      },
       reject: err => turn.followOn?.reject(failure('ProviderLost', err)),
       onPromptResponse: (id, result) => {
         if (id !== turn.promptId || result?.stopReason !== 'end_turn') return;
-        const hasOpenWork = () => conn.work?.open || acp.hasOpenWork?.({ toolCalls: events.toolCalls, sessionId: this.sessionId, env: this.env });
         if (hasOpenWork() || turn.sawBackground) {
           turn.extended = true;
           turn.followOn = waitForFollowOn(this.clock, hasOpenWork, acp.settleMs);
@@ -284,8 +293,10 @@ export class AcpAdapter {
     });
     turn.terminal = turn.done.promise.then(({ outcome, ...detail }) => {
       const { usage } = turn;
-      if (usage && turn.extended && !turn.wakesCounted) usage.partial = true;
-      return { outcome, text: events.messageChunks.join(''), usage, ...detail,
+      // A prompt's counters leave out the tokens of a subagent it started.
+      if (usage && (turn.extended && !turn.wakesCounted || subagents().length > earlier.length)) usage.partial = true;
+      this.denied.push(...denied);
+      return { outcome, text: events.messageChunks.join(''), usage, ...detail, denied: this.denied,
         nativeRefs: { sessionId: this.sessionId, promptRequestId: turn.promptId },
         cause: outcome === 'completed' ? 'native_complete' : 'companion_error' };
     }).finally(() => { turn.finished = true; conn.sessionCollectors.delete(this.sessionId); });

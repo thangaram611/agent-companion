@@ -148,7 +148,9 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   The catalog then reports “not checked”. Models requiring a session to
   enumerate are reported as such; reading the catalog starts no session.
 - Usage is present only when reported by the provider. Antigravity reports
-  prompt counters only, so its usage is partial if the turn continues after `end_turn`.
+  prompt counters only, so its usage is partial if the turn continues after `end_turn`
+  or a subagent ran. The subagent's own database holds its tokens for each model call
+  (1.6.2, 2026-12-23); the bridge does not add them yet.
   Execution and result records have no one-hour expiry.
 - Esc, including stopping a background wait, leaves the job running. A hung
   turn continues until cancellation or bridge loss.
@@ -168,6 +170,13 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
     the macOS Homebrew build. The auth probe reports unknown outside macOS.
   - The reader handles `SUBAGENT_STATE_KILLED`, unseen here. `schedule`
     timers have not been measured and do not hold a turn open.
+- Antigravity on agy 1.6.2 (measured 2026-12-23, macOS, signed in): new and cold
+  follow-up jobs, a command, a long command, steer, a subagent, and a denied command
+  for the companion and for its subagent. [Findings](ARCHITECTURE.md#negative-results).
+  Unmeasured:
+  - Two subagents, one denied and one still working. The bridge waits for the second.
+  - The companion's own call denied while a subagent works. The bridge does not wait.
+  - A subagent started by a subagent. Its work is not in the summary.
 
 ### Grok Build
 

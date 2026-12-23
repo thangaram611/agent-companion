@@ -203,7 +203,10 @@ Antigravity's model list depends on the account. Measured 2026-11-22 on agy
 The separate `models.availableModels` list still had suffixed Gemini ids.
 The adapter uses the session options. Gemini 3.8 Flash offered `low`, `medium`
 and `high` as thought levels. A reload reset effort to the default, so the
-adapter reapplies both overrides after each load.
+adapter reapplies both overrides after each load. On agy 1.6.2 (2026-12-23) the
+same account offered only `gemini-helium`, the default, and `gemini-4-hydrogen`,
+each with `low`, `medium`, `high` and `xhigh`. `gemini-3.8-flash` was refused
+with `MODEL_NOT_ALLOWED`.
 Copilot receives no spawn effort flag. The bridge reapplies its model override after a cold load.
 Claude rejects off-enum effort before spawn. Its CLI selection persistence
 was not measured here.
@@ -407,7 +410,7 @@ answers the first prompt with `end_turn` at once and continues the work under th
 new prompt. The bridge sums usage from both responses into the same turn. Queue
 waits for the turn to finish. Interrupt sends `session/cancel`, then the bridge
 prompts with the new text. All three were measured 2026-11-22 on agy 1.5.13,
-macOS. A fixed-choice question arrives as plain reply text and ends the turn.
+macOS, and steer again on 1.6.2 (2026-12-23). A fixed-choice question arrives as plain reply text and ends the turn.
 The parent answers with a follow-up.
 
 Claude Code pins a UUID with `--session-id` for fresh history and uses `--resume`
@@ -674,8 +677,10 @@ Antigravity selects items from job start through finish (through the latest read
 keyed by `cascade_id` with protobuf step payloads. Step 14 is user input, 15 a
 planner response, 132 any tool, 17 an error and 101 a system message. Status 2
 means running, 3 done, 6 cancelled, 7 failed, 8 generating and 9 waiting for
-approval. A subagent's commands and edits live in its own conversation. The
-parent job's work summary reads only the parent's transcript for those items.
+approval. A subagent has its own database, named by an id that the parent lists in
+`brain/<sessionId>/.system_generated/subagents/`. The reader adds its tool calls and
+errors after the call that started it (1.6.2, 2026-12-23). Its text is not the answer and
+its error does not end the job. A subagent that another subagent started is not read.
 
 For any companion, a native error marked as ending the turn changes a completed
 outcome to `failed` with cause `companion_error` and the native error type and
@@ -719,7 +724,7 @@ includes cache reads. A result without counters can omit `usage` or carry
 | Codex CLI | The difference from the thread's usage before the turn's first model call. A follow-up counts only its new work. |
 | OpenCode | Native turn events and messages supply tokens and cost when reported. |
 | GitHub Copilot CLI | Prompt counters take precedence over the prompt's OTEL span. Streamed `usage_update` measures context occupancy. |
-| Google Antigravity | Sum the counters from the job's prompt responses. Later streamed work can lack counters, which marks usage `partial`. An upstream error can leave usage absent. |
+| Google Antigravity | Sum the counters from the job's prompt responses. They leave out a subagent's tokens (1.6.2, 2026-12-23), and later streamed work can lack counters. Either marks usage `partial`. An upstream error can leave usage absent. |
 | Grok Build | Prompt counters come from `result._meta.usage`, or from a refused prompt's `error.data.promptUsage`, plus the counters each background wake carries in the `turn_completed` that ends it. Usage is `partial` when something goes uncounted: a background subagent or a refused call, which Grok marks incomplete, interrupted background work, or a wake that ended without counters. Whether input tokens include cache reads is unverified. |
 | Claude Code | Per-turn tokens and fresh-history cost follow the [companion protocol](#companion-matrix). |
 
@@ -868,6 +873,7 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   or `none`, the bridge answers the parent's requests with `allow` or `deny`.
   A denied call ends the turn with no reply text. Diagnostics mark both
   policies unready for unattended work because a child can wait indefinitely.
+  On 1.6.2 the child's request does arrive; see the next section.
 - **`end_turn` can arrive while work is running.** A command that outlasted
   its model-chosen `WaitMsBeforeAsync` (3–10 s) went to the background. A
   subagent launch did the same. The prompt returned a placeholder, then the
@@ -900,6 +906,37 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   each prompt the adapter writes `_agent_companion/received`. The CLI answered
   "Method not found" immediately while the prompt ran, proving it read past
   the prompt. The adapter can still acknowledge earlier on a same-session update.
+  Setup updates no longer count (2026-12-23); see the next section.
+
+**Antigravity ACP (measured 2026-12-23 on agy 1.6.2, macOS)**
+
+- **The hold after `end_turn` looks unnecessary, and is not.** 1.6.2 kept the one
+  prompt open for a command that outlasted `WaitMsBeforeAsync` and for a working
+  subagent, and answered with the prompt's usage. 1.5.13 answered `end_turn` early
+  in both cases. The bridge does not refuse older versions, so the hold stays.
+- **A denied child never reports, so waiting for its report never ends.** A
+  subagent's permission request now reaches the bridge under the parent's session
+  id. Only its call id names it: `<child conversation id>:call_…`. The parent's own
+  ids have no prefix. After the bridge's `deny` the call failed and the parent's
+  prompt answered `end_turn` 4 ms later. The child's file stayed
+  `SUBAGENT_STATE_ALIVE` with no report, and the job waited until it was cancelled.
+  agy cancelled that child alone: it saved a `system` notice naming it, not the
+  notice a `session/cancel` leaves for all children. So a denial drops the child it
+  names, and another child is still waited for. A denial that names no child of the
+  session is taken as the companion's own and ends the hold for all of them. Whether
+  a child outlives its parent's denied call is unmeasured. A denial that leaves
+  nothing open ends a wait at once, because no answer follows one.
+- **`ALIVE` is not evidence of work.** The child's file also stayed `ALIVE` after
+  `session/cancel` and after the process exited. Reading it on a later job would
+  hold that job forever. Only children that appear after the prompt is sent count.
+- **The result names what the bridge denied.** A saved command shows its refusal in
+  `commands`. Any other denied request, or a child's command that was not saved in
+  time, is listed in `errors` as `permission_denied` with its kind and title.
+- **A setup update acknowledged every job's prompt.** `config_option_update` came
+  0 to 7 ms after the prompt on 9 of 9, before the receipt's answer (4 to 88 ms).
+  `available_commands_update`, `usage_update` with `used: 0` and, on a loaded
+  session, the saved title as `session_info_update` also crossed it. All four are in
+  `setupUpdates`; the receipt's answer acknowledges.
 
 **Historical measurements of caller silence (2026-11-19, Claude Code 2.1.328, codex-cli 0.170.0)**
 

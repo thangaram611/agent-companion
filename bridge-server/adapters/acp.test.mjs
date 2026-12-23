@@ -1,10 +1,11 @@
 import '../../test/sandbox-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { SANDBOX_HOME } from '../../test/sandbox-home.mjs';
 import { FAKE_ACP_AGENT, fakeAcpDescriptor } from '../../test/fake-acp-agent.mjs';
+import { saveConversation, saveSubagents } from '../../test/antigravity-store.mjs';
 import { ManualClock, waitForResult, until } from '../../test/controller/helpers.mjs';
 import { Controller } from '../controller/controller.mjs';
 import { Records } from '../controller/records.mjs';
@@ -309,17 +310,24 @@ for (const [companion, update] of [
   ['grok', { sessionUpdate: 'available_commands_update', availableCommands: [] }],
   // The title for one prompt can land after the next prompt on the same connection.
   ['grok', { sessionUpdate: 'session_info_update', title: 'Fixture' }],
+  // Recorded on 1.6.2: each of these after our prompt, two of them before the receipt's answer.
+  ['antigravity', { sessionUpdate: 'config_option_update', configOptions: [] }],
+  ['antigravity', { sessionUpdate: 'available_commands_update', availableCommands: [] }],
+  ['antigravity', { sessionUpdate: 'usage_update', used: 0, size: 1048576 }],
+  ['antigravity', { sessionUpdate: 'session_info_update', title: 'Saved title' }],
 ]) test(`a late ${companion} ${update.sessionUpdate} does not acknowledge the prompt it follows`, async t => {
   // The CLI dies right after that update, without answering the receipt.
   const h = setup(t, { descriptor: getCompanionById(companion), env: { ACP_FAKE_MODELS: '["local-model"]', ACP_FIXTURE_FAULT: 'die-after-ack',
     ACP_FAKE_RECEIPT: 'silent', ACP_FAKE_BATCHES: JSON.stringify([[update]]) } });
-  const result = await h.finish(await h.send({ model: 'local-model' }));
-  assert.deepEqual(lines(h.trace).filter(f => f.method).map(f => f.method).slice(2, 4), ['session/set_config_option', 'session/prompt']);
+  // The fake agy sends a config update for a model choice too, and would die before the prompt.
+  const chosen = companion === 'antigravity' ? [] : ['session/set_config_option'];
+  const result = await h.finish(await h.send(chosen.length ? { model: 'local-model' } : {}));
+  assert.deepEqual(lines(h.trace).filter(f => f.method).map(f => f.method).slice(2, 3 + chosen.length), [...chosen, 'session/prompt']);
   assert.equal(result.outcome, 'delivery_unknown');
   assert.equal(h.records.readJob(result.jobId).terminal.error, 'DeliveryUnknown');
 });
 
-for (const companion of ['copilot', 'grok']) test(`the receipt acknowledges a ${companion} prompt that has no update yet`, async t => {
+for (const companion of ['copilot', 'grok', 'antigravity']) test(`the receipt acknowledges a ${companion} prompt that has no update yet`, async t => {
   const h = setup(t, { descriptor: getCompanionById(companion), env: { ACP_FAKE_BATCHES: '[[]]' } });
   assert.equal((await h.send()).acknowledged, true);
   assert.deepEqual(h.progress, []);
@@ -757,8 +765,10 @@ async function scriptedAcp(t, companion, batches, env = {}) {
     await adapter.connection._sendRequest('_fixture/next', {});
     await clock.flush();
   };
-  const begin = async () => {
+  // `during` runs once the prompt is written and before the agent's first frame.
+  const begin = async during => {
     const accepted = adapter.deliver({ text: 'fixture prompt' });
+    during?.();
     await next();
     await accepted;
   };
@@ -855,22 +865,20 @@ for (const [name, tool] of [
   assert.equal(h.clock.timers.size, 0);
 });
 
-function childFiles(h, state) {
-  const dir = join(h.childEnv.GEMINI_HOME || join(h.dir, '.gemini'), 'antigravity-cli', 'brain', h.historyId, '.system_generated');
-  mkdirSync(join(dir, 'subagents'), { recursive: true });
-  mkdirSync(join(dir, 'messages', 'undelivered'), { recursive: true });
-  writeFileSync(join(dir, 'subagents', 'child.json'), JSON.stringify({ conversationId: 'child', state }));
-  return join(dir, 'messages');
-}
-const launched = [{ sessionUpdate: 'tool_call', kind: 'other', title: 'invoke_subagent', toolCallId: 'launch', status: 'in_progress' },
-  completed('launch'), message('Waiting.'), usageUpdate, endTurn];
+const agyRoot = h => join(h.childEnv.GEMINI_HOME || join(h.dir, '.gemini'), 'antigravity-cli');
+const childFiles = (h, state, children = ['child']) => saveSubagents(agyRoot(h), h.historyId, children, { state });
+const launching = [{ sessionUpdate: 'tool_call', kind: 'other', title: 'invoke_subagent', toolCallId: 'launch', status: 'in_progress' },
+  completed('launch'), message('Waiting.'), usageUpdate];
+const launched = [...launching, endTurn];
 
 test('Antigravity waits for the ALIVE child to report to its parent and for the parent reply', async t => {
   const h = await scriptedAgy(t, [launched, [message('\n\nReported'), usageUpdate]]);
-  const dir = childFiles(h, 'SUBAGENT_STATE_ALIVE');
-  writeFileSync(join(dir, 'task.json'), JSON.stringify({ sender: h.historyId + '/task-1' }));
-  for (const path of ['read.json', 'undelivered/child.json']) writeFileSync(join(dir, path), '{"sender":"child"}');
-  await h.begin();
+  let dir;
+  await h.begin(() => {
+    dir = childFiles(h, 'SUBAGENT_STATE_ALIVE');
+    writeFileSync(join(dir, 'task.json'), JSON.stringify({ sender: h.historyId + '/task-1' }));
+    for (const path of ['read.json', 'undelivered/child.json']) writeFileSync(join(dir, path), '{"sender":"child"}');
+  });
   await h.clock.advance(180_000);
   assert.equal(h.adapter.turn.finished, false);
   writeFileSync(join(dir, 'report.json'), '{"sender":"child"}');
@@ -882,10 +890,12 @@ test('Antigravity waits for the ALIVE child to report to its parent and for the 
 
 test('Antigravity polls native reports without a wire update and waits for the parent reply', async t => {
   const h = await scriptedAgy(t, [launched, [message('\n\nReported'), usageUpdate]], { GEMINI_HOME: '' });
-  const dir = childFiles(h, 'SUBAGENT_STATE_ALIVE');
-  // The directory already lists this child while its state file is being written.
-  writeFileSync(join(dir, '..', 'subagents', 'child.json'), '{');
-  await h.begin();
+  let dir;
+  await h.begin(() => {
+    dir = childFiles(h, 'SUBAGENT_STATE_ALIVE');
+    // The directory already lists this child while its state file is being written.
+    writeFileSync(join(dir, '..', 'subagents', 'child.json'), '{');
+  });
   await h.clock.advance(30_000);
   writeFileSync(join(dir, 'report.json'), '{"sender":"child"}');
   await h.clock.advance(600_000);
@@ -899,10 +909,94 @@ test('Antigravity polls native reports without a wire update and waits for the p
 
 test('Antigravity ends immediately with a KILLED child', async t => {
   const h = await scriptedAgy(t, [launched]);
-  childFiles(h, 'SUBAGENT_STATE_KILLED');
+  await h.begin(() => childFiles(h, 'SUBAGENT_STATE_KILLED'));
+  assert.equal(h.adapter.turn.finished, true);
+  assert.equal((await h.adapter.turn.terminal).usage.partial, true, 'the prompt counts no tokens of the child');
+});
+
+// Measured on agy 1.6.2 (2026-12-23). A child's request names the parent's session, and the child
+// at the start of its call id. A denial fails the call and ends the prompt within 4 ms. The child
+// stays ALIVE on disk and never reports.
+const attended = { AGENT_COMPANION_ANTIGRAVITY_PERMISSION: 'edit' };
+const denial = (id, { title = 'echo child-ok', kind = 'execute' } = {}) => {
+  const toolCall = { toolCallId: id, title, kind, status: 'pending', rawInput: { CommandLine: title } };
+  return [{ sessionUpdate: 'tool_call', ...toolCall },
+    { method: 'session/request_permission', id: 'ask', params: { toolCall, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }] } },
+    { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed' }];
+};
+
+test('Antigravity stops waiting for a child the bridge denied', async t => {
+  const h = await scriptedAgy(t, [[...launching, ...denial('child:call_1'), endTurn]], attended);
+  await h.begin(() => childFiles(h, 'SUBAGENT_STATE_ALIVE'));
+  assert.equal(h.adapter.turn.finished, true);
+  const result = await h.adapter.turn.terminal;
+  assert.deepEqual([result.outcome, result.text, result.usage.partial], ['completed', 'Waiting.', true]);
+  assert.equal(h.clock.timers.size, 0);
+});
+
+for (const last of ['reports', 'is denied too']) test(`Antigravity keeps waiting for the other child until it ${last}`, async t => {
+  const h = await scriptedAgy(t, [[...launching, ...denial('one:call_1'), endTurn],
+    last === 'reports' ? [message('\n\nTwo reported'), usageUpdate] : denial('two:call_2')], attended);
+  let dir;
+  await h.begin(() => { dir = childFiles(h, 'SUBAGENT_STATE_ALIVE', ['one', 'two']); });
+  await h.clock.advance(180_000);
+  assert.equal(h.adapter.turn.finished, false, 'the second child is still working');
+  if (last === 'reports') writeFileSync(join(dir, 'report.json'), '{"sender":"two"}');
+  await h.next();
+  if (last === 'reports') await h.clock.advance(3000);
+  assert.equal(h.adapter.turn.finished, true);
+  assert.equal((await h.adapter.turn.terminal).text, last === 'reports' ? 'Waiting.\n\nTwo reported' : 'Waiting.');
+  assert.equal(h.clock.timers.size, 0);
+});
+
+test("Antigravity's own denied call ends the turn, whatever its children do", async t => {
+  const h = await scriptedAgy(t, [[...launching, ...denial('call_1'), endTurn]], attended);
+  await h.begin(() => childFiles(h, 'SUBAGENT_STATE_ALIVE'));
+  assert.equal(h.adapter.turn.finished, true);
+});
+
+test('Antigravity ends a follow-on reply at a denied call, because no answer follows one', async t => {
+  const h = await scriptedAgy(t, [background, [completed('one'), usageUpdate, ...denial('call_2')]], attended);
+  await h.begin();
+  await h.next();
+  assert.equal(h.adapter.turn.finished, true);
+  assert.equal(h.clock.timers.size, 0);
+});
+
+// The conversation cancelled on 2026-12-23 still lists its child as ALIVE, with no report from it.
+test('Antigravity does not wait for a child an earlier turn left behind', async t => {
+  const h = await scriptedAgy(t, [launched, [message('Next.'), endTurn]]);
+  await h.begin(() => childFiles(h, 'SUBAGENT_STATE_ALIVE'));
+  assert.equal(h.adapter.turn.finished, false);
+  await h.adapter.interrupt();
   await h.begin();
   assert.equal(h.adapter.turn.finished, true);
-  assert.equal((await h.adapter.turn.terminal).usage.partial, undefined);
+  const result = await h.adapter.turn.terminal;
+  assert.deepEqual([result.outcome, result.text, result.usage.partial], ['completed', 'Next.', undefined]);
+});
+
+const refusal = 'permission check failed for unsandboxed "echo child-ok": user denied permission to run command:\necho child-ok';
+const refusedCommand = { command: 'echo child-ok', exitCode: null, status: 'failed', denied: refusal };
+const named = (kind, title) => ({ type: 'permission_denied', message: `The "edit" permission policy denied ${kind}: ${title}` });
+for (const [name, id, saved, work] of [
+  ["a child's command from the wire when nothing was saved", 'child:call_1', {}, { commands: [], errors: [named('execute', 'echo child-ok')] }],
+  ["a child's command once, from its own history", 'child:call_1', { child: true }, { commands: [refusedCommand], errors: [] }],
+  ["the companion's own command once", 'call_1', { parent: true }, { commands: [refusedCommand], errors: [] }],
+  ['a request the summary has no line for', 'child:call_1', { kind: 'fetch', title: 'Read example.com' }, { commands: [], errors: [named('fetch', 'Read example.com')] }],
+]) test(`Antigravity's result names ${name}`, async t => {
+  const h = setup(t, { descriptor: getCompanionById('antigravity'), env: { ...attended,
+    ACP_FAKE_BATCHES: JSON.stringify([[], [...launching, ...denial(id, saved), endTurn]]) } });
+  h.controller.providers.antigravity = h.controller.providers.fake;
+  const sent = await h.send({ companion: 'antigravity' });
+  const root = agyRoot(h), step = { call: ['call_1', 'run_command', { CommandLine: 'echo child-ok' }], refusal };
+  saveSubagents(root, 'fake-sess-1', ['child'], { spawnStepIndex: 0 });
+  saveConversation(root, 'fake-sess-1', [{ call: ['launch', 'invoke_subagent', {}], result: 'Created.' }, ...(saved.parent ? [step] : [])]);
+  if (saved.child) saveConversation(root, 'child', [step]);
+  h.adapters[0].connection._sendNotification('_fixture/next', {});
+  const result = await h.finish(sent);
+  assert.deepEqual([result.outcome, result.text], ['completed', 'Waiting.']);
+  assert.equal(lines(h.trace).find(f => f.id === 'ask').result.outcome.optionId, 'deny');
+  assert.deepEqual({ commands: result.workSummary.commands, errors: result.workSummary.errors }, work);
 });
 
 test('Antigravity refuses delivery while open, then interrupts without another prompt response', async t => {

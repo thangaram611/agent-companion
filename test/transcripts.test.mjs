@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { USAGE_COUNTERS } from '../lib/usage.mjs';
 import { sweep } from './copilot-follow-up.mjs';
+import { saveConversation, saveSubagents } from './antigravity-store.mjs';
 
 // Captured 2026-11-15: codex/claude runtime homes; Copilot/OpenCode turn-3
 // snapshots. Antigravity uses synthetic agy 1.5.13 steps. JSONL strings
@@ -603,6 +604,48 @@ test('antigravity: only the last step marks a terminal error, including across c
   db.exec('INSERT INTO steps SELECT 19, 15, status, has_subtrajectory, metadata, error_details, permissions, task_details, render_info, step_payload, step_format FROM steps WHERE idx=16');
   db.close();
   assert.equal(follower.read().items.find(i => i.id === errors[2].id)?.terminal, false);
+});
+
+function saved(t, conversations, children) {
+  const dir = temp(t);
+  for (const [id, steps] of Object.entries(conversations)) saveConversation(dir, id, steps);
+  if (children) saveSubagents(dir, 'parent', children, { spawnStepIndex: 0 });
+  return { companion: 'antigravity', kind: 'sqlite', path: join(dir, 'conversations', 'parent.db'), sessionId: 'parent' };
+}
+const run = (id, line, rest) => ({ call: [id, 'run_command', { CommandLine: line }], ...rest });
+
+// agy 1.6.2 saves a child under its own id and lists it in the parent's folder (2026-12-23).
+test("antigravity: a subagent's calls and errors join its parent's transcript, and its text does not", async t => {
+  const { followTranscript } = await api();
+  const launch = { call: ['call_1', 'invoke_subagent', { Role: 'runner' }], result: 'Created the following subagent' };
+  const loc = saved(t, {
+    parent: [launch, { text: 'Waiting.' }, run('call_1b', 'echo parent', { result: 'Command exited with code 0.\n' }), { error: 'UNAVAILABLE (code 503): parent' }],
+    child: [{ text: 'Running it.' }, { error: 'UNAVAILABLE (code 503): child' }, run('call_2', 'echo child', { result: 'Command exited with code 3.\n' }), run('call_3', 'echo no', { refusal: 'user denied permission to run command' })],
+  }, ['child', 'gone']);
+  const follower = followTranscript(loc), { items, format } = follower.read();
+  assert.equal(format.recognized, true, format.detail);
+  assert.equal(new Set(items.map(i => i.id)).size, items.length);
+  assert.deepEqual(items.filter(i => i.kind === 'command').map(i => [i.toolCallId, i.command, i.exitCode, i.status]),
+    [['child:call_2', 'echo child', 3, 'completed'], ['child:call_3', 'echo no', null, 'failed'], ['call_1b', 'echo parent', 0, 'completed']]);
+  assert.match(items.find(i => i.toolCallId === 'child:call_3').denied, /user denied/);
+  assert.deepEqual(items.filter(i => i.kind === 'assistant').map(i => i.text), ['Waiting.']);
+  assert.deepEqual(items.filter(i => i.kind === 'error').map(i => !!i.terminal), [false, true], "a child's error does not end the job");
+  assert.deepEqual(follower.read().items, [], 'unchanged rows are not read twice');
+});
+
+// 1.6.2 puts the run time before the exit code of a command that outlasted its call.
+test('antigravity: a finished background command keeps its exit code', async t => {
+  const { readTranscript } = await api();
+  const loc = saved(t, { parent: [run('call_1', 'sleep 8', { result: 'Duration: 8s\nCommand exited with code 2.\n\nNo output from the command.' })] });
+  const [cmd] = readTranscript(loc).items;
+  assert.deepEqual([cmd.exitCode, cmd.status], [2, 'completed']);
+});
+
+test('antigravity: a denied or failed edit is not reported as a change', async t => {
+  const { readTranscript } = await api();
+  const write = (id, rest) => ({ call: [id, 'write_file', { Path: '/tmp/fixture/note.md' }], ...rest });
+  const { items } = readTranscript(saved(t, { parent: [write('call_1', { refusal: 'user denied permission to write file' }), write('call_2', { refusal: 'disk full' }), write('call_3', { result: 'Created file.' })] }));
+  assert.deepEqual(items.map(i => [i.kind, i.toolCallId, i.status]), [['tool', 'call_1', 'failed'], ['tool', 'call_2', 'failed'], ['edit', 'call_3', 'completed']]);
 });
 
 test('antigravity: live rows, follow and digest show planner calls, system messages and only this record', async t => {

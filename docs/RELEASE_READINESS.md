@@ -126,7 +126,8 @@ Antigravity companion:
 - Install with `brew install --cask antigravity-cli` and sign in with
   `agy acp --login`. Record `agy --version` on the candidate. Check history
   replay, model and effort after load, prompt usage and the selected permission
-  policy. Access and terms boundaries are in [tracker item 8](MVP_TRACKER.md).
+  policy. agy 1.6.2 was measured signed in on 2026-12-23
+  ([findings and gaps](ARCHITECTURE.md#negative-results)). Access and terms boundaries are in [tracker item 8](MVP_TRACKER.md).
 
 Grok Build 1.0.98 was measured separately on 2026-12-02. The five recorded
 ACP sessions cover a shell command, effort, interrupt, signed-out refusal and

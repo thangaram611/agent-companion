@@ -349,8 +349,12 @@ export class Controller {
       startedAt: a.record.startedAt, finishedAt: a.record.stopDecidedAt });
     const worktree = await diffWorktrees(a.record.cwd, a.record.startSnapshot, a.record.endSnapshot, { env: this.env });
     // The adapter hands over an error that ended the job but is missing from the saved history.
-    const { unsavedError } = a.record.terminal ?? {};
-    const listed = unsavedError ? [...items, { kind: 'error', error: unsavedError }] : items;
+    // It also hands over what the bridge denied. Only a saved command shows its own refusal.
+    const { unsavedError, denied = [] } = a.record.terminal ?? {};
+    const errors = denied.filter(call => !items.some(item => item.kind === 'command' && item.denied && item.toolCallId === call.toolCallId))
+      .map(({ policy, kind, title }) => ({ type: 'permission_denied', message: `The "${policy}" permission policy denied ${kind}: ${title}` }));
+    if (unsavedError) errors.push(unsavedError);
+    const listed = [...items, ...errors.map(error => ({ kind: 'error', error }))];
     return { summary: summarizeWork({ locator: a.record.transcript, transcript, items: listed, worktree, ended: true }),
       nativeError: items.find(item => item.kind === 'error' && item.terminal === true)?.error };
   }

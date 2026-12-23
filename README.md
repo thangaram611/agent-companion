@@ -361,7 +361,7 @@ finish with “ready” for the check to pass. A failed check blocks the save. R
 | `AGENT_COMPANION_CODEX_NETWORK` | Set to `off` to disable network in workspace-write. Default is on. |
 | `AGENT_COMPANION_CODEX_STEER_CONFIRM_MS` | Time to observe steer confirmation. Default 5,000 ms, maximum 120,000 ms. |
 | `AGENT_COMPANION_CLAUDE_PERMISSION` | `default`, `acceptEdits`, `plan`, `auto`, `dontAsk` or `bypassPermissions`, case-insensitive. Unset or unknown uses `bypassPermissions`, which skips checks. All modes disable prompts. |
-| `AGENT_COMPANION_ANTIGRAVITY_PERMISSION` | `all` (default) skips permission checks. With `edit` or `none`, a child tool can wait indefinitely for approval. Diagnostics flag both for unattended use. |
+| `AGENT_COMPANION_ANTIGRAVITY_PERMISSION` | `all` (default) skips permission checks. `edit` allows file edits and denies other requests; `none` denies every request. On agy 1.6.2 a denied request ends the turn and the result names it. On 1.5.13 a subagent could wait indefinitely for approval, so diagnostics flag both for unattended use. |
 | `XDG_CONFIG_HOME`, `AGENT_COMPANION_HOME` | The first selects the shared config root (default `~/.config`). The second overrides the record directory and places `settings.json` directly inside it. |
 | `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `GEMINI_HOME` | Locate native histories. Defaults are `~/.codex`, `~/.claude`, `~/.copilot` and `~/.gemini`. |
 | `OPENCODE_DB`, `XDG_DATA_HOME` | Set the OpenCode transcript database or its data root. |

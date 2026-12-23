@@ -102,7 +102,7 @@ the design and stand once this plan is approved.
 Probes live in `.drafts/direct-main/` (ignored by git) and move to
 `probes/direct-lead/` in step 0. They use isolated homes, a fake job server and,
 where a model is needed, Haiku, a scripted Responses-API stand-in, the free
-OpenCode model or `gemini-3.8-flash-low`.
+OpenCode model or `gemini-3.8-flash-low` (agy 1.6.2 no longer offers a Gemini 3.8 model, 2026-12-23).
 
 ### Claude Code 2.1.330
 
