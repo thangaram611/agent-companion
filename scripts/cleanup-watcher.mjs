@@ -7,7 +7,7 @@ import { systemClock } from '../bridge-server/controller/clock.mjs';
 
 // The watcher owns no provider protocol and can never resume or deliver work.
 // It writes the fenced, immutable result for this job, and adds any process it finds
-// to the job record: the next bridge start verifies a survivor from that record alone.
+// to the job record: recovery verifies a survivor from that record alone.
 export async function cleanupJob({ job, records = new Records(), clock = systemClock, createSupervisor = (opts) => new ProcessSupervisor(opts) }) {
   const threadRecord = records.readThread(job.thread);
   const current = records.readJob(job.jobId);

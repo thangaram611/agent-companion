@@ -579,6 +579,26 @@ test('terminal metadata gives each undelivered message its mode, sender and shor
   ]);
 });
 
+test('a refused follow-up says to send again, and the old job keeps its outcome once one runs', async () => {
+  let gone = false;
+  const h = fixture({ gone: false, createSupervisor: ({ record }) => record && { verifyGone: async () => ({ gone, survivors: [] }) } });
+  const { thread, job_id } = await h.send();
+  await h.finish(job_id);
+  h.records.writeJob({ ...h.records.readJob(job_id), processes: { pid: 91001, processes: [] } });
+  const refused = await h.send({ thread, task: 'next' });
+  assert.equal(refused.code, 'previous_job_unverified');
+  assert.equal(refused.job_id, job_id);
+  assert.match(refused.error, /Send again later.*start a new thread/);
+  const before = await h.call('status', { job_id });
+  gone = true;
+  const sent = await h.send({ thread, task: 'next' });
+  assert.equal(sent.status, 'still_running');
+  const after = await h.call('status', { job_id });
+  assert.deepEqual(after, before);
+  assert.equal(after.status, 'completed'); assert.equal(after.detail, 'cleanup_unverified');
+  await h.finish(sent.job_id, undefined, h.adapters.at(-1));
+});
+
 test('startup republishes a saved result only while it is unclaimed', async () => {
   const h = fixture();
   const lead = { session: 'recovery', agent: null };
@@ -745,7 +765,7 @@ test('identity, routing and history refusals tell the lead how to recover', asyn
   assert.ok(busy.hint.includes(first.job_id));
   assert.ok(busy.hint.includes(toolName('claude', 'wait')));
   const observer = fixture({ dir: h.dir });
-  assert.match((await observer.send({ thread: first.thread })).error, /inspect the previous job/i);
+  assert.match((await observer.send({ thread: first.thread })).error, /previous job may still be running.*Send again later/);
   await h.finish(first.job_id);
   const provider = h.controller.providers.claude, create = provider.create;
   provider.create = () => {

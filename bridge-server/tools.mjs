@@ -463,7 +463,7 @@ export async function dispatch(params, { controller: active, host = detectHost()
     const recovery = {
       CAPABILITY_UNAVAILABLE: [checked?.blockers?.[0]?.message ?? `Companion ${err.companion ?? 'provider'} is unavailable.`,
         checked?.nextSteps?.[0], readinessCheck(active.env)].filter(Boolean).join(' '),
-      previous_job_unverified: 'Inspect the previous job and verify cleanup before starting more work.',
+      previous_job_unverified: 'The previous job may still be running, or its processes could not be checked. Send again later: each send checks again. Or start a new thread and include the context it needs.',
       FOLLOWUP_UNSUPPORTED: 'Start a new thread and include the context it needs.',
       bridge_loss: 'Reconnect to the owning session and check status before retrying.',
       stale_generation: 'Check the latest job on this thread before retrying.',

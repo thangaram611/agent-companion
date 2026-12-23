@@ -9,7 +9,7 @@ import { Controller } from '../../bridge-server/controller/controller.mjs';
 import { delay } from '../../bridge-server/controller/clock.mjs';
 import { ProcessSupervisor } from '../../bridge-server/controller/process-supervisor.mjs';
 import { Records } from '../../bridge-server/controller/records.mjs';
-import { setupController as setup, fakeAdapter, deferred } from './helpers.mjs';
+import { setupController as setup, fakeAdapter, deferred, until } from './helpers.mjs';
 
 const calls = (adapter, method) => adapter.calls.filter(([name]) => name === method);
 
@@ -313,6 +313,88 @@ test('unverified cleanup never claims stopped or permits overlapping job', async
   await assert.rejects(h.send({ text: 'new' }), { code: 'previous_job_unverified' });
 });
 
+// A job that ended while its processes could not be listed. The next check reads `processTable`.
+async function endedUnverified(processTable) {
+  const root = { pid: 91001, pgid: 91001, birthTime: 'old' }, signals = [];
+  const options = { gone: false, createSupervisor: ({ record, clock }) => record
+    && new ProcessSupervisor({ record, clock, processTable: () => processTable(root), signal: (...args) => signals.push(args) }) };
+  const h = setup(options), { jobId } = await h.send();
+  assert.equal((await h.finish(jobId)).detail, 'cleanup_unverified');
+  h.records.writeJob({ ...h.records.readJob(jobId), processes: { ...root, processes: [root] } });
+  options.gone = true;
+  return { ...h, jobId, signals, bridge: () => new Controller({ ...h.controller, records: new Records({ dir: h.dir, log() {} }) }) };
+}
+
+test('a follow-up runs once the processes of an unverified job are gone, and joins a repeated send', async () => {
+  const h = await endedUnverified(async () => new Map());
+  const ended = readFileSync(h.records.path('results', h.jobId), 'utf8');
+  const [sent, repeated] = await Promise.all([h.send({ text: 'next' }), h.send({ text: 'next' })]);
+  assert.equal(sent.acknowledged, true);
+  assert.equal(repeated.jobId, sent.jobId);
+  assert.equal(calls(h.adapters[1], 'openHistory')[0][1].historyId, 'native-history');
+  assert.equal((await h.finish(sent.jobId, undefined, h.adapters[1])).outcome, 'completed');
+  assert.equal(h.controller.status({ jobId: h.jobId }).state, 'closed');
+  assert.equal(readFileSync(h.records.path('results', h.jobId), 'utf8'), ended);
+  assert.deepEqual(h.signals, []);
+});
+
+for (const [name, table, listings] of [
+  ['a survivor', async root => new Map([[root.pid, root]]), 1],
+  ['a listing that keeps failing', async () => { throw new Error('ps timed out after 1000 ms'); }, 5],
+]) test(`${name} keeps the refusal of a follow-up and signals nothing`, async () => {
+  let listed = 0;
+  const h = await endedUnverified(root => { listed++; return table(root); });
+  const before = disk(h.dir);
+  await assert.rejects(h.send({ text: 'next' }), { code: 'previous_job_unverified' });
+  assert.equal(listed, listings);
+  assert.deepEqual(h.signals, []);
+  assert.deepEqual(disk(h.dir), before);
+});
+
+test('two bridges that both find the processes gone start one follow-up', async () => {
+  const listing = deferred(), h = await endedUnverified(() => listing.promise);
+  const sends = [h.controller, h.bridge()].map((controller, n) =>
+    controller.send({ thread: 'child', companion: 'fake', cwd: h.dir, text: `next ${n}` }));
+  const settled = Promise.allSettled(sends);
+  listing.resolve(new Map());
+  const [first, second] = await settled;
+  assert.equal(first.value?.acknowledged, true);
+  assert.equal(second.reason?.code, 'previous_job_unverified');
+  assert.equal(h.records.listJobs().length, 2);
+  assert.equal(h.adapters.flatMap(adapter => calls(adapter, 'deliver')).length, 2);
+  assert.equal((await h.finish(first.value.jobId, undefined, h.adapters[1])).outcome, 'completed');
+});
+
+test('bridge loss while a follow-up checks the previous processes starts nothing', async () => {
+  const listing = deferred(), h = await endedUnverified(() => listing.promise);
+  const refused = assert.rejects(h.send({ text: 'next' }), { code: 'bridge_loss' });
+  await h.controller.bridgeLost();
+  listing.resolve(new Map());
+  await refused;
+  assert.equal(h.records.listJobs().length, 1);
+});
+
+test('a send leaves a job alone while a bridge still runs or finishes it', async () => {
+  let snapshots = 0; const ending = deferred(), checked = [];
+  const h = setup({ snapshot: async () => ++snapshots > 1 ? ending.promise : { available: false, reason: 'test_non_git' },
+    createSupervisor: ({ record, clock }) => record && (checked.push(record), new ProcessSupervisor({ record, clock, processTable: async () => new Map() })) });
+  const sent = await h.send(), root = { pid: 91001, pgid: 91001, birthTime: 'old' };
+  const owner = h.controller.live.get(sent.jobId);
+  owner.record.processes = { ...root, processes: [root] }; h.records.writeJob(owner.record);
+  const before = disk(h.dir);
+  assert.equal((await h.send()).jobId, sent.jobId);
+  assert.deepEqual(disk(h.dir), before);
+  // Its processes are gone, and this bridge has yet to save the result.
+  h.adapters[0].terminal.resolve({ outcome: 'completed', text: 'answer' });
+  await until(() => snapshots === 2, 'the end snapshot');
+  const other = new Controller({ ...h.controller, records: new Records({ dir: h.dir, log() {} }), snapshot: async () => null });
+  await assert.rejects(other.send({ thread: 'child', companion: 'fake', cwd: h.dir, text: 'next' }), { code: 'previous_job_unverified' });
+  ending.resolve({ available: false, reason: 'test_non_git' });
+  const result = await h.done(sent.jobId);
+  assert.equal(result.outcome, 'completed'); assert.equal(result.cause, 'native_complete');
+  assert.deepEqual(checked, []);
+});
+
 test('bridge loss serializes all live jobs and fences late provider writes', async () => {
   const launches = [];
   const h = setup({ launchWatcher: async (args) => { launches.push(args); return { pid: 123 }; } });
@@ -361,22 +443,46 @@ test('startup recovery asks again for a missed listing, five times at most, and 
   }
 });
 
-test('startup recovery adopts and signals nothing, whatever the listing shows', async () => {
-  const root = { pid: 91001, pgid: 91001, ppid: 1, birthTime: 'Wed Dec 23 10:00:05 2026' }, later = 'Wed Dec 23 10:00:06 2026';
-  const helper = { pid: 91002, pgid: 91001, ppid: 1, birthTime: later };
-  for (const [rows, state] of [[[helper], 'closed'], [[{ ...root, birthTime: later }, helper], 'closed'], [[root, helper], 'job_not_controlled']]) {
+test('recovery counts what a gone root left in its group, and signals and saves nothing for it', async () => {
+  const at = second => `Wed Dec 23 10:00:0${second} 2026`;
+  const root = { pid: 91001, pgid: 91001, birthTime: at(5) }, helper = { pid: 91002, pgid: 91001, birthTime: at(6) };
+  for (const [name, rows, state] of [
+    ['a helper born after the root', [helper], 'job_not_controlled'],
+    ['a helper born in the same second', [{ ...helper, birthTime: at(5) }], 'job_not_controlled'],
+    ['a process older than the root', [{ ...helper, birthTime: at(4) }], 'closed'],
+    ['a helper in another group', [{ ...helper, pgid: 91002 }], 'closed'],
+    ['another process under the root’s pid', [{ ...root, birthTime: at(6) }, helper], 'closed'],
+    ['the root itself', [root, helper], 'job_not_controlled'],
+  ]) {
     const h = setup();
     const job = h.records.begin({ thread: 'old', companion: 'fake', cwd: h.dir, text: 'work', jobId: 'old', now: h.clock.now() }, 0);
-    const processes = { pid: root.pid, pgid: root.pgid, birthTime: root.birthTime, processes: [{ pid: root.pid, pgid: root.pgid, birthTime: root.birthTime }] };
-    h.records.writeJob({ ...job, state: 'running', processes });
-    const signals = []; let supervisor;
-    const fresh = new Controller({ records: h.records, clock: h.clock, createSupervisor: (options) => supervisor = new ProcessSupervisor({ ...options,
-      processTable: async () => new Map(rows.map((row) => [row.pid, row])), signal: (...args) => signals.push(args) }) });
-    assert.equal((await fresh.recover({ thread: 'old' })).state, state);
-    assert.deepEqual(signals, []);
-    assert.deepEqual(supervisor.serialize(), processes);
-    assert.deepEqual(h.records.readJob('old').processes, processes);
+    h.records.writeJob({ ...job, state: 'running', processes: { ...root, processes: [root] } });
+    const signals = [], before = disk(h.dir); let table = rows;
+    const fresh = new Controller({ records: h.records, clock: h.clock, createSupervisor: (options) => new ProcessSupervisor({ ...options,
+      processTable: async () => new Map(table.map((row) => [row.pid, row])), signal: (...args) => signals.push(args) }) });
+    assert.equal((await fresh.recover({ thread: 'old' })).state, state, name);
+    if (state !== 'closed') assert.deepEqual(disk(h.dir), before, name);
+    table = [];
+    assert.equal((await fresh.recover({ thread: 'old' })).state, 'closed', `${name}, then nothing`);
+    assert.deepEqual(signals, [], name);
   }
+});
+
+test('a follow-up after a killed bridge waits for the helper it left, then publishes the lost job', async () => {
+  const root = { pid: 91001, pgid: 91001, birthTime: 'Wed Dec 23 10:00:05 2026' };
+  let table = [{ pid: 91002, pgid: 91001, birthTime: 'Wed Dec 23 10:00:06 2026' }];
+  const h = setup({ createSupervisor: ({ record, clock }) => record
+    && new ProcessSupervisor({ record, clock, processTable: async () => new Map(table.map((row) => [row.pid, row])) }) });
+  const job = h.records.begin({ thread: 'child', companion: 'fake', cwd: realpathSync(h.dir), text: 'work', jobId: 'lost', now: h.clock.now() }, 0);
+  h.records.writeJob({ ...job, state: 'running', processes: { ...root, processes: [root] }, progress: { partialText: 'saved partial' } });
+  const published = [];
+  h.controller.onResult = (job, result) => published.push([job.jobId, result.outcome, result.cause, result.text]);
+  await assert.rejects(h.send({ text: 'next' }), { code: 'previous_job_unverified' });
+  assert.deepEqual(published, []);
+  table = [];
+  const sent = await h.send({ text: 'next' });
+  assert.equal(sent.acknowledged, true);
+  assert.deepEqual(published, [['lost', 'stopped', 'bridge_loss', 'saved partial']]);
 });
 
 test('a native outcome is durable before close; final publication waits for exit evidence', async () => {

@@ -395,6 +395,7 @@ For a Codex job, request status with `diagnostics: true` for the last schema che
 | `MODEL_NOT_ALLOWED` / `EFFORT_NOT_ALLOWED` | Use an offered id or level, or omit the choice to inherit. `CAPABILITY_UNAVAILABLE` can mean the companion could not confirm the selection. |
 | `AUTH_REQUIRED` | Follow the companion's sign-in instructions, then send again. |
 | `THREAD_NOT_YOURS` | Follow up from the lead that owns the thread, or start a new thread here. |
+| `previous_job_unverified` | The previous job may still be running, or its processes could not be checked. Send again later, or start a new thread with the context. |
 | `history_create_failed` | The companion could not create a new session. Read its explanation and check account access. |
 | `history_unavailable` | The companion could not open saved history. Check the native history before deciding to start over. |
 | `delivery_unknown` | Check the native history before sending again. The bridge never retries an ambiguous delivery automatically. |

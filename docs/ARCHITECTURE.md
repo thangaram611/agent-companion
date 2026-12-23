@@ -548,12 +548,20 @@ named the root, the second before the spawn stands in for its birth. Adopted
 processes are signalled by pid, not by group, and verified like any recorded
 process. The cleanup watcher does the same from the saved record when the root it
 names is missing from the listing, and adds what it finds to that record.
-Recovery adopts and signals nothing; it checks the recorded processes only.
-Neither verifies the tree of a root that was never named.
-Recovery at bridge start asks up to five times when the listing fails, and does
-not ask again when it shows a survivor.
-A previous job still running elsewhere or never verified gone refuses the next send
-with `previous_job_unverified`. Closure attempts native interrupt
+Recovery applies the same rule to a saved record, but signals nothing and saves
+nothing about a survivor: a living helper in the group means the tree is not gone.
+Neither the watcher nor recovery verifies the tree of a root that was never named: a pid
+without a birth time cannot be told from a later process with the same number.
+Recovery runs at bridge start and before a follow-up whose previous job is not verified
+gone. It asks up to five times when the listing fails, which adds at most about 5 s to
+that send, and does not ask again when it shows a survivor. A send skips it for a job
+that is stopping without a saved result. Its tree can be gone while another bridge
+still reads its transcript, and recovery would take the answer from that bridge.
+Bridge start does not make that exception.
+A previous job still running elsewhere or still not verified gone refuses the send
+with `previous_job_unverified`. Recovery keeps a saved result as it was, so its detail
+stays `cleanup_unverified`; without one it writes and publishes a `bridge_loss` result.
+Closure attempts native interrupt
 and protocol close with bounded waits, then SIGTERM to the group and recorded
 pids, SIGKILL to survivors after 2 s, and absence verification by pid plus birth
 identity. The cleanup target is at most 5 s on an awake machine after the close

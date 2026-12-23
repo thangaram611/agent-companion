@@ -113,9 +113,9 @@ export class ProcessSupervisor {
   // group the root led. A group keeps its number until its last member is gone,
   // so the members are ours unless one is older than the root, or a new process
   // already has the root's pid: then the group died and the number was reused.
-  // The cleanup watcher did not see the exit, but a named root missing from its listing
-  // has exited. Recovery adopts nothing: it never calls terminate().
-  _orphaned(table) { return (this.exited || (this.terminating && this.record.birthTime)) && !table.has(this.record.pid); }
+  // The cleanup watcher and recovery did not see the exit, but a named root missing
+  // from their listing has exited.
+  _orphaned(table) { return (this.exited || this.record.birthTime) && !table.has(this.record.pid); }
   async _list() {
     const table = await this.processTable();
     if (this._orphaned(table)) {

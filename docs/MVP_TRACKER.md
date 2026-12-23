@@ -131,8 +131,14 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   execute that handoff. Startup never adopts a live/unverified tree.
 - On a very busy machine a job still fails at its start if five process listings
   in a row exceed 1 s each (2026-12-23). Five in a row at one step of a close
-  keep the job's outcome but report `cleanup_unverified`, and the thread refuses
-  the next send. How long such a stall can last is not measured.
+  keep the job's outcome but report `cleanup_unverified`. The next send checks the
+  processes again and is refused only while one is alive or the listing still fails
+  (2026-12-24). How long such a stall can last is not measured.
+- Two kinds of thread refuse every follow-up, even after a bridge restart, because no
+  check can prove their last job gone: one whose companion was never named in a listing
+  (ten missed in a row, or a bridge killed right after the spawn), and one whose bridge
+  was killed before the spawn. Start a new thread.
+- A bridge killed while it was closing a job leaves that job to the next bridge start.
 - Each start step (runtime, session, first delivery) may take 60 s since 2026-12-23;
   before, three healthy Codex jobs in a row failed at 10 s at load 90 to 106. The
   slowest healthy step under such load is not measured, only a whole run of 21 s.
@@ -142,8 +148,9 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   a start in such a stall still fails.
 - If a companion exits by itself, a helper that it started since the last process
   listing and that left its process group is missed, and cleanup reports the tree
-  gone (2026-12-23). After a bridge SIGKILL no watcher runs, and recovery at the next
-  start misses such a helper inside the group too: it checks recorded processes only.
+  gone (2026-12-23). After a bridge SIGKILL no watcher runs. Recovery then finds a
+  helper left inside the group but does not stop it, so the thread refuses a follow-up
+  until that helper exits (2026-12-24).
 - Catalog readiness reflects the last check unless a missing binary now resolves.
   The catalog then reports “not checked”. Models requiring a session to
   enumerate are reported as such; reading the catalog starts no session.
