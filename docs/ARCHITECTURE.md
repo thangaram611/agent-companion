@@ -677,6 +677,13 @@ that failed stays a failed tool call, and a patch that failed partway also lists
 changed. A background command stays open until a read, a stop or Copilot's notice says how
 it ended. A subagent's records share the file, marked by `agentId`: its commands, edits and
 errors belong to the job, but its text is not the answer and its error does not end the job.
+
+A Claude or Grok edit that failed is also a failed tool call with its reason, not an edit:
+the text was not found, the folder was read-only, or a rule, a hook or a missing approval
+refused it (2026-12-24, scripted model). A Claude edit that a `PostToolUse` hook objects to
+did happen and stays an edit. No failed edit has been recorded on Codex, OpenCode or
+Antigravity, so their readers still list one as an edit.
+
 Grok selects the job's time window from
 `$GROK_HOME/agent-host/sessions/<sessionId>/session.sqlite` (`GROK_HOME`
 defaults to `~/.grok`). This includes parent wake answers. Grok's synthetic

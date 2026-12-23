@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { USAGE_COUNTERS } from '../lib/usage.mjs';
 import { sweep } from './copilot-follow-up.mjs';
 import { saveConversation, saveSubagents } from './antigravity-store.mjs';
+import { failedEdits, work } from './failed-edits.mjs';
 
 // Captured 2026-11-15: codex/claude runtime homes; Copilot/OpenCode turn-3
 // snapshots. Antigravity uses synthetic agy 1.5.13 steps. JSONL strings
@@ -418,6 +419,20 @@ test('Copilot: every record of an ordinary job is known, a follow-up included, a
   const next = readTranscript(loc);
   assert.equal(next.format.recognized, false);
   assert.deepEqual(next.items.filter(i => i.kind === 'unrecognized').map(i => i.nativeType), ['session.future_event']);
+});
+for (const companion of ['claude', 'grok']) test(`${companion}: an edit that failed is a failed tool call with its reason, not an edit`, async t => {
+  const { items, format } = (await api()).readTranscript(failedEdits(companion, temp(t)).transcript);
+  assert.equal(format.recognized, true, format.detail);
+  const base = work[companion], [replace, path] = companion === 'grok' ? ['StrReplace', 'path'] : ['Edit', 'file_path'];
+  assert.deepEqual(items.filter(i => i.kind === 'edit').map(i => [i.name, i.status, i.paths]), [
+    [replace, 'completed', [{ path: base + 'note.txt', change: 'update' }]], ['Write', 'completed', [{ path: base + 'new.txt', change: 'add' }]]]);
+  const failed = items.filter(i => i.kind === 'tool');
+  const reasons = { claude: [/String to replace not found/, /EACCES: permission denied/, /denied by your permission settings/],
+    grok: [/string to replace was not found/, /Write permission denied/, /Denied by permission policy/, /File not found/] }[companion];
+  assert.deepEqual(failed.map(i => [i.name, i.status, i.input[path].replace(base, ''), 'paths' in i]), [
+    [replace, 'failed', 'note.txt', false], ['Write', 'failed', 'locked/x.txt', false], ['Write', 'failed', 'secret.txt', false],
+    ...(companion === 'grok' ? [['Delete', 'failed', 'absent.txt', false]] : [])]);
+  for (const [i, reason] of reasons.entries()) assert.match(failed[i].output, reason);
 });
 test('unsettled abort and unseen subtypes remain visible instead of being guessed', async t => {
   const { readTranscript } = await api();
