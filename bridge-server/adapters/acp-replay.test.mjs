@@ -11,7 +11,7 @@ import { FAKE_ACP_AGENT, fakeAcpAgentBin } from '../../test/fake-acp-agent.mjs';
 import { isolatedEnv } from '../../probes/free-backends/run.mjs';
 import { scriptedProvider } from '../../probes/upgrade-check/provider.mjs';
 import { createScrubber } from '../../probes/acp-record/scrub.mjs';
-import { exerciseScenario, recordAcp, SCENARIOS } from '../../probes/acp-record/record.mjs';
+import { COPILOT_SCENARIOS, exerciseScenario, recordAcp, SCENARIOS } from '../../probes/acp-record/record.mjs';
 import { ProcessSupervisor, pidAlive } from '../controller/process-supervisor.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
 import { AcpAdapter } from './acp.mjs';
@@ -60,7 +60,7 @@ function grokBatch(scenario) {
     task('task_completed', { task_snapshot: { task_id } }), ...wake('task-completed-' + task_id, 'y')];
 }
 
-function recording(t, selected = SCENARIOS, extraEnv = {}, options = {}) {
+function recording(t, selected = COPILOT_SCENARIOS, extraEnv = {}, options = {}) {
   const dir = scratch(), outputDir = join(dir, 'fixtures'), binary = join(dir, 'fake.mjs');
   // Reuse the existing Copilot usage injector; never invent a second fake.
   writeFileSync(binary, `#!${process.execPath}\nprocess.env.ACP_FIXTURE_ROWS = ${JSON.stringify(join(dir, 'rows.jsonl'))};\n`
@@ -86,6 +86,7 @@ function recording(t, selected = SCENARIOS, extraEnv = {}, options = {}) {
         ...(grok && !SCENARIOS.includes(scenario) ? { ACP_FAKE_BATCHES: JSON.stringify([grokBatch(scenario)]) } : {}),
         ...(scenario === 'turn-command' ? { ACP_FAKE_TEXT: 'fixture-ok\nΩ' } : {}),
         ...(scenario === 'cancel' ? { ACP_FAKE_TURN_MS: '30000' } : {}),
+        ...(scenario === 'steer' ? { ACP_FAKE_STEERING: '1', ACP_FAKE_TURN_MS: '500', ACP_FAKE_TEXT: 'fixture-ok' } : {}),
         ...(scenario === 'signed-out' ? { ACP_FAKE_AUTH_REQUIRED: '1' } : {}), ...extraEnv }, stderr);
     },
   });
@@ -186,16 +187,16 @@ test('normalizing an opaque id cannot hide a credential', () => {
   assert.throws(() => createScrubber()({ dir: 'agent', frame: { result: { sessionId: 'ghp_example' } } }), /Refusing ACP capture/);
 });
 
-test('recorder and replay round-trip all four scenarios through the real Copilot adapter', { timeout: 30_000 }, async t => {
+test('recorder and replay round-trip all five scenarios through the real Copilot adapter', { timeout: 30_000 }, async t => {
   const h = recording(t);
   const recorded = await h.run();
-  assert.equal(recorded.length, 4);
+  assert.equal(recorded.length, 5);
   for (const [index, entry] of recorded.entries()) {
     const [header, ...rows] = lines(entry.path);
     assert.equal(header.fixture, 'acp-replay'); assert.equal(header.companion, 'copilot');
     assert.equal(header.version, 'fake-acp-agent 1.0.0');
     assert.ok(Number.isFinite(Date.parse(header.recordedAt)));
-    assert.equal(header.scenario, SCENARIOS[index]);
+    assert.equal(header.scenario, COPILOT_SCENARIOS[index]);
     assert.equal(header.model, header.scenario === 'signed-out' ? null : 'gpt-oss:20b');
     assert.ok(rows.every(row => ['client', 'agent'].includes(row.dir) && row.frame.jsonrpc === '2.0'));
     const session = rows.find(row => row.dir === 'client' && row.frame.method === 'session/new');
@@ -223,9 +224,9 @@ test('recorder and replay round-trip all four scenarios through the real Copilot
     } else assert.equal(env.COPILOT_PROVIDER_BASE_URL, 'http://127.0.0.1:11434/v1');
     assert.equal(existsSync(env.HOME), false, 'disposable home cleaned up');
   }
-  assert.deepEqual(readdirSync(h.outputDir).sort(), SCENARIOS.map(s => `${s}.jsonl`).sort());
+  assert.deepEqual(readdirSync(h.outputDir).sort(), COPILOT_SCENARIOS.map(s => `${s}.jsonl`).sort());
   const again = await h.run();
-  assert.equal(again.length, 4, 're-recording overwrites each fixture');
+  assert.equal(again.length, 5, 're-recording overwrites each fixture');
 });
 
 test('replay handles permission and unsupported agent requests with their own id space', { timeout: 15_000 }, async t => {
@@ -269,6 +270,7 @@ test('notification mismatch rejects the pending prompt instead of hanging after 
 for (const [label, env, scenario] of [
   ['secret', { ACP_FAKE_TEXT: 'github_pat_example' }, 'effort'],
   ['wrong command output', { ACP_FAKE_TEXT: 'did something else' }, 'turn-command'],
+  ['steer after the turn', { ACP_FAKE_TURN_MS: '0' }, 'steer'],
   ['unconfirmed effort', { ACP_FAKE_IGNORE_EFFORT: '1' }, 'effort'],
   ['signed-in home', { ACP_FAKE_AUTH_REQUIRED: '0' }, 'signed-out'],
 ]) test(`failed recording saves nothing and preserves previous fixtures: ${label}`, { timeout: 15_000 }, async t => {
@@ -330,7 +332,7 @@ for (const text of ['not JSON', JSON.stringify({ result: { text: 'sk-test' } })]
 
 // A human creates these with the recorder after upgrading Copilot. No invented
 // Copilot recording is committed to fill the gap; absence is an explicit skip.
-for (const scenario of SCENARIOS) {
+for (const scenario of COPILOT_SCENARIOS) {
   const path = fileURLToPath(new URL(`../../test/fixtures/acp/copilot/${scenario}.jsonl`, import.meta.url));
   test(`recorded Copilot wire: ${scenario}`, { timeout: 15_000, skip: existsSync(path) ? false : 'Human Copilot recording not present' }, async t => {
     const [header, ...rows] = lines(path);
@@ -341,6 +343,11 @@ for (const scenario of SCENARIOS) {
       assert.equal(observed.result.outcome, scenario === 'cancel' ? 'interrupted' : 'completed');
       if (scenario === 'turn-command') assert.match(observed.result.text, /fixture-ok/);
       if (scenario === 'effort') assert.equal(observed.history.effectiveEffort, 'low');
+      if (scenario === 'steer') {
+        assert.deepEqual(observed.steered, { accepted: true, confirmed: false, nativeTurnId: null });
+        assert.match(observed.result.text, /fixture-ok[^]*PINEAPPLE/);
+        assert.equal(rows.filter(row => row.dir === 'client' && row.frame.method === 'session/prompt').length, 1);
+      }
       const prompt = rows.find(row => row.dir === 'client' && row.frame.method === 'session/prompt').frame;
       const nativeResult = rows.find(row => row.dir === 'agent' && !row.frame.method && row.frame.id === prompt.id)?.frame.result;
       const nativeUsage = nativeResult?.usage;

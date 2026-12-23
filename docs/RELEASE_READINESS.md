@@ -235,8 +235,9 @@ Manual smoke gates before a public tag (real delegations spend model tokens):
    reuse in a new process, default steer, cancel, a background command's file
    and final reply, model selection and bridge-loss cleanup. The probe logs
    whether the model waited in the prompt or the bridge kept the turn open.
-   For Copilot, qualify first-send usage on the installed CLI and verify cold
-   follow-up by recalling a value from the first job.
+   For Copilot, qualify first-send usage on the installed CLI, verify cold
+   follow-up by recalling a value from the first job, and steer a job during a
+   command: one answer to both messages.
 10. OpenCode 2.x: verify new pid plus same native history on follow-up, canonical
     cwd/worktree and symlink cases, model changes and inherited/resolved model,
     transcript boundaries, cancellation and no surviving descendants. Two

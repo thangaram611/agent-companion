@@ -28,7 +28,12 @@
 //                              `standard` (the unstable `usage` field) or `none`
 //   ACP_FAKE_TEXT              the reply text (`ready`)
 //   ACP_FAKE_TURN_MS           how long the turn runs before answering (0); a
-//                              prompt containing `sleep:<ms>` overrides it
+//                              prompt containing `sleep:<ms>` overrides it and
+//                              `_fixture/next` ends it early
+//   ACP_FAKE_STEERING          '1' → advertises Copilot's `_session/steering`, which
+//                              answers `injected` while a turn runs and adds
+//                              the text to its answer, else `promptRequired`; `silent` →
+//                              advertises it and never answers
 //   ACP_FAKE_TRACE             a file every inbound frame and every answered
 //                              permission is appended to, as JSON lines
 //   ACP_FAKE_REPLAY            path to an acp-replay JSONL capture; replaces the
@@ -197,6 +202,7 @@ function handle(msg) {
         protocolVersion: PROTOCOL_VERSION,
         agentInfo: { name: 'fake-acp-agent', title: 'Fake ACP agent', version: '1.0.0' },
         agentCapabilities: { loadSession: LOAD_SESSION, promptCapabilities: { image: false, audio: false, embeddedContext: false } },
+        ...(env.ACP_FAKE_STEERING && { _meta: { steering: { supported: true } } }),
         authMethods: AUTH_REQUIRED ? [{ id: 'copilot-login', name: 'Log in with Copilot CLI',
           description: 'Run \`copilot login\` in the terminal',
           _meta: { 'terminal-auth': { command: '/fixture/bin/copilot', args: ['login'], label: 'Copilot Login' } } }] : [],
@@ -232,6 +238,14 @@ function handle(msg) {
       nextBatch();
       reply({});
       return;
+    case '_session/steering': {
+      if (!env.ACP_FAKE_STEERING) { fail(-32601, '"Method not found": ' + msg.method); return; }
+      if (env.ACP_FAKE_STEERING === 'silent') return;
+      const turn = running.get(p.sessionId);
+      turn?.steered.push(p.prompt[0].text);
+      reply({ outcome: turn ? 'injected' : 'promptRequired' });
+      return;
+    }
     case '_agent_companion/received':
       if (env.ACP_FAKE_RECEIPT === 'disconnect') process.exit(9);
       if (env.ACP_FAKE_RECEIPT === 'silent') return;
@@ -313,7 +327,9 @@ async function runPrompt(msg) {
   const promptText = (p.prompt || []).map((b) => (typeof b?.text === 'string' ? b.text : '')).join('');
   let cancelled = false;
   let wake = null;
-  running.set(sessionId, { cancel: () => { cancelled = true; if (wake) wake(); } });
+  const steered = [];
+  running.set(sessionId, { steered, cancel: () => { cancelled = true; if (wake) wake(); } });
+  nextBatch = () => wake?.();
   const waitMs = async (ms) => {
     if (ms <= 0) return;
     await new Promise((r) => { wake = r; setTimeout(r, ms); });
@@ -381,6 +397,11 @@ async function runPrompt(msg) {
 
   const reply = promptText.startsWith('CONTINUATION') ? 'continued' : (env.ACP_FAKE_TEXT || 'ready');
   out(update(sessionId, { sessionUpdate: 'agent_message_chunk', content: text(reply) }));
+  // As Copilot does, another model call answers a steer: a usage update, then its text.
+  for (const extra of steered) {
+    out(update(sessionId, { sessionUpdate: 'usage_update', used: 10, size: 1000 }));
+    out(update(sessionId, { sessionUpdate: 'agent_message_chunk', content: text(extra) }));
+  }
   const result = { stopReason: 'end_turn' };
   const usageMode = env.ACP_FAKE_USAGE || (agy ? 'agy' : 'quota');
   if (grok) {

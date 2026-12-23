@@ -17,7 +17,7 @@ run in parallel in throwaway homes. Each row shows the tool, pinned version,
 installed version, verdict and elapsed milliseconds. A version bump alone passes.
 A probe without a verdict after 30 seconds fails.
 Antigravity is partial because signed-out ACP exposes only initialization.
-Copilot opens a session using offline BYOK. Grok opens one with a custom loopback model in a disposable config. Its pin records the launch arguments, capabilities, auth methods and session options. Model ids depend on the config. OpenCode starts a private
+Copilot opens a session using offline BYOK, and its pin includes the steering capability that steer depends on. Grok opens one with a custom loopback model in a disposable config. Its pin records the launch arguments, capabilities, auth methods and session options. Model ids depend on the config. OpenCode starts a private
 server on an ephemeral port and reads its fresh database; its operations and
 events are filed under `used` (what the adapter reads) or `other`. Claude runs the
 adapter argv against a loopback Messages stub. Codex generates its schema.
@@ -92,10 +92,13 @@ parent wake. `monitor` captures two wakes, one on a matching output line and one
 on command exit. All three require more input tokens than the prompt spent and a separate paragraph per wake.
 
 `acp-record/record.mjs` drives the bridge's real `AcpAdapter` and process
-supervisor through four fresh Copilot sessions: `turn-command` (`echo fixture-ok` with
+supervisor through five fresh Copilot sessions: `turn-command` (`echo fixture-ok` with
 tool/output evidence), `effort` (set and confirm `thought_level: low`), `cancel`
-(interrupt once the model streams; require `cancelled`), and `signed-out`
-(no BYOK environment; require `session/new` -32000 and adapter `AUTH_REQUIRED`).
+(interrupt once the model streams; require `cancelled`), `signed-out`
+(no BYOK environment; require `session/new` -32000 and adapter `AUTH_REQUIRED`), and
+`steer` (steer while `sleep 5; echo fixture-ok` runs; require `injected`, one prompt
+and one answer to both messages). The local model can skip the command or the
+second word; the recorder then saves nothing, so run that scenario again.
 It is hand-run, outside `node --test`. Each fixture's first line names the
 Copilot version and the time it was recorded; the model is local `gpt-oss:20b`. Each selects the
 requested model after `session/new` and confirms `currentValue` before
@@ -121,7 +124,7 @@ the repository root:
 node probes/acp-record/record.mjs copilot
 ```
 
-That command records all four scenarios. Optional positional scenario names
+That command records all five scenarios. Optional positional scenario names
 select a subset. `COPILOT_BIN` may point to a particular CLI executable. The
 recorder reuses `free-backends/run.mjs`'s `checkOllama` and `companionEnv`: local
 Ollama at `http://127.0.0.1:11434`, model `gpt-oss:20b`, and **$0 provider cost**.

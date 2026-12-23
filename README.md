@@ -135,7 +135,7 @@ If you asked for tests, check the commands and exit codes. Ask the lead to cance
 | Companion | Per-job runtime | Follow-up by cold resume | In-flight messages (default first) | Model selection | History |
 | --- | --- | --- | --- | --- | --- |
 | OpenCode 2.x | Private authenticated `opencode serve` | Saved session | Steer, queue, interrupt | `provider/model`, optional variant | Vendor-persisted session |
-| GitHub Copilot CLI | `copilot --acp` | `session/load` with history replay | Queue, interrupt | Inherit or select an advertised session model | Native session under `$COPILOT_HOME` |
+| GitHub Copilot CLI | `copilot --acp` | `session/load` with history replay | Queue, steer (1.0.125 or later), interrupt | Inherit or select an advertised session model | Native session under `$COPILOT_HOME` |
 | Codex CLI | `codex app-server` | `thread/resume` | Steer, queue, interrupt | Inherit or explicit override | Native thread and rollouts |
 | Google Antigravity | `agy acp` over stdio | `session/load` with history replay | Steer, queue, interrupt | Session model and thought level after new/load | Native SQLite history |
 | Grok Build | `grok agent --always-approve stdio` (ACP) | `session/load` replays history | Queue, interrupt | Session model and thought level after new/load | Native `session.sqlite` |
@@ -151,8 +151,12 @@ Inherit the session model or pick one it offers. Effort must match that model's
 thought levels. Measured on 1.0.114 with local Ollama on
 2026-11-23, a fresh process replayed the saved session and recalled a code word.
 The bridge reapplies the model override after load. Empty replay fails the job
-with `history_unavailable`. Queue is the default. Steer is unavailable because a
-second prompt cancels the running turn. Interrupt cancels, then sends the new text.
+with `history_unavailable`. Queue is the default. Interrupt cancels, then sends the new text.
+Steer needs a Copilot that offers it, dated 1.0.125 in its changelog. On an older version
+steer returns `intervention_unavailable`. Measured on 1.0.129 on 2026-12-23, a steered message
+joined the running turn, which gave one answer. A running foreground command moved to the
+background so the model read the message at once. If the turn has just ended, the message
+runs as the next prompt.
 A companion job runs without your installed Copilot plugins, so their tools, hooks and
 MCP servers are absent in it. With experimental mode on, an extension of your own in
 `$COPILOT_HOME/extensions/` loads in the job (measured on 1.0.129). On 1.0.119 it stopped the

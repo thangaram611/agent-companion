@@ -317,6 +317,49 @@ test('interrupt takes priority over held queues without dropping or reversing th
   assert.ok(result.interventions.every(i => i.state === 'answered'));
 });
 
+test('a steer the ended turn did not take runs after an interrupt and before the queue', async t => {
+  const h = setup(t), { jobId } = await h.send(), answer = deferred();
+  h.adapter.steer = () => answer.promise;
+  await h.input(jobId, 'queue', { text: 'queued' });
+  const steers = ['first steer', 'second steer'].map(text => h.input(jobId, 'steer', { text }));
+  const urgent = h.input(jobId, 'interrupt', { text: 'urgent' });
+  await h.finish('completed', 'first answer');
+  assert.equal(h.calls.filter(c => c[0] === 'deliver').length, 1, 'the job waits for the steer answer');
+  answer.resolve({ nextPrompt: true });
+  for (const steer of steers) assert.equal((await steer).nextPrompt, true);
+  await urgent; await h.clock.flush();
+  for (let i = 0; i < 4; i++) await h.finish();
+  const result = await h.result(jobId);
+  assert.deepEqual(h.calls.filter(c => c[0] === 'deliver').map(c => c[1]), ['original task', 'urgent', 'first steer', 'second steer', 'queued']);
+  assert.ok(result.interventions.every(i => i.state === 'answered'));
+  assert.deepEqual(result.turns[0].messages, [jobId]);
+});
+
+test('a steer the ended turn did not take is refused once the job stops', async t => {
+  const h = setup(t), { jobId } = await h.send(), answer = deferred();
+  h.adapter.steer = () => answer.promise;
+  const steering = h.input(jobId, 'steer');
+  await h.clock.flush(); // The adapter has the steer before the job stops.
+  await h.controller.cancel({ thread: 'child', jobId });
+  answer.resolve({ nextPrompt: true });
+  assert.deepEqual(await steering, { ok: false, status: 'intervention_unavailable', reason: 'state' });
+  assert.equal((await h.result(jobId)).interventions[0].state, 'not_delivered');
+  assert.equal(h.calls.filter(c => c[0] === 'deliver').length, 1);
+});
+
+test('a mode the started session lacks is refused and saved as unavailable', async t => {
+  const h = setup(t), start = h.adapter.start.bind(h.adapter);
+  h.adapter.start = args => {
+    h.adapter.capabilities.interventions = { default: 'queue', steer: false, queue: 'bridge', interrupt: true };
+    return start(args);
+  };
+  const { jobId } = await h.send();
+  assert.deepEqual(h.controller.status({ jobId }).interventions, { default: 'queue', steer: false, queue: true, interrupt: true });
+  assert.equal(h.records.readJob(jobId).interventionModes.steer, false);
+  assert.deepEqual(await h.input(jobId, 'steer'), { ok: false, status: 'intervention_unavailable', reason: 'capability' });
+  await h.controller.cancel({ thread: 'child', jobId });
+});
+
 test('a rejected steer never joins the answer and accepted input is persisted as not_delivered', async t => {
   const h = setup(t), { jobId } = await h.send();
   h.adapter.steer = async () => { throw new Error('native steer refused'); };

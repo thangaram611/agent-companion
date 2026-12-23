@@ -9,12 +9,14 @@ import { configureGrokFixture, scriptedProvider } from '../upgrade-check/provide
 import { createScrubber } from './scrub.mjs';
 
 export const SCENARIOS = ['turn-command', 'effort', 'cancel', 'signed-out'];
+export const COPILOT_SCENARIOS = [...SCENARIOS, 'steer'];
 export const GROK_SCENARIOS = [...SCENARIOS, 'background', 'subagent', 'monitor'];
 const prompts = {
   background: 'Start the background shell fixture and report when it finishes.',
   subagent: 'Start a background subagent and report when it finishes.',
   monitor: 'Monitor the shell fixture and report the match and the exit.',
   'turn-command': 'Run the shell command `echo fixture-ok` and reply with its output.',
+  steer: 'Run the shell command `sleep 5; echo fixture-ok` once and reply with its output.',
   effort: 'Reply with just the word ready.',
   cancel: 'Write a detailed, numbered explanation of every integer from 1 to 10000. Do not summarize or stop early.',
 };
@@ -35,27 +37,29 @@ export async function exerciseScenario(adapter, { scenario, cwd, env, supervisor
   }
   requireThat(scenario !== 'signed-out', 'signed-out: session/new unexpectedly succeeded');
   if (effort) requireThat(history.effectiveEffort === effort, 'effort: low was not confirmed');
-  let cancellation;
-  if (scenario === 'cancel') {
+  let acted;
+  const act = { cancel: () => adapter.interrupt(),
+    steer: () => adapter.steer({ text: 'Also put the word PINEAPPLE in your final reply.' }) }[scenario];
+  if (act) {
     const notify = adapter.connection._onNotification.bind(adapter.connection);
     adapter.connection._onNotification = frame => {
       notify(frame);
       // Mid-turn: once the model streams. Copilot 1.0.113 stops at once, so a
       // cancel on its first update (session_info_update) lands before any tokens.
-      if (!cancellation && frame.method === 'session/update' && frame.params?.sessionId === history.historyId
-        && (adapter.descriptor.id === 'grok' ? frame.params.update?.sessionUpdate === 'tool_call'
+      if (!acted && frame.method === 'session/update' && frame.params?.sessionId === history.historyId
+        && (adapter.descriptor.id === 'grok' || scenario === 'steer' ? frame.params.update?.sessionUpdate === 'tool_call'
           : ['agent_thought_chunk', 'agent_message_chunk'].includes(frame.params?.update?.sessionUpdate))) {
-        cancellation = adapter.interrupt();
-        cancellation.catch(() => {});
+        acted = act();
+        acted.catch(() => {});
       }
     };
   }
   await adapter.deliver({ text: prompts[scenario] });
   const result = await adapter.observe({ onProgress() {} });
-  await cancellation;
+  const steered = await acted;
   requireThat(result.outcome === (scenario === 'cancel' ? 'interrupted' : 'completed'), `${scenario}: unexpected adapter outcome ${result.outcome}`);
   if (scenario === 'effort') requireThat(result.text.trim(), 'effort: missing reply text');
-  return { history, result };
+  return { history, result, steered };
 }
 
 function validateCapture(scenario, rows, observed) {
@@ -106,6 +110,10 @@ function validateCapture(scenario, rows, observed) {
       && observed.result.text === 'interim-answer' + '\n\nfixture-done'.repeat(count),
       `${scenario}: missing parent wake completion, wake usage or extended answer`);
   }
+  if (scenario === 'steer') {
+    requireThat(answer(client('_session/steering')[0])?.result?.outcome === 'injected' && observed.steered.accepted
+      && /fixture-ok[^]*PINEAPPLE/.test(observed.result.text), 'steer: expected injected and one answer to both messages');
+  }
   if (scenario === 'turn-command') {
     const updates = rows.filter(row => row.dir === 'agent' && row.frame.method === 'session/update').map(row => row.frame.params?.update);
     const command = updates.find(update => update?.sessionUpdate === 'tool_call' && (update.kind === 'execute' || update.title === 'run_terminal_command')
@@ -144,11 +152,11 @@ function scrubPaths(pairs) {
   });
 }
 
-export async function recordAcp({ companion = 'copilot', selected = companion === 'grok' ? GROK_SCENARIOS : SCENARIOS,
+export async function recordAcp({ companion = 'copilot', selected = companion === 'grok' ? GROK_SCENARIOS : COPILOT_SCENARIOS,
   outputDir = fileURLToPath(new URL(`../../test/fixtures/acp/${companion}`, import.meta.url)), source = process.env,
   timeoutMs = 180_000, signal, report = console.log } = {}, { check, createSupervisor } = {}) {
   requireThat(['copilot', 'grok'].includes(companion), 'Expected copilot or grok');
-  const grok = companion === 'grok', scenarios = grok ? GROK_SCENARIOS : SCENARIOS;
+  const grok = companion === 'grok', scenarios = grok ? GROK_SCENARIOS : COPILOT_SCENARIOS;
   requireThat(selected.length && selected.every(scenario => scenarios.includes(scenario)), `Scenarios: ${scenarios.join(', ')}`);
   const operator = userInfo();
   const forbidden = [...new Set([operator.username, operator.homedir, source.HOME].filter(Boolean))];

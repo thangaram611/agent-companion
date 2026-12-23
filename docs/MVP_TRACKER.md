@@ -99,7 +99,20 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
 
 - Copilot loads saved history on follow-up and fails with `history_unavailable`
   if the session replays nothing. Its bridge queue is the default. It supports
-  interrupt and refuses steer because a second prompt cancels the running turn.
+  interrupt, and steer on a version that advertises `_session/steering` (built
+  2026-12-23 on 1.0.129; Copilot's changelog dates it to 1.0.125). Older versions
+  refuse steer, because a second prompt cancels the running turn. GitHub-hosted
+  models are unverified. Three measured limits:
+  - Copilot can hold the answer to a steer while it starts: 14.9 s behind a slow MCP
+    server. The bridge gives up at 10 s and reports the delivery as unknown, though
+    Copilot then reads the message.
+  - A steer cut off by a cancel or interrupt is recorded `not_delivered`. Copilot can
+    keep it in the session, and the next prompt's model call then carries it. The
+    state means the same for every companion; the planned fix is the separate state
+    in [Live view plan](LIVE_VIEW_PLAN.md), "Open after the run".
+  - A steer moves a running command to the background. An interrupt right after it can
+    leave that command running, and the next turn waits for it and reports it too.
+
   Claude Code, Codex, OpenCode and Antigravity default to steer and support queue
   and interrupt.
 - A Copilot companion job runs without the person's installed Copilot plugins
@@ -383,12 +396,6 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
   leaves without joining. Exiting the process there instead took 0.5 s. Dropping
   the variable needs that change, would load the person's installed plugins into
   each job, and would stop jobs on 1.0.118 and 1.0.119. Decide before dropping it.
-- Copilot steering (measured 2026-12-23 on 1.0.129): `_session/steering` with
-  `sessionId` and `prompt` joins the running turn, during a command, a model call or
-  a slow start. The first prompt still gives the one answer. A foreground command
-  moves to the background so the model reads the message at once. With no turn
-  running it answers `promptRequired` and does nothing. Copilot's changelog dates it
-  to 1.0.125. A second `session/prompt` still cancels. The adapter does not use it yet.
 - OpenCode automations (measured 2026-12-23 on 2.5.1): a job's `opencode serve` runs
   the owner's saved automations, from any folder, when no other OpenCode server was
   running at its start, and keeps them until the job ends. One server per database

@@ -6,7 +6,7 @@ export const canonical = value => JSON.stringify(value, (_, v) => v && typeof v 
 
 export function acpSurface(init, session, updates) {
   const surface = { protocolVersion: init.protocolVersion, agentCapabilities: init.agentCapabilities,
-    authMethods: sorted(init.authMethods.map(m => m.id)) };
+    authMethods: sorted(init.authMethods.map(m => m.id)), ...(init._meta?.steering && { steering: init._meta.steering }) };
   if (!session) return { ...surface, sessionOptions: 'unprobed (requires sign-in)' };
   return { ...surface, configOptions: Object.fromEntries(session.configOptions.map(({ id, type, category, options }) =>
     [id, { type, category, ...(id !== 'model' && options && { values: sorted(options.flatMap(o => o.options || [o]).map(o => o.value)) }) }])),

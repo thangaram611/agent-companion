@@ -258,7 +258,8 @@ saved `interventionModes.default`. Unavailable modes return `intervention_unavai
 modes usable now. All booleans are false after closure or when the bridge does
 not own the live job. Catalog reports the registry's
 `capabilities.interventions`: supported modes, with queue `false`, `bridge` or
-`native`. Job status reports whether those modes are usable now.
+`native`. Job status reports whether those modes are usable now. Copilot's steer
+is in the catalog, but a job has it only when its own Copilot advertised it.
 
 Terminal tool responses map stored outcomes to three statuses. `completed` stays
 `completed`, `interrupted` and `stopped` become `cancelled`, and `failed` and
@@ -277,7 +278,9 @@ After each native result, the controller settles accepted writes and continues
 while the adapter has pending input or the bridge holds messages. Claude handles queue natively
 and starts the queued message after the running turn ends. Bridge-held queues start the next turn on the same session.
 Interrupt ends the active turn natively, then sends only the new text, ahead
-of held queues. Failure ends the job; outstanding messages become `not_delivered`.
+of held queues. A Copilot steer that finds the turn over also starts the next turn,
+after an interrupt and ahead of held queues. Its acknowledgement carries `nextPrompt: true`.
+Failure ends the job; outstanding messages become `not_delivered`.
 The result lists each turn's answer once, labelled with the message(s) it answers,
 and sums per-turn usage. The terminal envelope's optional `meta.interventions`
 contains `{ from, mode, state, first_line }` for each message; the first line is
@@ -300,7 +303,8 @@ The outcome is an atomic mode-0600 `<requestId>.outcome.json` containing
 outcome. The terminal view deletes each outcome it reads. The Claude pane can also poll a submitted request by ID after a delayed acknowledgement. Saving a terminal result removes the job's
 whole inbox, including requests left behind, in normal close, recovery and watcher
 cleanup. Late native acknowledgements do not recreate it. Each job saves
-its adapter's `interventions` as `interventionModes` at creation.
+its adapter's `interventions` as `interventionModes` at creation, and again once the
+runtime has started, when a mode it did not advertise becomes unavailable.
 
 An accepted user message resolves a pending wait with `status: user_intervened`
 and `intervention: { from, mode, text, at }`, without `content` or terminal `meta`.
@@ -322,7 +326,7 @@ Each job owns a new process, including the HTTP and ACP providers.
 | --- | --- | --- | --- | --- | --- |
 | Codex CLI | `codex app-server` over stdio | `thread/resume` | Steer, queue, interrupt; steer accepted and confirmed are separate | Explicit override, otherwise inherited; effective model/effort recorded | Saved thread id and vendor rollouts |
 | OpenCode 2.x only | Private `opencode serve` on loopback | Saved session id | Steer, queue, interrupt | `provider/model`, optional variant; resolved model verified | Vendor-persisted session |
-| GitHub Copilot CLI | `copilot --acp` | `session/load` with history replay | Queue, interrupt | Inherit or select an advertised session model | Native session under `$COPILOT_HOME` |
+| GitHub Copilot CLI | `copilot --acp` | `session/load` with history replay | Queue (default), steer (1.0.125 or later), interrupt | Inherit or select an advertised session model | Native session under `$COPILOT_HOME` |
 | Google Antigravity | `agy acp` over stdio | `session/load` with history replay | Steer (default), queue, interrupt | `model` and `thought_level` after new and load | SQLite under `~/.gemini/antigravity-cli/conversations/` |
 | Grok Build | `grok agent --always-approve stdio` | `session/load` with history replay | Queue (default), interrupt | Session model and thought level | Native `session.sqlite` |
 | Claude Code | `claude -p` stream-json over stdio | `--resume` saved session id | Steer, queue, interrupt | Explicit override, otherwise inherited | Native session id and transcripts |
@@ -357,12 +361,30 @@ session. A load without one fails the job with `history_unavailable`. GitHub-hos
 returned 403 on `session/new` for this account.
 
 A second Copilot `session/prompt` cancelled the running prompt
-(`stopReason: cancelled`) and answered the new one. The bridge therefore
-refuses steer. By default it holds the message until the turn ends, then
-sends the next prompt on the same connection. Interrupt sends `session/cancel`
-first. Copilot 1.0.129 still cancels on a second prompt and has a separate
-request, `_session/steering`, that joins the running turn (2026-12-23). The bridge
-does not use it yet.
+(`stopReason: cancelled`) and answered the new one, and 1.0.129 still does. By
+default the bridge holds the message until the turn ends, then sends the next
+prompt on the same connection. Interrupt sends `session/cancel` first.
+
+Steer sends `_session/steering`, which joins the running turn. The first prompt
+still gives the one answer. The bridge uses it only when `initialize` returned
+`_meta.steering.supported: true`. Without that, steer is refused as
+`intervention_unavailable` with reason `capability`. `injected` means Copilot took the
+message into the turn, so the lead reads `accepted: true, confirmed: false` and
+the record says `joined`. `promptRequired` means no turn was running and Copilot
+did nothing. No answer in 10 s is `DeliveryUnknown`, recorded `not_delivered` and
+never resent. Text after a steer gets its own paragraph, because Copilot
+separates the two model calls only by a `usage_update`.
+
+Measured on 1.0.129 through the controller (2026-12-23, scripted model): in 48 jobs
+steered around the turn's end, 13 messages joined, 8 became the next prompt and
+27 were refused because the job had ended. The model read each of the 21 once.
+Three limits. A slow MCP server start held the answer for 14.9 s, past the deadline,
+and Copilot then read the message. A steer cut off by a stop is recorded
+`not_delivered`, but Copilot can keep it in the session, and the next prompt's model
+call then carries it. With 50 ms between steer and cancel that happened in 6 of 6
+runs. With no gap it was 0 of 6 after a cancel and 4 of 24 after an interrupt.
+A command that a steer moved to the background can outlive an interrupt sent right
+after it. The next turn then stays open until the command ends and also reports it.
 
 Grok Build 1.0.98 (2026-12-02) queues a second ACP prompt even with steer enabled.
 The bridge queues by default and supports interrupt. A cold load replays history
@@ -459,8 +481,8 @@ processes. The provider factories create an adapter with this interface:
 | `observe({ next, onProgress, onInput })` | Resolve one native outcome (`completed`, `failed`, `interrupted`) with text, usage, native refs and cause. `next` observes an already queued native turn; `onInput` reports message lifecycle. Progress carries `lastActivityAt`, `activeCommand`, `retry`, `partialText` and optional `activity` (string or null). Transport loss throws `ProviderLost`. |
 | `interrupt({ drain } = {})` | Request native turn interruption; `drain: true` waits for the turn boundary before another prompt. Stop-time interruption acknowledges promptly. Never signal a process. |
 | `close()` | Close protocol channels; process termination belongs to the supervisor. |
-| `capabilities` | `{ followUp, modelSelection, loadsHistory, interventions }`; `interventions` references the companion registry's `{ default, steer, queue, interrupt }`, with queue `false`, `bridge` or `native`. Unsupported history load refuses follow-up. |
-| `steer({ text, id })` | Supported by Codex, OpenCode and Antigravity. Codex reports acceptance separately from observed confirmation. |
+| `capabilities` | `{ followUp, modelSelection, loadsHistory, interventions }`; `interventions` references the companion registry's `{ default, steer, queue, interrupt }`, with queue `false`, `bridge` or `native`. After `start` it can offer less than the registry, never more. Unsupported history load refuses follow-up. |
+| `steer({ text, id })` | Supported by Codex, OpenCode, Antigravity and Copilot. Codex reports acceptance separately from observed confirmation. Copilot reports acceptance only. `{ nextPrompt: true }` means no turn was running and nothing was delivered; the controller sends the message as the next prompt. |
 | `intervene(input)`, `hasPendingInput()` | Native steer, queue and interrupt delivery and pending-turn observation, used for Claude. Other supported queues are held by the controller. |
 
 The one startup exception is Claude: `start` receives the saved `historyId` so it

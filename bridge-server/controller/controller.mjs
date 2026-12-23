@@ -104,6 +104,8 @@ export class Controller {
       a.started = true;
       await bounded(this.clock, () => a.adapter.start({ cwd: a.record.cwd, env: { ...this.env, AGENT_COMPANION_JOB: a.record.jobId }, ...selection, supervisor: a.supervisor, historyId: this.records.readThread(a.record.thread).historyId }), PROTOCOL_MS, 'runtime_unavailable');
       if (a.stopping) return;
+      // What the runtime advertised at its start can rule a mode out.
+      Object.assign(a.record.interventionModes, a.adapter.capabilities.interventions);
       const threadRecord = this.records.readThread(a.record.thread);
       // A follow-up opens saved history; a new thread creates it. The lead needs to know which one failed.
       phase = threadRecord.historyId ? 'history_unavailable' : 'history_create_failed';
@@ -165,9 +167,10 @@ export class Controller {
           if (a.closed || a.handedOff) return;
           if (!a.stopping && pending) { a.nativeActive = true; next = true; continue; }
           if (!a.stopping && a.held.length) {
-            // Interrupt input precedes the ordinary queue, in acceptance order.
-            const priority = a.held.findIndex(input => input.mode === 'interrupt');
-            const [input] = a.held.splice(priority < 0 ? 0 : priority, 1);
+            // Interrupt input goes first, then a steer the ended turn did not take,
+            // then the ordinary queue, each in acceptance order.
+            const [input] = ['interrupt', 'steer', 'queue'].flatMap(mode => a.held.filter(held => held.mode === mode));
+            a.held.splice(a.held.indexOf(input), 1);
             phase = 'delivery_unknown';
             await this._deliver(a, input);
             if (a.stopping) return;
@@ -445,7 +448,10 @@ export class Controller {
           if (live() && input.state === 'accepted') input.state = 'delivered';
         } else if (mode === 'steer') {
           ack = await a.adapter.steer({ text, id: input.id });
-          if (live()) { a.turn?.messages.push(input.id); input.state = 'joined'; }
+          if (ack.nextPrompt) {
+            if (!live()) return unavailable('state');
+            a.held.push(input);
+          } else if (live()) { a.turn?.messages.push(input.id); input.state = 'joined'; }
         } else {
           a.held.push(input);
           if (mode === 'interrupt') await bounded(this.clock, () => a.adapter.interrupt({ drain: true }), PROTOCOL_MS, 'interrupt_timeout');

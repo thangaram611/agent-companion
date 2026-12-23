@@ -3,12 +3,13 @@ import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { AcpConnection } from './acp-protocol.mjs';
 import { appendProviderError } from '../provider-error.mjs';
-import { systemClock } from '../controller/clock.mjs';
+import { systemClock, bounded } from '../controller/clock.mjs';
 import { sumUsage } from '../../lib/usage.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
 import { companionReady } from '../../lib/companion-diagnostics.mjs';
 import { isModelAllowedFor } from '../../lib/state.mjs';
 
+const PROTOCOL_MS = 10_000;
 const failure = (code, cause) => Object.assign(new Error(code, { cause }), { code });
 const deferred = () => {
   let resolve, reject;
@@ -226,7 +227,11 @@ export class AcpAdapter {
         child.stdin.end();
         throw failure('runtime_unavailable');
       }
-      await conn.initialize();
+      const { _meta } = await conn.initialize();
+      // A version without the request cannot steer: a second prompt cancels the turn.
+      if (acp.steeringMethod && _meta?.steering?.supported !== true) {
+        this.capabilities.interventions = { ...this.capabilities.interventions, steer: false };
+      }
       return { runtime: child };
     } catch (err) {
       throw failure(err.code === 'ACP_PROTOCOL_MISMATCH' ? err.code : 'runtime_unavailable', err);
@@ -289,12 +294,25 @@ export class AcpAdapter {
     return this._prompt(turn, text);
   }
   async steer({ text }) {
+    if (this.descriptor.acp.steeringMethod && this.capabilities.interventions.steer) return this._requestSteer(text);
     const turn = this.turn;
     if (!this.capabilities.interventions.steer || !turn || turn.finished || turn.outcome) throw failure('DeliveryUnknown');
     turn.followOn?.resolve();
     turn.followOn = null;
     await this._prompt(turn, text);
     return { accepted: true, confirmed: true, nativeTurnId: null };
+  }
+  // The running prompt still gives the one answer. `injected` means the message is in that
+  // turn, not that the model read it: a stop can still cut it off. The controller sets no
+  // deadline on a steer, so the request carries its own.
+  async _requestSteer(text) {
+    this.turn.steered = true;
+    const params = { sessionId: this.sessionId, prompt: [{ type: 'text', text }] };
+    const result = await bounded(this.clock, () => this.connection._sendRequest(this.descriptor.acp.steeringMethod, params), PROTOCOL_MS, 'DeliveryUnknown')
+      .catch(err => { throw failure('DeliveryUnknown', err); });
+    if (result?.outcome === 'promptRequired') return { nextPrompt: true };
+    if (result?.outcome !== 'injected') throw failure('DeliveryUnknown');
+    return { accepted: true, confirmed: false, nativeTurnId: null };
   }
   _prompt(turn, text) {
     const conn = this.connection, acp = this.descriptor.acp, sessionId = this.sessionId;
@@ -341,6 +359,10 @@ export class AcpAdapter {
     if (!turn || turn.finished || params?.sessionId !== this.sessionId) return;
     // A setup update can cross the prompt write, so it says nothing about the prompt.
     if (acknowledge && !this.descriptor.acp.setupUpdates?.includes(params.update?.sessionUpdate)) turn.acknowledge();
+    // A usage update opens each model call (1.0.129, 2026-12-23), so the text after it answers the steer.
+    if (turn.steered && params.update?.sessionUpdate === 'usage_update' && turn.events.messageChunks.length) {
+      this.connection.sessionCollectors.get(this.sessionId)._messageNeedsBreak = true;
+    }
     if (this.connection.work?.background) turn.sawBackground = true;
     // Follow-on work has no prompt answer to refuse. The last wake to end decides.
     const wakeError = turn.followOn ? this.descriptor.acp.wakeError?.(params.update) : undefined;

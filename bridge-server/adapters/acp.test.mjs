@@ -577,10 +577,11 @@ test('Antigravity waits for the cancelled prompt response, then sends only new t
   assert.equal(h.frames('initialize').length, 1); assert.equal(h.supervisors.length, 1);
 });
 
-// Copilot 1.0.114 cancels a running prompt when a second one arrives, so steer stays unavailable.
-test('Copilot refuses steer without writes; interrupt cancels, then it and the queued message run as later prompts', async t => {
+// A second prompt cancels the running one, so a Copilot without the steering request cannot steer.
+test('Copilot without the steering request refuses steer without writes; interrupt cancels, then it and the queued message run as later prompts', async t => {
   const h = setup(t, { descriptor: getCompanionById('copilot') });
   const sent = await h.send({ text: 'sleep:60000' });
+  assert.deepEqual(h.controller.status({ jobId: sent.jobId }).interventions, { default: 'queue', steer: false, queue: true, interrupt: true });
   assert.deepEqual(await input(h, sent, 'steer', 'not supported'), { ok: false, status: 'intervention_unavailable', reason: 'capability' });
   await assert.rejects(h.adapters[0].steer({ text: 'unsupported' }), { code: 'DeliveryUnknown' });
   assert.deepEqual(h.records.readJob(sent.jobId).interventions, []);
@@ -592,6 +593,92 @@ test('Copilot refuses steer without writes; interrupt cancels, then it and the q
   assert.deepEqual(h.frames('session/prompt').map(f => f.params.prompt[0].text), ['sleep:60000', 'NOW', 'QUEUED']);
   assert.deepEqual(result.turns.map(turn => turn.outcome), ['interrupted', 'completed', 'completed']);
   assert.deepEqual(result.interventions.map(i => [i.mode, i.state]), [['queue', 'answered'], ['interrupt', 'answered']]);
+});
+
+const steerable = (t, env = {}, options = {}) => setup(t, { descriptor: getCompanionById('copilot'), env: { ACP_FAKE_STEERING: '1', ...env }, ...options });
+const endWork = h => h.adapters[0].connection._sendNotification('_fixture/next', {});
+const steers = h => h.frames('_session/steering').map(f => f.params.prompt[0].text);
+const prompts = h => h.frames('session/prompt').map(f => f.params.prompt[0].text);
+
+test('Copilot steers the running turn through its own request and gives one answer; an omitted mode still queues', async t => {
+  const h = steerable(t);
+  h.controller.providers.copilot = h.controller.providers.fake;
+  const sent = await h.send({ companion: 'copilot', text: 'sleep:60000' });
+  const call = args => callTool(args, { controller: h.controller });
+  assert.deepEqual((await call({ action: 'status', job_id: sent.jobId })).interventions, { default: 'queue', steer: true, queue: true, interrupt: true });
+  const later = await call({ action: 'send', thread: 'child', task: 'CONTINUATION later' });
+  assert.equal(later.mode, 'queue');
+  assert.deepEqual(steers(h), []);
+  const text = 'also do this\n  exactly';
+  const { delivery, intervention_id, ...ack } = await call({ action: 'send', thread: 'child', task: text, mode: 'steer' });
+  // Copilot says the message is in the turn. It does not say when the model reads it.
+  assert.deepEqual(ack, { ok: true, accepted: true, confirmed: false, nativeTurnId: null, action: 'send', status: 'intervened',
+    thread: 'child', job_id: sent.jobId, mode: 'steer' });
+  assert.deepEqual(h.frames('_session/steering')[0].params, { sessionId: 'fake-sess-1', prompt: [{ type: 'text', text }] });
+  assert.equal(h.records.readJob(sent.jobId).interventions[1].state, 'joined');
+  endWork(h);
+  const result = await h.finish(sent);
+  assert.equal(result.outcome, 'completed');
+  assert.deepEqual(result.turns.map(turn => [turn.messages, turn.text]),
+    [[[sent.jobId, intervention_id], 'ready\n\n' + text], [[later.intervention_id], 'continued']]);
+  assert.deepEqual(prompts(h), ['sleep:60000', 'CONTINUATION later']);
+  assert.equal(h.frames('session/cancel').length, 0);
+  assert.deepEqual((await call({ action: 'wait', job_id: sent.jobId })).meta.interventions, [
+    { from: 'caller', mode: 'queue', state: 'answered', first_line: 'CONTINUATION later' },
+    { from: 'caller', mode: 'steer', state: 'answered', first_line: 'also do this' },
+  ]);
+});
+
+test('a Copilot steer that finds the turn over becomes the next prompt once, ahead of the queue', async t => {
+  const h = steerable(t);
+  h.childEnv.ACP_FIXTURE_GATE = join(h.dir, 'release');
+  const sent = await h.send();
+  await until(() => h.progress.some(p => p.partialText === 'ready')); // The work is over; its prompt response is held.
+  await input(h, sent, 'queue', 'QUEUED');
+  const { id, ...ack } = await input(h, sent, 'steer', 'CONTINUATION steer');
+  assert.deepEqual(ack, { ok: true, nextPrompt: true });
+  assert.equal(h.records.readJob(sent.jobId).interventions[1].state, 'accepted');
+  assert.deepEqual(prompts(h).slice(1), [], 'it waits for the prompt response');
+  for (const index of [0, 1, 2]) {
+    await until(() => h.frames('session/prompt').length === index + 1);
+    releasePrompt(h, index);
+  }
+  const result = await h.finish(sent);
+  assert.deepEqual(prompts(h).slice(1), ['CONTINUATION steer', 'QUEUED']);
+  assert.deepEqual(steers(h), ['CONTINUATION steer']);
+  assert.deepEqual(result.turns[1], { nativeTurnId: null, messages: [id], outcome: 'completed', text: 'continued', usage: result.turns[1].usage });
+  assert.deepEqual(result.interventions.map(i => i.state), ['answered', 'answered']);
+});
+
+test('a Copilot steer without an answer is DeliveryUnknown after 10 s and is never resent', async t => {
+  const clock = new ManualClock();
+  const h = steerable(t, { ACP_FAKE_STEERING: 'silent' }, { clock });
+  const sent = await h.send({ text: 'sleep:60000' });
+  const steering = input(h, sent, 'steer', 'lost'), refused = assert.rejects(steering, { code: 'DeliveryUnknown' });
+  await until(() => steers(h).length === 1);
+  await clock.advance(9999);
+  assert.equal(h.records.readJob(sent.jobId).interventions[0].state, 'accepted');
+  await clock.advance(1);
+  await refused;
+  assert.equal(h.records.readJob(sent.jobId).interventions[0].state, 'not_delivered');
+  endWork(h);
+  const result = await h.finish(sent);
+  assert.equal(result.outcome, 'completed'); assert.equal(result.text, 'ready');
+  assert.equal(result.interventions[0].state, 'not_delivered');
+  assert.deepEqual(steers(h), ['lost']); assert.deepEqual(prompts(h), ['sleep:60000']);
+});
+
+for (const stop of ['cancel', 'interrupt']) test(`a Copilot steer followed by ${stop} is not reported as answered`, async t => {
+  const h = steerable(t);
+  const sent = await h.send({ text: 'sleep:60000' });
+  await input(h, sent, 'steer', 'never read');
+  if (stop === 'cancel') await h.controller.cancel({ thread: 'child', jobId: sent.jobId });
+  else await input(h, sent, 'interrupt', 'NOW');
+  const result = await h.finish(sent);
+  assert.equal(result.turns[0].outcome, 'interrupted');
+  assert.deepEqual(result.interventions.map(i => i.state), stop === 'cancel' ? ['not_delivered'] : ['not_delivered', 'answered']);
+  assert.deepEqual(prompts(h).slice(1), stop === 'cancel' ? [] : ['NOW']);
+  assert.deepEqual(steers(h), ['never read']);
 });
 
 test('ACP resets the usage window and collectors for each descriptor-enabled bridge turn', async t => {

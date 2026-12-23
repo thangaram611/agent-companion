@@ -98,8 +98,10 @@ stream-json protocol and resumes its saved session. Codex, OpenCode, Antigravity
 and Claude default to steer and support queue and interrupt. Measured 2026-11-23,
 Claude Code 2.1.330 steered with `priority: "next"` and queued with `"later"`.
 Copilot CLI 1.0.114 replayed saved history in a fresh process on local Ollama.
-The bridge requires replay, queues by default and supports interrupt. Steer is
-unavailable because a second prompt cancels the running turn. Each companion
+The bridge requires replay, queues by default and supports interrupt. A second
+prompt cancels the running turn, so steer sends `_session/steering` and is
+available only on a session whose `initialize` advertised it (1.0.125 by its
+changelog, measured on 1.0.129). Each companion
 uses a fixed transport. Grok defaults to queue and supports interrupt. A second prompt queues natively even with steer enabled.
 Routing applies model and effort defaults only on a new thread. All hosts read and write the same `settings.json`.
 

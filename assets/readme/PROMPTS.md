@@ -57,7 +57,7 @@ Title `Companion capabilities`. Columns `Companion`, `Runtime`, `Follow-up`,
 | OpenCode 2.x | HTTP server | yes | yes | yes | yes | yes |
 | Google Antigravity | ACP | yes | yes | yes | yes | yes |
 | Claude Code | stream-json | yes | yes | yes | yes | yes |
-| GitHub Copilot CLI | ACP | yes | no | yes | yes | yes |
+| GitHub Copilot CLI | ACP | yes | yes | yes | yes | yes |
 | Grok Build | ACP | yes | no | yes | yes | yes |
 
 Keep this table in step with the capability table in README.md.
