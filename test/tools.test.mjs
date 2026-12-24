@@ -11,6 +11,7 @@ import { listCompanionIds } from '../lib/companion-registry.mjs';
 import { HOSTS } from '../lib/hosts/index.mjs';
 import { setupController, diskSnapshot, deferred } from './controller/helpers.mjs';
 import { tools, dispatch, createBridgeController, recoverController } from '../bridge-server/tools.mjs';
+import { ProcessSupervisor } from '../bridge-server/controller/process-supervisor.mjs';
 
 import pkg from '../bridge-server/package.json' with { type: 'json' };
 import { mcp } from '../bridge-server/server.mjs';
@@ -612,6 +613,99 @@ test('startup republishes a saved result only while it is unclaimed', async () =
   assert.equal((await h.call('wait', { job_id }, lead, { controller: fresh })).content, 'answer');
   await recoverController(fresh);
   assert.equal(existsSync(news), false);
+});
+
+// A job that this bridge does not run, left by its bridge to the cleanup watcher unless `writer` says otherwise.
+// `rows` is what this bridge lists, and `listed` runs first. `told` holds the wakes that name the job, and
+// `news()` is the marker that lets a hook deliver it. `here` is false for an OpenCode bridge of another directory.
+let leads = 0;
+function leftJob(t, { writer = 'watcher', host = 'claude', here = true } = {}) {
+  const root = { pid: 91001, pgid: 91001, birthTime: 'root' }, owner = { pid: 90001, pgid: 90001, birthTime: 'owner' };
+  const lead = { session: 'left-' + ++leads, agent: null }, marker = join(process.env.AGENT_RUNTIME_DIR, 'news', lead.session);
+  const left = { rows: [owner], listed() {}, told: [], news: () => existsSync(marker), readNews: () => rmSync(marker) };
+  const h = fixture({ createController: createBridgeController, createSupervisor: ({ record, clock }) => record && new ProcessSupervisor({ record, clock,
+    processTable: async () => { await left.listed(); return new Map(left.rows.map(row => [row.pid, row])); } }) });
+  t.mock.method(HOSTS[host], 'wakeStatus', (lead, env, startup) => !startup || here ? { wake: 'fixture', reason: null } : { wake: null, reason: 'other_directory' });
+  t.mock.method(HOSTS[host], 'wake', async (lead, notice) => { if (notice.includes('job left.')) left.told.push(notice); });
+  const job = h.records.begin({ thread: 'child', lead: { host, ...lead }, companion: 'claude', cwd: realpathSync(h.dir), text: 'work', jobId: 'left', now: h.clock.now() }, 0);
+  h.records.writeJob({ ...job, state: 'running', processes: { ...root, owner, processes: [root] } });
+  const handoff = () => h.records.handoff(h.records.readJob('left'));
+  if (writer === 'watcher') handoff();
+  const save = (cause = 'bridge_loss') => {
+    left.rows = [];
+    h.records.writeResult({ ...h.records.readJob('left'), outcome: 'completed', cause, text: 'answer', stopEvidence: { gone: true }, finishedAt: h.clock.now() }, h.records.readJob('left').writer);
+  };
+  return Object.assign(left, h, { handoff, save, next: () => h.send({ thread: 'child', task: 'next' }, lead) });
+}
+
+for (const [name, wakes, options] of [
+  ['a Claude lead gets news and no wake', 0, {}],
+  ['a job handed off while the bridge starts is followed too', 0, { writer: 'controller' }],
+  ['an OpenCode lead in the bridge’s directory gets one wake', 1, { host: 'opencode' }],
+  ['an OpenCode lead in another directory gets none', 0, { host: 'opencode', here: false }],
+]) test(`a starting bridge announces what the cleanup watcher saves later as it does at startup: ${name}`, async t => {
+  const left = leftJob(t, options);
+  if (options.writer) left.listed = left.handoff;
+  await recoverController(left.controller);
+  await left.clock.advance(2000);
+  assert.equal(left.news(), false);
+  left.save();
+  await left.clock.advance(1000);
+  assert.equal(left.news(), true);
+  assert.equal(left.told.length, wakes);
+  await left.clock.advance(60_000);
+  assert.equal(left.told.length, wakes);
+  assert.equal(left.clock.timers.size, 0);
+});
+
+for (const [name, writer, act, cause] of [
+  ['a job whose own bridge lives', 'controller', () => {}, 'native_complete'],
+  ['a job that takes the watcher longer than 60 seconds', 'watcher', left => left.clock.advance(60_000)],
+  ['any job once the bridge is lost', 'watcher', left => left.controller.bridgeLost()],
+]) test(`a starting bridge does not announce the result of ${name}`, async t => {
+  const left = leftJob(t, { writer });
+  await recoverController(left.controller);
+  await act(left);
+  left.save(cause);
+  await left.clock.advance(1000);
+  assert.equal(left.news(), false);
+  assert.equal(left.clock.timers.size, 0);
+});
+
+test('a send that finds the watcher’s result first announces it, and the starting bridge adds nothing', async t => {
+  const left = leftJob(t);
+  await recoverController(left.controller);
+  left.listed = left.save;
+  assert.equal((await left.next()).status, 'still_running');
+  await left.clock.flush();
+  assert.equal(left.told.length, 1);
+  left.readNews();
+  await left.clock.advance(60_000);
+  assert.equal(left.told.length, 1);
+  assert.equal(left.news(), false);
+});
+
+test('a starting bridge that announces the watcher’s result during a send’s check leaves the send nothing to announce', async t => {
+  const left = leftJob(t), listing = deferred();
+  await recoverController(left.controller);
+  left.listed = () => listing.promise;
+  const sending = left.next();
+  left.save();
+  await left.clock.advance(1000);
+  assert.equal(left.news(), true);
+  listing.resolve();
+  assert.equal((await sending).status, 'still_running');
+  await left.clock.flush();
+  assert.equal(left.told.length, 0);
+});
+
+test('two sends that arrive together announce the lost job once', async t => {
+  const left = leftJob(t, { writer: 'controller' });
+  left.rows = [];
+  const [sent, repeated] = await Promise.all([left.next(), left.next()]);
+  assert.equal(repeated.job_id, sent.job_id);
+  await left.clock.flush();
+  assert.equal(left.told.length, 1);
 });
 
 for (const channel of ['wait', 'hook']) test(channel + ' excerpt continues the same job after an earlier unread post', async () => {

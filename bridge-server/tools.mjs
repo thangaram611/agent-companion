@@ -595,11 +595,16 @@ async function wakeJobs(records, jobs, lead, env, startup = false) {
   }
 }
 
+// The job ids each bridge has announced: two sends, or a send and followHandoff, can find the same lost job.
+const announced = new WeakMap();
 export function createBridgeController({ env = process.env, records = new Records(), ...options } = {}) {
   const controller = new Controller({ env, records, providers: createProviders(env), ...options,
     onResult(job, result) {
+      const told = announced.get(controller);
+      if (told.has(job.jobId)) return;
       try {
         const lead = publish(records, job, result);
+        told.add(job.jobId);
         const waits = pendingWaits.get(controller) ?? [];
         const waiting = [...waits].some(w => w.id === job.jobId && !w.signal?.aborted);
         if (waiting) logJob('wake.skipped', job, lead?.host, null, 'covered_by_wait');
@@ -608,7 +613,30 @@ export function createBridgeController({ env = process.env, records = new Record
       } catch { logJob('wake.failed', job, null, null, 'publication_failed'); }
     },
   });
+  announced.set(controller, new Set());
   return controller;
+}
+
+// How a starting bridge announces a saved result: it restores the news, and returns the lead if startup wakes it.
+function announceSaved(active, job, result) {
+  const lead = publish(active.records, job, result);
+  if (HOSTS[lead?.host]?.startupWake && needsStartupWake(active.records, job)) return lead;
+  logJob('wake.skipped', job, lead?.host, null, HOSTS[lead?.host]?.startupWake ? 'already_read_or_claimed' : 'no_startup_wake');
+}
+// The cleanup watcher tells no one about the result it saves. A bridge that started while the
+// watcher worked looks for that result once a second, for a minute, and announces it as startup does.
+function followHandoff(active, job, looks = 60) {
+  active.clock.setTimeout(() => {
+    const told = announced.get(active);
+    if (active.lost || told.has(job.jobId)) return;
+    try {
+      const result = active.records.readResult(job.jobId);
+      if (!result) { if (looks > 1) followHandoff(active, job, looks - 1); return; }
+      const lead = announceSaved(active, job, result);
+      told.add(job.jobId);
+      if (lead) void wakeJobs(active.records, [job], lead, active.env, true);
+    } catch { logJob('wake.failed', job, null, null, 'publication_failed'); }
+  }, 1000)?.unref?.();
 }
 export async function recoverController(active) {
   const notices = new Map();
@@ -618,12 +646,13 @@ export async function recoverController(active) {
       await active.recover({ thread: job.thread });
     }
     const result = active.records.readResult(job.jobId);
-    if (!result) continue;
-    const lead = publish(active.records, job, result);
-    if (!HOSTS[lead?.host]?.startupWake || !needsStartupWake(active.records, job)) {
-      logJob('wake.skipped', job, lead?.host, null, HOSTS[lead?.host]?.startupWake ? 'already_read_or_claimed' : 'no_startup_wake');
+    if (!result) {
+      // A living bridge announces its own result. The job may have been handed off since it was listed.
+      if (active.records.readJob(job.jobId).writer === 'watcher') followHandoff(active, job);
       continue;
     }
+    const lead = announceSaved(active, job, result);
+    if (!lead) continue;
     if (!notices.has(lead.session)) notices.set(lead.session, { lead, jobs: [] });
     notices.get(lead.session).jobs.push(job);
   }

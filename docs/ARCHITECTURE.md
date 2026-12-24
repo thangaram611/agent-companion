@@ -662,6 +662,15 @@ reconcile or publish a completion. The bridge log records `job.start`, `job.end`
 suppresses its completion wake and logs `wake.skipped` with `covered_by_wait`. Successful transport events report the socket write,
 queue exit, prompt API return or extension acknowledgement. A watcher failure records a bounded code. On successful cleanup the watcher writes its fenced result. The startup scan restores pending news from stored results. OpenCode can also wake an eligible lead for results beyond its read cursor that have no delivery receipt.
 
+The watcher tells no one about its result. A bridge that starts after it has finished finds the
+result in the startup scan. A bridge that starts while it still works, as an MCP reconnect does,
+looks for the result file once a second for 60 s beside its other work, and announces the result
+as the startup scan does: it restores the news, and only OpenCode wakes the lead, from the bridge
+in the lead's own directory. A send whose check meets a new `bridge_loss` result announces it
+like that of a job that just finished, whoever saved it. Each bridge announces such a job once,
+by the first of these two ways. A job that a living bridge still runs is not followed, because
+that bridge announces it. After the 60 s the next send or bridge start reconciles the job.
+
 Threads consist of jobs in
 generation order with their results and interventions. There is no second event log.
 

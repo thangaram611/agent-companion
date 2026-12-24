@@ -129,10 +129,16 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
 - In-flight survival across bridge replacement is deliberately given up.
   SIGINT/SIGTERM/EOF trigger watcher handoff; uncatchable bridge SIGKILL cannot
   execute that handoff. Startup never adopts a live/unverified tree.
+- After a reconnect an idle Claude, Codex or Copilot lead is not woken for a job lost with the old
+  bridge. It learns of the job at its next prompt or tool call (2026-12-24).
+- A job is not followed if its old bridge was still alive when the new one looked and handed the
+  job off only afterwards (2026-12-24). The lead learns of it when it waits for, checks or reads
+  that thread, with its next delivered result, or at the next bridge start.
 - On a very busy machine a job still fails at its start if five process listings
   in a row exceed 1 s each (2026-12-23). Five in a row at one step of a close
   keep the job's outcome but report `cleanup_unverified`. The next send checks the
-  processes again and is refused only while one is alive or the listing still fails
+  processes again and is refused only while one is alive or the listing still fails.
+  If the processes were already verified gone before a bridge loss, it is not refused
   (2026-12-24). How long such a stall can last is not measured.
 - Two kinds of thread refuse every follow-up, even after a bridge restart, because no
   check can prove their last job gone: one whose companion was never named in a listing
