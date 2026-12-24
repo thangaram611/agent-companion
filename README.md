@@ -145,7 +145,9 @@ If you asked for tests, check the commands and exit codes. Ask the lead to cance
 supplies its own server permissions. Inherit its model or request a `provider/model`
 with an optional variant. An explicit effort selects an advertised variant and takes
 precedence over the variant in the model string. Jobs appear among your OpenCode
-sessions and leave your saved automations to your own OpenCode.
+sessions. They leave your saved automations to your own OpenCode, except on its Node
+build (`@opencode/cli-node`). That build ignores the variable that keeps a job out, so
+a job there can run a due automation and cut it short.
 
 **GitHub Copilot CLI.** Run `copilot login` with an account that can use Copilot CLI.
 Inherit the session model or pick one it offers. Effort must match that model's

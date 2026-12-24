@@ -2,7 +2,7 @@
 // HTTP shapes follow bridge-server/adapters/opencode.test.mjs and the measured 2.2.5
 // contract. Native history is a fixture file so a second process can resume it.
 import { createServer } from 'node:http';
-import { fork } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { registerHooks } from 'node:module';
 import { randomUUID } from 'node:crypto';
@@ -34,6 +34,8 @@ const row = { pid: process.pid, ppid: process.ppid, pgid: process.pid, birthTime
 if (process.argv[2] === 'tool') {
   process.send(row);
   process.on('message', () => {});
+} else if (process.argv[2] === 'bun') {
+  await claimAutomations(process.env.FAKE_OPENCODE_DATABASE);
 } else {
   const dir = process.env.FAKE_OPENCODE_DIR;
   const mode = process.env.FAKE_OPENCODE_MODE;
@@ -55,6 +57,7 @@ if (process.argv[2] === 'tool') {
   if (process.argv[2] !== 'serve') process.exit(90); // readiness must not probe
   if (mode === 'crash') process.exit(1);
   if (mode === 'automations') await claimAutomations(process.env.FAKE_OPENCODE_DATABASE);
+  if (mode === 'node-build') spawnSync(process.execPath, [import.meta.filename, 'bun'], { stdio: 'inherit' });
   const capture = mode === 'background' && JSON.parse(readFileSync(new URL('../fixtures/opencode-background-2.4.0.json', import.meta.url)))[process.env.FAKE_OPENCODE_CAPTURE || 'timeout'];
   let replaySession, replayRunning;
   const store = join(dir, 'history.json');

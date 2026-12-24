@@ -198,7 +198,9 @@ sender, mode, state and first line, including `not_delivered` messages.
 - **An OpenCode job must stay out of the owner's automations.** Any OpenCode server
   runs every automation in the shared database if it gets the lease first, and a job's
   end kills one midway. `opencode-guard.mjs` is loaded into the job's server through
-  `BUN_INSPECT_PRELOAD` and refuses the lease. It fails silently if Bun or OpenCode
+  `BUN_INSPECT_PRELOAD` and refuses the lease. It acts only in a process with the adapter's
+  own `serve` arguments, so change those in both files. OpenCode's Node build ignores
+  the variable. The guard fails silently if Bun or OpenCode
   changes, so run `node probes/upgrade-check/run.mjs --live opencode` after an upgrade.
   `automations: false` and a separate database are not substitutes: see Negative Results.
 - **OpenCode answers before its catalog has loaded.** After a cold start on

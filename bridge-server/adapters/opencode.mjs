@@ -64,6 +64,7 @@ class OpenCodeAdapter {
     try {
       if (this.channel.signal.aborted) throw failure('ProviderLost');
       const bin = String(this.env[this.companion.binaryEnv] || this.companion.binaryNames[0]).trim();
+      // The guard knows its server by these arguments: change them in both files.
       this.child = await supervisor.spawn([bin, 'serve', '--hostname', '127.0.0.1', '--port', '0'], {
         cwd, env: { ...this.env, PWD: cwd, BUN_INSPECT_PRELOAD: guard }, stdio: ['ignore', 'pipe', 'pipe'],
       });

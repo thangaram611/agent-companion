@@ -342,7 +342,8 @@ projection is bounded by this job's admitted user message and idle outcome.
 OpenCode 1.x is dropped. Permissions follow OpenCode's own server configuration.
 The server shares the owner's database, so it has their logins and they can open
 its sessions. `opencode-guard.mjs` runs inside it before OpenCode and keeps it from
-taking the owner's saved automations; see [Negative Results](#negative-results).
+taking the owner's saved automations. OpenCode's Node build does not load the guard, and
+in any other program the guard does nothing; see [Negative Results](#negative-results).
 
 Codex selects an executable/helper pair before each runtime starts, using
 `lib/codex-install.mjs`. The configured `CODEX_BIN` or PATH anchors the version;
@@ -837,6 +838,13 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
     closed, leave it running and give up the owned process tree and the job marker.
   - `BUN_OPTIONS` is ignored, because OpenCode's build ends its runtime options with
     `--`. `BUN_INSPECT_PRELOAD` still works.
+- **The guard's variable can reach a program that is not the job's server (2026-12-24).**
+  The guard deletes the variable, so a command its server starts does not get it. A server
+  that ignores the variable, as on Node, keeps it and hands it to every command. A `bun`
+  program among them loaded the guard, which dropped the row `automation:leader` from that
+  program's own database (reproduced with stand-ins for both, not with OpenCode's Node
+  build). Now the guard acts only in a process with the adapter's own `serve` arguments
+  and elsewhere only deletes the variable. A test fails when the two files disagree.
 - **The shared launcher must ignore `AGENT_COMPANION_JOB` (2026-11-23).**
   Codex requires the bridge at startup. Exiting the launcher in a marked Codex
   companion would stop the job. OpenCode skips registration in its plugin, and

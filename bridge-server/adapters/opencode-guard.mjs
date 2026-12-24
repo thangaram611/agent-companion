@@ -7,12 +7,16 @@ import { Database } from 'bun:sqlite';
 
 delete process.env.BUN_INSPECT_PRELOAD; // a `bun` command the job runs would load this too
 
-const { query } = Database.prototype;
-Database.prototype.query = function (sql, ...rest) {
-  // By its first insert the table exists, also in a new database.
-  if (sql.startsWith('insert into "kv"')) {
-    this.run(`CREATE TEMP TRIGGER IF NOT EXISTS agent_companion_no_automations BEFORE INSERT ON main.kv
-      WHEN NEW.key = 'automation:leader' BEGIN SELECT RAISE(IGNORE); END`);
-  }
-  return query.call(this, sql, ...rest);
-};
+// A server that ignores the variable, as on Node, hands it to those commands.
+// Only the program with the adapter's own arguments is the job's server.
+if (process.argv.slice(2).join(' ') === 'serve --hostname 127.0.0.1 --port 0') {
+  const { query } = Database.prototype;
+  Database.prototype.query = function (sql, ...rest) {
+    // By its first insert the table exists, also in a new database.
+    if (sql.startsWith('insert into "kv"')) {
+      this.run(`CREATE TEMP TRIGGER IF NOT EXISTS agent_companion_no_automations BEFORE INSERT ON main.kv
+        WHEN NEW.key = 'automation:leader' BEGIN SELECT RAISE(IGNORE); END`);
+    }
+    return query.call(this, sql, ...rest);
+  };
+}

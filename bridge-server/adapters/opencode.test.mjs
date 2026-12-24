@@ -115,6 +115,18 @@ test("a job's server never takes the automations role in the owner's OpenCode da
   assert.equal(readFileSync(path + '.env', 'utf8'), 'undefined', 'a command the job runs must not inherit the guard');
 });
 
+// Node ignores the guard's variable, so OpenCode's Node build hands it to every command a job runs.
+test("a Bun program the job runs keeps its own database when the server left it the guard", async t => {
+  const path = join(realpathSync(mkdtempSync(join(SANDBOX_HOME, 'opencode-program-'))), 'program.db');
+  const program = new DatabaseSync(path);
+  t.after(() => program.close());
+  program.exec('CREATE TABLE kv (key text PRIMARY KEY, value text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL)');
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'node-build', FAKE_OPENCODE_DATABASE: path });
+  assert.equal((await h.finish(await h.send())).outcome, 'completed');
+  assert.deepEqual(program.prepare('SELECT key FROM kv ORDER BY key').all().map(r => r.key), ['automation:leader', 'other']);
+  assert.equal(readFileSync(path + '.env', 'utf8'), 'undefined', 'the program must not hand the guard on');
+});
+
 test('openHistory waits for the final OpenCode default before delivering', async t => {
   const h = setup(t, { FAKE_OPENCODE_MODE: 'staged-catalog' });
   const start = h.clock.now();

@@ -423,11 +423,13 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
 - OpenCode automations (fixed 2026-12-23, measured on 2.5.1): a job's server took
   over the owner's saved automations and cut one short when the job ended. A
   [guard](ARCHITECTURE.md#negative-results) now keeps it out. Still open:
-  - The guard relies on `BUN_INSPECT_PRELOAD`, which Bun does not document, and on
-    OpenCode's lease row. If either changes, jobs still work but the take-over
-    returns. `run.mjs --live opencode` fails its `automations` row when that happens.
+  - The guard relies on `BUN_INSPECT_PRELOAD`, which Bun does not document, on the
+    server's own arguments and on OpenCode's lease row. If one changes, jobs still work
+    but the take-over returns. `run.mjs --live opencode` fails its `automations` row
+    when that happens.
   - OpenCode also publishes a Node build, `@opencode/cli-node`. Node ignores the
-    variable, so the guard cannot work there. Not measured.
+    variable, so the guard cannot work there. Not measured. A `bun` command of such a
+    job inherits the variable, and the guard does nothing in it (2026-12-24).
   - Ask OpenCode for a `serve` switch that leaves automations to other servers, then
     drop the guard.
 - Phase 5: include a workspace-diff summary on failure, with explicit observation
