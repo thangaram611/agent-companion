@@ -390,7 +390,7 @@ by user`, `Warning: …` and `Error: …`. A subagent's text and lines carry
 adapter keeps them out of the answer and the partial text. An `Error:` line is still
 the text of a turn with no answer. When a reply is cut off and retried, the next
 message replaces it, as in Copilot's saved session, also when a background subagent
-worked in between. One limit: a `usage_update` never says whose it is. A subagent's
+worked in between or the session's title or a setup update arrived. One limit: a `usage_update` never says whose it is. A subagent's
 right before the cut looks like the end of the parent's message, so the cut text stays. That session keeps an error, so
 the work summary lists it, and keeps nothing about a retry that worked.
 
@@ -428,7 +428,9 @@ new prompt. The bridge sums usage from both responses into the same turn. Queue
 waits for the turn to finish. Interrupt sends `session/cancel`, then the bridge
 prompts with the new text. All three were measured 2026-11-22 on agy 1.5.13,
 macOS, and steer again on 1.6.2 (2026-12-23). A steer that is not acknowledged in 10 s is
-`DeliveryUnknown`, like Copilot's, so an interrupt behind it can run. A fixed-choice question arrives as plain reply text and ends the turn.
+`DeliveryUnknown`, like Copilot's, so an interrupt behind it can run. It stays the turn's prompt,
+since agy may still read it: a later answer to it ends the job, and without one the job waits for a
+cancel. A fixed-choice question arrives as plain reply text and ends the turn.
 The parent answers with a follow-up.
 
 Claude Code pins a UUID with `--session-id` for fresh history and uses `--resume`
@@ -528,7 +530,8 @@ answer is also how OpenCode says that no default model exists.
 
 For Copilot, Antigravity and Grok the adapter writes a receipt request immediately after
 each prompt. Its answer proves the CLI read past the prompt. Only that answer or the
-prompt's own response acknowledges delivery. A session update never does, because setup
+prompt's own response acknowledges delivery. A refusal is such a response: the job fails with
+its reason, not as `delivery_unknown`. A session update never does, because setup
 and earlier work can still send one after the prompt is written. ACP has no native turn id:
 its JSON-RPC prompt id is retained as `nativeRefs.promptRequestId`. Retryable provider
 errors remain progress. Usage uses `lib/usage.mjs`'s shared counters and optional
@@ -1069,7 +1072,7 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   ends when the command does. A denied child is different: its parent still answers. A
   steer starts another reply, which waits for commands and children as usual. That wait
   leaves out a denied child, and every child once a child's child was denied, because
-  nothing names the one that will not report. Found in review with synthetic frames.
+  nothing names the one that will not report. That includes a child started after a later steer. Found in review with synthetic frames.
 
 **Grok wakes (measured 2026-12-24 on 2.0.25, scripted loopback model)**
 

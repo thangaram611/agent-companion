@@ -194,8 +194,15 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   command for the companion, for its subagent, for one of two subagents, for the
   companion while a subagent works, and for a subagent's own subagent. Each job ended
   by itself and its result showed the denial. [Findings](ARCHITECTURE.md#negative-results).
-  One limit: a subagent started by a subagent is not read into the summary. Its denied
-  command is named as a `permission_denied` error; a command it ran is not listed.
+  Three limits:
+  - A subagent started by a subagent is not read into the summary. Its denied command is
+    named as a `permission_denied` error; a command it ran is not listed.
+  - A steer that agy does not acknowledge in 10 s is reported as unknown and recorded
+    `not_delivered`, as for Copilot. agy may still read it, so the turn waits for its
+    answer: a late one ends the job as usual, and without one the job runs until it is
+    cancelled (2026-12-24, synthetic frames; no agy version was seen to do this).
+  - On a version that answers `end_turn` early, once a subagent's own subagent was denied
+    the turn waits for no subagent any more, also not for one started after a later steer.
 
 ### Grok Build
 
@@ -233,10 +240,12 @@ waits for the other background work. The last wake to end decides: a refused one
 fails the job with Grok's reason, which the work summary lists as an error, and an
 answered one completes it without reporting an earlier refusal.
 
-A command that ends with `will_wake: true` while no prompt runs holds the job until its
-wake starts (2026-12-24). One that ends during a prompt or a wake does not, because Grok
-can drop that wake without a word. Its wake started 5 to 18 ms after the turn. One that
-started more than 2 s after it would be missed.
+A command that ends with `will_wake: true` while no prompt runs holds the job until a
+wake starts (2026-12-24). The first wake to start ends that hold for every such command;
+with two commands the second wake started 7 to 8 ms after the first had ended. A command
+that ends during a prompt or a wake does not hold the job, because Grok can drop that wake
+without a word. Its wake started 5 to 18 ms after the turn. A wake that started more than
+2 s after the turn before it would be missed.
 
 Each wake ends with its own token counters, and the job's usage adds them to the
 prompt's. Usage is `partial` when a subagent, call or wake goes uncounted. The prompt's

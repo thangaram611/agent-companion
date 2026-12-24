@@ -356,8 +356,11 @@ export class AcpAdapter {
         : result?.stopReason === 'end_turn' ? 'completed' : result?.stopReason === 'cancelled' ? 'interrupted' : 'failed';
       if (turn.promptId === promptId) turn.outcome = outcome;
     }, err => {
-      accepted.reject(failure('DeliveryUnknown', err));
-      if (conn.dead || !conn.isAlive()) throw failure('ProviderLost', err);
+      if (conn.dead || !conn.isAlive()) {
+        accepted.reject(failure('DeliveryUnknown', err));
+        throw failure('ProviderLost', err);
+      }
+      acknowledge(); // A refusal is the prompt's own answer too: the CLI read it.
       if (turn.promptId === promptId) turn.done.resolve(refused(acp, err));
     }).then(() => {
       // A superseded prompt can answer last. Drain its usage before publishing the newest outcome.

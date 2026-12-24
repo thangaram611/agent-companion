@@ -100,9 +100,10 @@ for (const receipt of ['silent', 'error']) test(`ACP prompt error keeps the expl
   if (receipt === 'error') await sending;
   releasePrompt(h, 0);
   const result = await h.finish(await sending);
-  const code = receipt === 'silent' ? 'delivery_unknown' : 'failed';
-  assert.equal(result.outcome, code);
-  assert.equal(result.detail, receipt === 'silent' ? 'delivery_unknown' : 'prompt refused');
+  // A refusal is the prompt's own answer: the CLI read it, whatever became of the receipt.
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.detail, 'prompt refused');
+  assert.equal(h.frames('session/prompt').length, 1, 'a refused prompt is not sent again');
   assert.equal(Object.hasOwn(result, 'usage'), false, 'a refused request has no prompt counters');
   assert.equal(result.text, receipt === 'silent' ? 'prompt refused' : 'ready\n\nprompt refused');
   assert.doesNotMatch(JSON.stringify(result), /SECRET_/);
@@ -298,15 +299,13 @@ test('a terminal-only prompt response also acknowledges delivery', async (t) => 
   assert.equal((await h.finish(sent)).outcome, 'completed');
 });
 
-for (const fault of ['die-before-ack', 'prompt-error']) {
-  test(`delivery failure ${fault} is DeliveryUnknown with one prompt and no resend`, async (t) => {
-    const h = setup(t, { env: { ACP_FIXTURE_FAULT: fault, ACP_FAKE_RECEIPT: 'silent' } });
-    const result = await h.send();
-    assert.equal(result.outcome, 'delivery_unknown');
-    assert.equal(h.records.readJob(result.jobId).terminal.error, 'DeliveryUnknown');
-    assert.equal(h.frames('session/prompt').length, 1); assert.ok(result.stopEvidence.gone);
-  });
-}
+test('a companion that dies before it acknowledges is DeliveryUnknown with one prompt and no resend', async (t) => {
+  const h = setup(t, { env: { ACP_FIXTURE_FAULT: 'die-before-ack', ACP_FAKE_RECEIPT: 'silent' } });
+  const result = await h.send();
+  assert.equal(result.outcome, 'delivery_unknown');
+  assert.equal(h.records.readJob(result.jobId).terminal.error, 'DeliveryUnknown');
+  assert.equal(h.frames('session/prompt').length, 1); assert.ok(result.stopEvidence.gone);
+});
 
 for (const companion of ['copilot', 'grok', 'antigravity']) test(`the receipt acknowledges a ${companion} prompt that has no update yet`, async t => {
   const h = setup(t, { descriptor: getCompanionById(companion), env: { ACP_FAKE_BATCHES: '[[]]' } });
@@ -803,6 +802,7 @@ const answers = [
   ['a reply cut off and never finished', [said('Half an ans', 'one'), cut, usageUpdate, refused], 'Half an ans'],
   ["a reply cut off after a subagent's model call began inside it", [said('Half ', 'one'), usageUpdate, said('an ans', 'one'), cut, usageUpdate, said('Whole', 'two')], 'Whole'],
   ["a reply cut off after a subagent's tool finished inside it", [said('Half an ans', 'one'), { ...completed('kid-tool'), _meta: { 'github.com/copilot': { agentId: 'kid' } } }, cut, usageUpdate, said('Whole', 'two')], 'Whole'],
+  ['a reply cut off after the session title arrived inside it', [said('Half an ans', 'one'), { sessionUpdate: 'session_info_update', title: 'Fixture' }, cut, usageUpdate, said('Whole', 'two')], 'Whole'],
   ['a call retried after a finished message', [said('First answer.', 'one'), usageUpdate, retrying, usageUpdate, said('Second answer.', 'two')], 'First answer.\n\nSecond answer.'],
   ["a model's own Info: line", [said('Info: this is the model speaking', 'one')], 'Info: this is the model speaking'],
   ['text without an id that is no notice', [message('plain '), message('text'), command('c'), completed('c'), message('more')], 'plain text\n\nmore'],
@@ -1311,7 +1311,8 @@ test('Antigravity refuses steer before and after a turn', async t => {
 test('Antigravity fails the turn when the newest prompt is refused', async t => {
   const h = await scriptedAgy(t, [[message('A')], [{ error: { code: -32603, message: 'steer refused' } }]]);
   await h.begin();
-  await assert.rejects(h.adapter.steer({ text: 'more' }), { code: 'DeliveryUnknown' });
+  // The refusal answers the steer, as its receipt would have a moment earlier.
+  assert.equal((await h.adapter.steer({ text: 'more' })).accepted, true);
   const result = await h.adapter.turn.terminal;
   assert.equal(result.outcome, 'failed');
   assert.equal(result.detail, 'steer refused');
@@ -1552,6 +1553,17 @@ for (const [call, data, usage] of [
   assert.equal(result.detail, usedUp);
   assert.equal(result.text, 'partial\n\n' + usedUp);
   assert.deepEqual(result.usage, usage);
+});
+
+test('Grok refuses a prompt before it answers the receipt: the job still reports the reason, the text and the usage', async t => {
+  const data = { message: usedUp, promptUsage: { inputTokens: 11, outputTokens: 7, totalTokens: 18, usageIsIncomplete: true } };
+  const h = setup(t, { descriptor: getCompanionById('grok'), env: { ACP_FAKE_HOLD: RECEIPT,
+    ACP_FAKE_BATCHES: JSON.stringify([[], [message('partial'), { error: { code: -32003, message: 'Rate limited', data } }]]) } });
+  const sending = h.send();
+  await heldReceipts(h, 1);
+  h.adapters[0].connection._sendNotification('_fixture/next', {});
+  const result = await h.finish(await sending);
+  assert.deepEqual([result.outcome, result.detail, result.text, result.usage?.total_tokens], ['failed', usedUp, 'partial\n\n' + usedUp, 18]);
 });
 
 // Measured on 2.0.25 (2026-12-23): a refused sign-in is "Internal error" with a reason that spans lines.

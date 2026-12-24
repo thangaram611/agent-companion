@@ -1,6 +1,7 @@
 export const ACP_PROTOCOL_VERSION = 1;
 const SPAWN_INIT_TIMEOUT_MS = 30 * 1000;
 const JSONRPC_METHOD_NOT_FOUND = -32601;
+const SESSION_NEWS = new Set(['session_info_update', 'available_commands_update', 'config_option_update']);
 
 function extractOutputPreview(update) {
   const ro = update.rawOutput;
@@ -180,8 +181,9 @@ export class AcpConnection {
       if (!collector) return;
 
       let streamEvent = null;
-      // Only an unfinished message can be cut off. The parent's next step finishes it, a subagent's does not.
-      if (kind !== 'agent_message_chunk' && this.descriptor.acp.aside?.(update) !== 'subagent') collector._messageOver = true;
+      // Only an unfinished message can be cut off. The parent's next step finishes it. A subagent's does not,
+      // nor does the session's title or a setup update, which arrive at any time.
+      if (kind !== 'agent_message_chunk' && !SESSION_NEWS.has(kind) && this.descriptor.acp.aside?.(update) !== 'subagent') collector._messageOver = true;
 
       switch (kind) {
         case 'agent_thought_chunk': {
