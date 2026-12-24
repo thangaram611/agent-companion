@@ -31,10 +31,12 @@ async function claimAutomations(path) {
 }
 
 const row = { pid: process.pid, ppid: process.ppid, pgid: process.pid, birthTime: `${process.pid}:${performance.timeOrigin}` };
+// A Bun program the job runs. Its one argument reads like the server's five.
+const PROGRAM = 'serve --hostname 127.0.0.1 --port 0';
 if (process.argv[2] === 'tool') {
   process.send(row);
   process.on('message', () => {});
-} else if (process.argv[2] === 'bun') {
+} else if (process.argv[2] === PROGRAM) {
   await claimAutomations(process.env.FAKE_OPENCODE_DATABASE);
 } else {
   const dir = process.env.FAKE_OPENCODE_DIR;
@@ -57,7 +59,7 @@ if (process.argv[2] === 'tool') {
   if (process.argv[2] !== 'serve') process.exit(90); // readiness must not probe
   if (mode === 'crash') process.exit(1);
   if (mode === 'automations') await claimAutomations(process.env.FAKE_OPENCODE_DATABASE);
-  if (mode === 'node-build') spawnSync(process.execPath, [import.meta.filename, 'bun'], { stdio: 'inherit' });
+  if (mode === 'node-build') spawnSync(process.execPath, [import.meta.filename, PROGRAM], { stdio: 'inherit' });
   const capture = mode === 'background' && JSON.parse(readFileSync(new URL('../fixtures/opencode-background-2.4.0.json', import.meta.url)))[process.env.FAKE_OPENCODE_CAPTURE || 'timeout'];
   let replaySession, replayRunning;
   const store = join(dir, 'history.json');

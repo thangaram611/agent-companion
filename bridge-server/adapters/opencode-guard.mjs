@@ -9,7 +9,7 @@ delete process.env.BUN_INSPECT_PRELOAD; // a `bun` command the job runs would lo
 
 // A server that ignores the variable, as on Node, hands it to those commands.
 // Only the program with the adapter's own arguments is the job's server.
-if (process.argv.slice(2).join(' ') === 'serve --hostname 127.0.0.1 --port 0') {
+if (JSON.stringify(process.argv.slice(2)) === '["serve","--hostname","127.0.0.1","--port","0"]') {
   const { query } = Database.prototype;
   Database.prototype.query = function (sql, ...rest) {
     // By its first insert the table exists, also in a new database.
