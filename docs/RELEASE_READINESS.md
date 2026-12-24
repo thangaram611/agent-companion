@@ -1,8 +1,8 @@
 # Release Readiness
 
-Last updated: 2026-12-19
+Last updated: 2026-12-24
 
-Release metadata is `1.3.1` in the plugin manifests and the private bridge
+Release metadata is `1.4.0` in the plugin manifests and the private bridge
 package. Readiness requires the gates below on the reviewed candidate commit;
 installed versions and a matching wire fixture do not establish live transport
 qualification. Product vocabulary and supported capabilities belong in
@@ -265,6 +265,71 @@ while a required capability remains unqualified.
 Record the candidate commit, binary versions and results with the release.
 Use isolated state/runtime directories for smokes, stop probe-owned processes,
 and verify fresh CI on that exact commit before publication.
+
+## 1.4.0 record (2026-12-24)
+
+- Candidate: main at `8cf9d87`, 40 commits after the 1.3.1 tag, plus the 1.4.0
+  version commit; CI on that exact commit is required before publication.
+- What it carries: steer for a running Copilot job, the accepted pins for all
+  six CLIs with the Codex 0.180.0 contract, and a hardening pass over job
+  control, delivery acknowledgement, Grok and Antigravity turn ends, the
+  OpenCode automations guard, and the transcript readers and views.
+- Reviews of the candidate. Two independent reviews of main at `44af6ed`
+  found about sixteen defects. The gravest: Codex's command `processId` is a
+  random number, not a process id, and the supervisor signalled whatever
+  process had it at a job's end; saved results on the operator host hold four
+  such attempts that the system refused. The fixes are `4ca5964` through
+  `67ec1e4`. A second review of only those fixes found nine more items: six
+  are fixed in `ced21d9` through `765d83d` and three are written down as
+  limits in [MVP_TRACKER.md](MVP_TRACKER.md) (an Antigravity steer of unknown
+  delivery, a subagent started after a subagent's own subagent was denied,
+  and one flag for every promised Grok wake). Each fix starts from a test
+  that fails on the code before it.
+- CI's own command on the 1.4.0 version tree, locally on Node 26.15.1:
+  1,421 of 1,421 pass in 72 files, with Codex CLI 0.180.0 installed and its
+  contract comparison passing. The audit first reported one low advisory,
+  GHSA-fchq-xxfc-3c5m in hono's AWS Lambda adapter. hono comes in through the
+  MCP SDK's HTTP transports and the bridge, which serves stdio only, never
+  loads that adapter. `8cf9d87` moves hono from 4.13.18 to 4.13.28 in the
+  lockfile and the audit is at 0 vulnerabilities. The full run used the
+  installed packages with 4.13.18; on a clean `npm ci` of the new lockfile the
+  nine test files that load the bridge server pass, 120 of 120.
+- Upgrade check on the candidate, static: Codex CLI 0.180.0, Claude Code
+  2.1.357, OpenCode 2.5.1, Copilot CLI 1.0.129 and Grok Build 2.0.25 are
+  `same`, and Antigravity 1.6.2 is `partial` as always, since a signed-out
+  `agy` exposes only its initialization. The check exits 0.
+- Upgrade check on the candidate, scripted live pass on the same installed
+  CLIs: 18 scenarios green. Command, cold follow-up and interrupt on Claude,
+  Codex, Copilot, OpenCode and Grok, OpenCode's HTTP 500 and its new
+  `automations` scenario, and Grok's background wake. With the guard's
+  argument check broken on purpose, the `automations` scenario fails.
+- Grok Build 2.0.25 with a scripted model and a throwaway home: a wake
+  promised while no prompt ran started in 54 of 54 cases, one promised during
+  a prompt or a wake had no wake of its own in 8 of 15. Ten sequences ended
+  by themselves on the final code: a command the model reads during its
+  prompt, two commands together and staggered, a subagent ending during the
+  turn, and an interrupt. A subagent the model waited for was counted in the
+  prompt's usage (100,003 output tokens of 100,003); one in the background
+  was not.
+- Antigravity on agy 1.6.2, signed in on the operator's account: new and
+  cold follow-up jobs, a long command, a steer, a subagent and five denial
+  cases each ended by themselves with the denial in the result. Not rerun on
+  the final code: a steer under the receipt-only acknowledgement, which rests
+  on unit tests and the receipt answers captured in those runs.
+- Two real bridges on one state folder, with the end snapshot held for 3 s:
+  the second bridge saved the finished job as lost in 5 of 5 runs before the
+  job-owner fix, and the lead was woken once with the right result in 10 of
+  10 after it.
+- Packaging on the 1.4.0 manifests: the Codex package validator passes and
+  installs `1.4.0` into its isolated home. `claude plugin validate .` on Claude
+  Code 2.1.357 passes with two warnings: the `CLAUDE.md` at the plugin root is
+  not loaded as plugin context, and an untracked `assets/.DS_Store` on the
+  operator's disk, which no clone holds. `claude plugin test .` passes, 18 of
+  18.
+- Not rerun for this release: the Homebrew upgrade probes (the formula moves
+  to 1.4.0 after the tag), setup on the operator host, manual smoke gates 3
+  and 4, the direct-lead host scenarios, a real delegated send to an OpenCode
+  and to a Copilot default, and a Grok job on a signed-in model.
 
 ## 1.3.1 record (2026-12-19)
 
