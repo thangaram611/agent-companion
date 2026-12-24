@@ -291,7 +291,7 @@ sender, mode, state and first line, including `not_delivered` messages.
   updates cross the prompt, so the receipt request acknowledges delivery. At
   `end_turn`, keep the turn open while a non-daemon command is running or a
   subagent from this turn has yet to report. agy 1.6.2 holds its own prompt for
-  both; 1.5.13 did not. A denial ends the prompt at once and its
+  both; 1.5.13 did not. A denial ends the denied agent's turn at once and a denied
   subagent stays `ALIVE` on disk forever, so it must not hold the turn or a
   later one. Google's terms permit calling the unmodified CLI
   from another harness. The bridge never reads the login's token, calls

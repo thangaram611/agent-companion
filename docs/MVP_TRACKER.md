@@ -178,13 +178,13 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
     the macOS Homebrew build. The auth probe reports unknown outside macOS.
   - The reader handles `SUBAGENT_STATE_KILLED`, unseen here. `schedule`
     timers have not been measured and do not hold a turn open.
-- Antigravity on agy 1.6.2 (measured 2026-12-23, macOS, signed in): new and cold
-  follow-up jobs, a command, a long command, steer, a subagent, and a denied command
-  for the companion and for its subagent. [Findings](ARCHITECTURE.md#negative-results).
-  Unmeasured:
-  - Two subagents, one denied and one still working. The bridge waits for the second.
-  - The companion's own call denied while a subagent works. The bridge does not wait.
-  - A subagent started by a subagent. Its work is not in the summary.
+- Antigravity on agy 1.6.2 (measured 2026-12-23 and 2026-12-24, macOS, signed in): new
+  and cold follow-up jobs, a command, a long command, steer, a subagent, and a denied
+  command for the companion, for its subagent, for one of two subagents, for the
+  companion while a subagent works, and for a subagent's own subagent. Each job ended
+  by itself and its result showed the denial. [Findings](ARCHITECTURE.md#negative-results).
+  One limit: a subagent started by a subagent is not read into the summary. Its denied
+  command is named as a `permission_denied` error; a command it ran is not listed.
 
 ### Grok Build
 

@@ -994,9 +994,18 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   agy cancelled that child alone: it saved a `system` notice naming it, not the
   notice a `session/cancel` leaves for all children. So a denial drops the child it
   names, and another child is still waited for. A denial that names no child of the
-  session is taken as the companion's own and ends the hold for all of them. Whether
-  a child outlives its parent's denied call is unmeasured. A denial that leaves
-  nothing open ends a wait at once, because no answer follows one.
+  session is taken as the companion's own and ends the hold for all of them. A
+  denial that leaves nothing open ends a wait at once, because no answer follows one.
+- **A denial ends one agent's turn, not the prompt (2026-12-24).** The prompt
+  answered 4 ms after the denial only when nothing else in the session was working.
+  With a second child still writing files, it stayed open, that child finished and
+  the parent answered after 60 s. With the companion's own call denied while a child
+  worked, it stayed open for 33 s until the child had finished, then answered
+  `end_turn` with no reply text: the companion's turn was over and nobody read the
+  child's report. A child's own child sends its request under its own id, which is no
+  child of the session. There the prompt ended 4 ms after the denial, and the direct
+  child stayed `ALIVE` without a report, so only the rule for a denial that names no
+  child ended the job. Its result named the request as a `permission_denied` error.
 - **`ALIVE` is not evidence of work.** The child's file also stayed `ALIVE` after
   `session/cancel` and after the process exited. Reading it on a later job would
   hold that job forever. Only children that appear after the prompt is sent count.
