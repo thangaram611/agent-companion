@@ -78,7 +78,6 @@ export class CodexAdapter {
     this.reader = new LineReader();
     this.buffered = [];
     this.messages = new Map();
-    this.descendants = new Set();
     this.steers = new Set();
     this.progress = { lastActivityAt: null, activeCommand: null, retry: null, partialText: '' };
     this.done = deferred();
@@ -87,7 +86,7 @@ export class CodexAdapter {
   }
 
   async start({ cwd, env = this.env, supervisor, checkContract = true }) {
-    this.cwd = cwd; this.env = env; this.supervisor = supervisor;
+    this.cwd = cwd; this.env = env;
     this.sandbox = codexAppServerSandbox(env);
     try {
       if (this.closed) throw new Error('adapter closed');
@@ -301,19 +300,8 @@ export class CodexAdapter {
     }
   }
 
-  _recordPid(value) {
-    const pid = Number(value);
-    if (Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid && !this.descendants.has(pid)) {
-      this.descendants.add(pid);
-      // Not recorded (no census, or no such process yet): the pid's next report tries again.
-      void Promise.resolve().then(() => this.supervisor.recordDescendant(pid))
-        .then((recorded) => { if (!recorded) this.descendants.delete(pid); }, (err) => this._lost(err));
-    }
-  }
-
   _item(item, completed) {
     if (!item) return;
-    this._recordPid(item.processId);
     if (item.type === 'agentMessage' && completed) this.messages.set(item.id, { text: item.text, phase: item.phase });
     if (item.type === 'commandExecution') {
       if (completed && this.commandId === item.id) { this.commandId = null; this.progress.activeCommand = null; }
@@ -325,7 +313,6 @@ export class CodexAdapter {
     if (this.terminal || this.lost) return;
     const turnId = p.turnId ?? p.turn?.id;
     if (turnId && turnId !== this.nativeTurnId) return;
-    this._recordPid(p.processId);
     this._metadata(p);
     if (method === 'model/rerouted') this.effectiveModel = p.toModel;
     this.progress.lastActivityAt = at;

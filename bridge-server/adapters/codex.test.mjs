@@ -73,7 +73,7 @@ if (process.argv[2] === 'app-server') {
   const row = { pid: process.pid, ppid: process.ppid, pgid: process.pid, birthTime: process.pid + ':' + performance.timeOrigin };
   if (process.env.CODEX_TEST_TREE === 'yes') {
     const worker = fork(${JSON.stringify(treeFile)}, ['root', 'ignore'], { detached: true, stdio: ['pipe', 'ignore', 'ignore', 'ipc'] });
-    worker.on('message', (message) => process.send({ commandPid: worker.pid, rows: [row, ...message.rows] }));
+    worker.on('message', (message) => process.send({ rows: [row, ...message.rows] }));
   } else process.send({ rows: [row] });
   process.stdin.on('end', () => { if (process.connected) process.disconnect(); });
 }
@@ -111,9 +111,6 @@ if (process.argv[2] === 'app-server') {
       })]));
       return child;
     };
-    supervisor.reported = [];
-    const recordDescendant = supervisor.recordDescendant.bind(supervisor);
-    supervisor.recordDescendant = (pid) => { supervisor.reported.push(pid); return recordDescendant(pid); };
     supervisors.push(supervisor);
     return supervisor;
   };
@@ -311,35 +308,19 @@ for (const method of ['error', 'turn/failed', 'turn/completed']) test(`${method}
 
 test('interrupt uses the active turn, reports interrupted and removes the real process tree', async (t) => {
   const h = setup(t, { fault: 'interrupt', tree: true }); const sent = await h.send();
-  const supervisor = h.supervisors[0], pid = supervisor.fixture.commandPid;
-  await h.emit(note('item/started', { threadId: 'T1', turnId: 'TURN1', item: threadItem('commandExecution', { id: 'cmd', command: 'fixture command', processId: String(pid) }) }));
+  const supervisor = h.supervisors[0];
+  // Codex numbers its commands itself. The number is not a pid: the census finds the tree.
+  supervisor.recordDescendant = () => assert.fail('a Codex command number was taken for a pid');
+  await h.emit(note('item/started', { threadId: 'T1', turnId: 'TURN1', item: threadItem('commandExecution', { id: 'cmd', command: 'fixture command', processId: '55015' }) }));
   await until(() => h.records.readJob(sent.jobId).progress?.activeCommand);
   assert.equal(h.records.readJob(sent.jobId).progress.activeCommand, 'fixture command');
-  assert.ok(supervisor.reported.includes(pid));
-  await h.emit(note('item/commandExecution/terminalInteraction', { threadId: 'T1', turnId: 'TURN1', itemId: 'cmd', processId: String(supervisor.fixture.rows.at(-1).pid), stdin: '' }));
-  await until(() => supervisor.reported.length === 2);
+  await h.emit(note('item/commandExecution/terminalInteraction', { threadId: 'T1', turnId: 'TURN1', itemId: 'cmd', processId: '55015', stdin: '' }));
   const result = await h.controller.cancel({ thread: 'child', jobId: sent.jobId });
   assert.equal(result.outcome, 'interrupted'); assert.equal(result.cause, 'owner_stop');
   assert.equal(result.stopEvidence.gone, true);
   assert.equal(supervisor.serialize().processes.length, 4);
   assert.ok(result.stopEvidence.signals.some((s) => s.signal === 'SIGKILL'));
   assert.deepEqual(h.trace().find((m) => m.method === 'turn/interrupt').params, { threadId: 'T1', turnId: 'TURN1' });
-});
-
-test('a census that fails while recording a reported command pid keeps the job running, and the next report records it', async (t) => {
-  const h = setup(t, { tree: true }); const sent = await h.send();
-  const supervisor = h.supervisors[0], pid = supervisor.fixture.commandPid;
-  const table = supervisor.processTable;
-  let failures = 1;
-  supervisor.processTable = async () => { if (failures) { failures--; throw new Error('ps timed out after 1000 ms'); } return table(); };
-  const started = note('item/started', { threadId: 'T1', turnId: 'TURN1', item: threadItem('commandExecution', { id: 'cmd', command: 'fixture command', processId: String(pid) }) });
-  await h.emit(started);
-  await until(() => supervisor.serialize().censusError);
-  await h.emit(note('item/commandExecution/terminalInteraction', { threadId: 'T1', turnId: 'TURN1', itemId: 'cmd', processId: String(pid), stdin: '' }));
-  await until(() => supervisor.serialize().processes.some((p) => p.pid === pid));
-  await h.emit(terminal());
-  const result = await h.wait(sent.jobId);
-  assert.equal(result.outcome, 'completed');
 });
 
 test('a control request to an exited fake rejects, so a job that failed to start cannot stall a test', async (t) => {

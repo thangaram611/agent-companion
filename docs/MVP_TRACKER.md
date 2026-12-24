@@ -152,6 +152,11 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   gone (2026-12-23). After a bridge SIGKILL no watcher runs. Recovery then finds a
   helper left inside the group but does not stop it, so the thread refuses a follow-up
   until that helper exits (2026-12-24).
+- A group number that is reused and given up again between two listings cannot be told from
+  the job's own group. If the companion had exited, a process left in that group is taken
+  for the job's and stopped (2026-12-24). Listings are 2 s apart while a job runs. After a
+  bridge SIGKILL the next one can be much later, but recovery stops nothing: it refuses
+  follow-ups until that process exits.
 - Catalog readiness reflects the last check unless a missing binary now resolves.
   The catalog then reports “not checked”. Models requiring a session to
   enumerate are reported as such; reading the catalog starts no session.

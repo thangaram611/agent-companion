@@ -1,6 +1,7 @@
 import '../sandbox-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -271,6 +272,48 @@ for (const named of [undefined, at(5)]) test(`a row under the exited root’s ow
   assert.deepEqual(signals, []);
 });
 
+for (const named of [undefined, at(5)]) test(`a reused group number stays someone else’s after the process that reused it has gone (${named ? 'named' : 'never named'})`, async () => {
+  const { supervisor, signals, rows, pgid } = await exitedRoot((pgid) => [
+    { pid: pgid, pgid, birthTime: at(6) }, { pid: 990001, pgid, birthTime: at(7) },
+  ], (rows, pid) => rows.delete(pid), named);
+  await supervisor.census();
+  rows.delete(pgid);
+  // The cleanup watcher and recovery have only the saved record. It proves nothing about a root that was never named.
+  if (named) assert.equal((await new ProcessSupervisor({ record: supervisor.saved, processTable: async () => rows }).verifyGone()).gone, true);
+  assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(signals, []);
+});
+
+for (const named of [undefined, at(5)]) test(`a listing that still shows the root as it exits does not give up its group (${named ? 'named' : 'never named'})`, async () => {
+  const { supervisor, signals, rows, pgid } = await exitedRoot((pgid) => [
+    { pid: pgid, pgid, birthTime: at(5) }, { pid: 990001, pgid, birthTime: at(6) },
+  ], (rows, pid) => rows.delete(pid), named);
+  if (named) await supervisor.census(); // The start's own listing showed the root that was never named.
+  rows.delete(pgid);
+  assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(signals, [[990001, 'SIGTERM']]);
+});
+
+test('a zombie counts as gone, and a zombie root still leaves its group to the job', async () => {
+  const root = { pid: 990000, pgid: 990000, birthTime: at(5), state: 'Zs' }, helper = { pid: 990001, pgid: 990000, birthTime: at(6), state: 'S' };
+  assert.equal((await savedRoot(at(5), [root]).supervisor.verifyGone()).gone, true);
+  const { supervisor, signals } = savedRoot(at(5), [root, helper], (table, pid) => table.set(pid, { ...table.get(pid), state: 'Z' }));
+  assert.deepEqual((await supervisor.verifyGone()).survivors.map((p) => p.pid), [helper.pid]);
+  assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(signals, [[helper.pid, 'SIGTERM']]);
+});
+
+test('ps shows a child that nobody waited for as a zombie, and it counts as gone', async (t) => {
+  // The shell becomes a sleep, which never waits for the child it inherited.
+  const parent = spawn('/bin/sh', ['-c', 'true & echo $!; exec sleep 60'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => parent.kill('SIGKILL'));
+  const pid = Number((await once(parent.stdout, 'data'))[0]);
+  const processTable = () => readProcessTable(new ManualClock());
+  let row;
+  await until(async () => { row = (await processTable()).get(pid); return row.state.startsWith('Z'); }, 'a zombie');
+  assert.equal((await new ProcessSupervisor({ record: { processes: [row] }, processTable }).verifyGone()).gone, true);
+});
+
 test('a helper of an unidentified root that survives SIGKILL is a survivor, and its saved record never verifies', async () => {
   const { supervisor, signals, rows } = await exitedRoot((pgid) => [{ pid: 990001, pgid, birthTime: at(5) }], () => {});
   const evidence = await supervisor.terminate({ graceMs: 0 });
@@ -316,7 +359,7 @@ test('four late listings at any step of a close neither spare the tree nor leave
 
 test('a census that fails while recording a reported pid notes the error and does not reject', async () => {
   const root = { pid: 91001, pgid: 91001, ppid: 1, birthTime: 'root' };
-  const reported = { pid: 91002, pgid: 91002, ppid: 1, birthTime: 'later' };
+  const reported = { pid: 91002, pgid: 91002, ppid: root.pid, birthTime: 'later' };
   let fail = true;
   const supervisor = new ProcessSupervisor({ clock: new ManualClock(), record: { ...root, processes: [root] },
     processTable: async () => { if (fail) { fail = false; throw new Error('ps timed out after 1000 ms'); } return new Map([[root.pid, root], [reported.pid, reported]]); } });
@@ -342,11 +385,12 @@ test('a failed ps says whether it timed out or exited, with its first stderr lin
 test('two-second census and reported escaped descendants retain birth identities after reparenting', async () => {
   const clock = new ManualClock();
   const root = { pid: 91001, pgid: 91001, ppid: 1, birthTime: 'root' };
-  const escaped = { pid: 91002, pgid: 91002, ppid: 1, birthTime: 'escaped' };
+  const escaped = { pid: 91002, pgid: 91002, ppid: root.pid, birthTime: 'escaped' };
   const leaf = { pid: 91003, pgid: 91002, ppid: 91002, birthTime: 'leaf' };
-  const rows = new Map([[root.pid, root], [escaped.pid, escaped], [leaf.pid, leaf]]);
+  const rows = new Map([[root.pid, root], [escaped.pid, escaped]]);
   const supervisor = new ProcessSupervisor({ clock, record: { ...root, processes: [root] }, processTable: async () => rows });
   await supervisor.recordDescendant(escaped.pid);
+  rows.set(leaf.pid, leaf);
   supervisor._schedule();
   await clock.advance(1999);
   assert.equal(supervisor.serialize().processes.length, 2);
@@ -359,26 +403,19 @@ test('two-second census and reported escaped descendants retain birth identities
   assert.equal(clock.timers.size, 0);
 });
 
-test('a reported pid that names a process older than the root is a collision, not a descendant', async () => {
-  // Incident 2026-11-09: Codex reported process_id 1129; that pid was a system
-  // daemon born on Oct 29 under a root spawned on Nov 9.
+test('a reported pid is adopted only as a descendant of the job, and any other process under that number is never signalled', async () => {
+  // Codex numbers its commands at random, so a reported number can be anyone's pid (measured 2026-12-24).
   const root = { pid: 54618, pgid: 54618, ppid: 1, birthTime: 'Mon Nov 9 09:36:57 2026' };
-  const daemon = { pid: 1129, pgid: 1129, ppid: 1, birthTime: 'Thu Oct 29 04:59:21 2026' };
-  const escaped = { pid: 55615, pgid: 55615, ppid: 1, birthTime: 'Mon Nov 9 09:37:46 2026' };
-  const sameSecond = { pid: 54650, pgid: 54650, ppid: 1, birthTime: root.birthTime };
-  const rows = new Map([root, daemon, escaped, sameSecond].map((row) => [row.pid, row]));
-  const signals = [];
-  const supervisor = new ProcessSupervisor({ clock: new ManualClock(), record: { ...root, processes: [root] }, processTable: async () => rows,
-    signal: (pid, sig) => { signals.push([pid, sig]); if (pid === daemon.pid) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); } });
-  assert.equal(await supervisor.recordDescendant(daemon.pid), false);
-  assert.equal(await supervisor.recordDescendant(escaped.pid), true);
-  assert.equal(await supervisor.recordDescendant(sameSecond.pid), true);
-  assert.deepEqual(supervisor.serialize().processes.map((p) => p.pid), [root.pid, escaped.pid, sameSecond.pid]);
-  rows.delete(root.pid); rows.delete(escaped.pid); rows.delete(sameSecond.pid);
-  const evidence = await supervisor.verifyGone();
-  assert.equal(evidence.gone, true); assert.deepEqual(evidence.survivors, []);
-  await supervisor._signal('SIGTERM');
-  assert.equal(signals.some(([pid]) => pid === daemon.pid), false);
+  const child = { pid: 55615, pgid: 55615, ppid: root.pid, birthTime: 'Mon Nov 9 09:37:46 2026' };
+  const stranger = { pid: 55616, pgid: 55616, ppid: 1, birthTime: 'Mon Nov 9 09:37:46 2026' };
+  const rows = new Map([root, child, stranger].map((row) => [row.pid, row])), signals = [];
+  const supervisor = new ProcessSupervisor({ clock: new ManualClock(), record: { ...root, processes: [root] }, processTable: async () => new Map(rows),
+    signal: (pid, sig) => { signals.push(pid); if (pid > 0) rows.delete(pid); } });
+  assert.equal(await supervisor.recordDescendant(stranger.pid), false);
+  assert.equal(await supervisor.recordDescendant(child.pid), true);
+  assert.deepEqual(supervisor.serialize().processes.map((p) => p.pid), [root.pid, child.pid]);
+  assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(signals, [-root.pid, root.pid, child.pid]);
 });
 
 test('births compare in UTC when the bridge runs in a daylight-saving zone', async (t) => {
@@ -387,10 +424,9 @@ test('births compare in UTC when the bridge runs in a daylight-saving zone', asy
   process.env.TZ = 'America/New_York'; // Node applies this at once. 02:00 to 03:00 on 14 March 2027 does not exist there.
   assert.equal(new Date(2027, 2, 14, 12).getTimezoneOffset(), 240);
   const before = 'Sun Mar 14 02:59:59 2027', after = 'Sun Mar 14 03:00:01 2027';
-  for (const [rootBorn, reportedBorn, adopted] of [[before, after, true], [after, before, false]]) {
-    const root = { pid: 91001, pgid: 91001, ppid: 1, birthTime: rootBorn }, reported = { pid: 91002, pgid: 91002, ppid: 1, birthTime: reportedBorn };
-    const supervisor = new ProcessSupervisor({ record: { ...root, processes: [root] }, processTable: async () => new Map([root, reported].map((row) => [row.pid, row])) });
-    assert.equal(await supervisor.recordDescendant(reported.pid), adopted, `root ${rootBorn}, reported ${reportedBorn}`);
+  for (const [rootBorn, leftBorn, gone] of [[before, after, false], [after, before, true]]) {
+    const { supervisor } = savedRoot(rootBorn, [{ pid: 990001, pgid: 990000, birthTime: leftBorn }]);
+    assert.equal((await supervisor.verifyGone()).gone, gone, `root ${rootBorn}, left in its group ${leftBorn}`);
   }
 });
 
@@ -423,15 +459,15 @@ test('real sibling process tree stays alive when the first owned tree closes', a
 
 test('handoff quiescence includes an already pending adapter descendant lookup', async () => {
   const { deferred } = await import('./helpers.mjs');
-  const scan = deferred();
-  const supervisor = new ProcessSupervisor({ clock: new ManualClock(), processTable: () => scan.promise });
+  const scan = deferred(), root = { pid: 91001, pgid: 91001, ppid: 1, birthTime: 'root' };
+  const supervisor = new ProcessSupervisor({ clock: new ManualClock(), record: { ...root, processes: [root] }, processTable: () => scan.promise });
   const pending = supervisor.recordDescendant(91234);
   let drained = false;
   const quiescent = supervisor.quiesce().then(() => { drained = true; });
   await Promise.resolve(); assert.equal(drained, false);
-  scan.resolve(new Map([[91234, { pid: 91234, pgid: 91234, birthTime: 'reported' }]]));
+  scan.resolve(new Map([[root.pid, root], [91234, { pid: 91234, pgid: 91234, ppid: root.pid, birthTime: 'reported' }]]));
   await pending; await quiescent;
-  assert.equal(supervisor.serialize().processes[0].pid, 91234);
+  assert.equal(supervisor.serialize().processes[1].pid, 91234);
 });
 
 test('pidAlive treats a foreign-owned pid as alive, not as dead', () => {

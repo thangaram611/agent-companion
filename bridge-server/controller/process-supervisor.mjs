@@ -28,7 +28,9 @@ export function readProcessTable(clock = systemClock) {
   });
 }
 const identity = ({ pid, pgid, birthTime }) => ({ pid, pgid, birthTime });
-const matches = (record, row) => Boolean(row && record.birthTime && record.birthTime === row.birthTime);
+// A zombie has exited: only its parent has not asked for its status yet.
+const running = (row) => row && !row.state?.startsWith('Z');
+const matches = (record, row) => Boolean(running(row) && record.birthTime && record.birthTime === row.birthTime);
 // ps prints lstart in UTC (TZ above) to the second. Unparseable fixture values never compare.
 const bornAt = (birthTime) => Date.parse(`${birthTime} UTC`);
 
@@ -93,36 +95,31 @@ export class ProcessSupervisor {
   recordDescendant(pid) {
     if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid || this.sealed) throw new Error('invalid descendant');
     return this._track(async () => {
-      // A reported pid is cleanup evidence, not the provider's health: a census
-      // that fails here is noted, as the two-second census notes its own.
-      let table;
-      try { table = await this.processTable(); }
+      // A reported pid says only when to look. Whether it is ours is decided by ancestry:
+      // the number can belong to anyone (Negative Results, "Provider-reported pids").
+      // It is cleanup evidence, not the provider's health: a census that fails here is
+      // noted, as the two-second census notes its own.
+      try { return (await this._census()).has(pid); }
       catch (err) { this.record.censusError = err.message; this._publish(); return false; }
-      const row = table.get(pid);
-      if (!row) return false;
-      // A provider-reported pid is evidence, not identity. Measured 2026-11-09:
-      // Codex reported process_id 1129 for a command and that pid belonged to a
-      // system daemon born eleven days before our root; adopting it made cleanup
-      // unverifiable (EPERM) and locked the conversation. Nothing we spawned can
-      // be older than the root, so such a row is a collision, not a descendant.
-      if (bornAt(row.birthTime) < bornAt(this.record.birthTime)) return false;
-      this._remember(row); this._publish(); return true;
     });
   }
   // Ancestry cannot find a helper whose root has exited, but it is still in the
   // group the root led. A group keeps its number until its last member is gone,
-  // so the members are ours unless one is older than the root, or a new process
-  // already has the root's pid: then the group died and the number was reused.
+  // so the members are ours unless one is older than the root.
   // The cleanup watcher and recovery did not see the exit, but a named root missing
   // from their listing has exited.
-  _orphaned(table) { return (this.exited || this.record.birthTime) && !table.has(this.record.pid); }
+  _orphaned(table) { return (this.exited || this.record.birthTime) && !running(table.get(this.record.pid)); }
   async _list() {
-    const table = await this.processTable();
-    if (this._orphaned(table)) {
-      const since = this.record.birthTime ? bornAt(this.record.birthTime) : this.spawnedAt, known = this.record.processes.length;
-      for (const row of table.values()) if (row.pgid === this.record.pgid && !(bornAt(row.birthTime) < since)) this._remember(row);
-      if (this.record.processes.length > known) this._publish(); // Recovery has only the saved record.
+    const { exited } = this, table = await this.processTable();
+    const { pid, pgid, birthTime, processes: { length: known } } = this.record, holder = table.get(pid);
+    // Another process has the root's pid: the group died and its number was reused. It is not
+    // ours again when that process exits. An unnamed root can still be this row until its exit is seen.
+    if (holder && (exited || birthTime) && holder.birthTime !== birthTime) this.record.pgid = null;
+    else if (this._orphaned(table)) {
+      const since = birthTime ? bornAt(birthTime) : this.spawnedAt;
+      for (const row of table.values()) if (row.pgid === pgid && !(bornAt(row.birthTime) < since)) this._remember(row);
     }
+    if (this.record.pgid !== pgid || this.record.processes.length > known) this._publish(); // Recovery has only the saved record.
     return table;
   }
   _remember(row) {
@@ -147,7 +144,7 @@ export class ProcessSupervisor {
       }
     }
     this._publish();
-    return this.serialize();
+    return owned;
   }
   stopCensus() { this.sealed = true; this.clock.clearTimeout(this.timer); }
   async quiesce() {

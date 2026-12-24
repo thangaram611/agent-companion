@@ -142,6 +142,19 @@ test('a helper that outlives the watcher is saved, so the next bridge start does
   assert.equal((await nextBridge.recover({ thread: 'child' })).state, 'closed');
 });
 
+test('a group number that the watcher saw reused is saved as no longer the job’s', async () => {
+  const root = { pid: 990000, pgid: 990000, birthTime: 'Wed Dec 23 10:00:05 2026' }, later = 'Wed Dec 23 10:00:06 2026';
+  const member = { pid: 990001, ppid: 1, pgid: 990000, birthTime: later }, signals = [];
+  let listings = 0;
+  const createSupervisor = (options) => new ProcessSupervisor({ ...options, signal: (pid) => signals.push(pid),
+    processTable: async () => new Map([...(listings++ ? [] : [{ ...root, birthTime: later }]), member].map((row) => [row.pid, row])) });
+  const records = makeRecords(), job = records.begin(input('reused-group'), 0);
+  records.handoff({ ...job, processes: { ...root, processes: [root] } });
+  const result = await runCleanup({ records, job: records.readJob(job.jobId), createSupervisor });
+  assert.deepEqual(signals, []); assert.equal(result.stopEvidence.gone, true);
+  assert.equal(records.readJob(job.jobId).processes.pgid, null);
+});
+
 test('watcher failure persists only a bounded reason', async () => {
   const records = makeRecords(), job = records.begin(input('failing-watcher'), 0);
   records.handoff(job);

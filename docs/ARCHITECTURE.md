@@ -530,13 +530,14 @@ errors remain progress. Usage uses `lib/usage.mjs`'s shared counters and optiona
 model/cost fields; absent usage is never invented as zero.
 
 Each job gets its own supervisor: `spawn`, `recordDescendant`, `census`,
-`terminate` and `verifyGone`. It records pid/pgid, samples descendants every 2 s,
-and includes protocol-reported command pids, adopting one only when the process
-it names is not older than the root (a reported pid is evidence, not identity).
+`terminate` and `verifyGone`. It records pid/pgid and samples descendants every 2 s.
+A command pid that OpenCode reports only brings that sample forward: the process is
+adopted when the listing shows it as a descendant of one the job owns, and never
+because of its number. Codex reports no pid, and the sample finds its commands.
 A `ps` that fails or exceeds its 1 s cap while recording a reported pid is noted
 as `censusError`, as the periodic census notes its own, and never ends the job.
-Codex retries that pid on its next report. Before 2026-11-18 such a failure
-failed three healthy Codex jobs as `ProviderLost`.
+Before 2026-11-18 such a failure failed three healthy Codex jobs as `ProviderLost`.
+A zombie, which `ps` lists with state `Z`, has exited: it is no survivor and owns no job.
 The start and the close cannot go on without a listing, so each step that needs
 one asks up to five times. The first census reads the root's birth identity and
 its descendants from the same listing. Five misses fail the start after 5 s, well
@@ -546,8 +547,10 @@ the root through its child handle and reports `cleanup_unverified` with the `ps`
 error, about 10 s after the spawn. Before 2026-12-23 one missed listing failed
 the start, and one missed during the close could leave the tree running.
 Once the root has exited, ancestry no longer finds what it left. Each
-listing then adopts the processes in the group the root led: none older than the
-root, and none at all once another process has the root's pid. If no listing ever
+listing then adopts the processes in the group the root led, but none older than the
+root. A listing that shows another process at the root's pid means that the group died
+and its number was reused. The record then drops the group number for good, so the
+watcher and recovery adopt nothing by it either. If no listing ever
 named the root, the second before the spawn stands in for its birth. Adopted
 processes are signalled by pid, not by group, and verified like any recorded
 process. The cleanup watcher does the same from the saved record when the root it
@@ -1141,9 +1144,16 @@ on either host. Step 4 will publish the companion qualification report.
   right after the machine's pids wrapped past 99164; pid 1129 was a macOS
   CryptoTokenKit daemon born eleven days earlier. The supervisor adopted it,
   SIGTERM/SIGKILL returned EPERM, cleanup was `cleanup_unverified`, and the
-  conversation refused every follow-up as `unknown_job`. The guard is birth
+  conversation refused every follow-up as `unknown_job`. The guard was birth
   order (nothing we spawned predates the root); the refusal now has its own
   code, `previous_job_unverified`.
+- **Codex's command `processId` is not a pid at all (2026-12-24).** The wrap above was a
+  coincidence. In 138 saved Codex sessions on one Mac, 21,349 ids were random numbers
+  from about 1,000 to 99,999 and never followed the machine's pid sequence. Birth order
+  only refused older processes. Saved results hold four attempts to signal a process of
+  another user (EPERM), three on 2026-11-09 and one on 2026-12-18, after the guard. A
+  process of the same user would have been stopped without a trace. The Codex adapter no
+  longer reports the number, and ancestry decides about every reported pid.
 
 **Historical Phase 2 host findings (2026-11-05)**
 
