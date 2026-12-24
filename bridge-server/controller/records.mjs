@@ -48,6 +48,11 @@ export function buildResult(job, { outcome, cause, detail, workSummary, stopEvid
   };
 }
 
+// The one rule for a finished job: its result is saved, and its processes were verified gone
+// for that result or for the job record. The result is part of the rule because the tree goes
+// first: whoever ended it is still writing the answer, and a new generation would fence it out.
+export const isClosed = (job, result) => Boolean(result && (result.stopEvidence?.gone || job?.cleanup?.gone));
+
 export function discardInterventions(job) {
   for (const input of job.interventions ?? []) {
     if (input.state !== 'answered') input.state = 'not_delivered';
@@ -188,11 +193,9 @@ export class Records {
         throw error('stale_generation');
       }
       if (old) {
-        const job = this.readJob(old.jobId);
-        const result = this.readResult(old.jobId);
         // The previous tree was never verified gone; a new companion process could
         // overlap it. Running elsewhere or closed without verified cleanup: a distinct refusal, not an unknown job.
-        if (!(job?.state === 'closed' && job.cleanup?.gone) && !result?.stopEvidence?.gone) throw error('previous_job_unverified');
+        if (!isClosed(this.readJob(old.jobId), this.readResult(old.jobId))) throw error('previous_job_unverified');
       }
       const generation = expectedGeneration + 1;
       if (this.readJob(jobId)) throw error('job_id_busy');

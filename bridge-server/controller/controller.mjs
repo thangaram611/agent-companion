@@ -1,7 +1,8 @@
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { Records, buildResult, discardInterventions } from './records.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { Records, buildResult, discardInterventions, isClosed } from './records.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
 import { probePermission } from '../../lib/companion-diagnostics.mjs';
 import { ProcessSupervisor } from './process-supervisor.mjs';
@@ -503,7 +504,7 @@ export class Controller {
     const interventions = { default: job.interventionModes?.default ?? null,
       ...Object.fromEntries(['steer', 'queue', 'interrupt'].map(mode => [mode, !result && interventionUnavailable(live, mode) === null])) };
     return { job, result, interventions,
-      state: result?.stopEvidence?.gone || job.cleanup?.gone ? 'closed' : live && !live.handedOff ? job.state : result ? 'unknown' : 'job_not_controlled' };
+      state: isClosed(job, result) ? 'closed' : live && !live.handedOff ? job.state : result ? 'unknown' : 'job_not_controlled' };
   }
   // Reconciles a thread's last job at bridge start and before a follow-up, never for
   // an observer. It never signals or takes over an old runtime: only positive absence
@@ -511,27 +512,34 @@ export class Controller {
   // without a saved result belongs to the bridge or watcher that runs it while that lives.
   async recover({ thread }) {
     this._requireThread(thread);
-    const threadRecord = this.records.readThread(thread);
-    if (!threadRecord) return null;
-    const job = this.records.readJob(threadRecord.jobId);
-    if (!job) return null;
-    const saved = this.records.readResult(job.jobId);
-    if (this.live.has(job.jobId) || saved?.stopEvidence?.gone || job.cleanup?.gone || !job.processes?.pid) return this.status({ thread });
-    const supervisor = this.createSupervisor({ record: job.processes, clock: this.clock });
-    // This runs once per start or send, so ask again when the listing itself failed.
-    let stopEvidence = await supervisor.verifyGone();
-    for (let n = 1; stopEvidence.error && n < 5; n++) stopEvidence = await supervisor.verifyGone();
-    if (!stopEvidence.gone || (stopEvidence.owner && !saved)) return this.status({ thread });
-    // The owner may have finished and exited since the record was read.
-    if (this.records.readResult(job.jobId)?.stopEvidence?.gone) return this.status({ thread });
-    const terminal = job.terminal;
-    discardInterventions(job);
-    if (!saved) this.records.writeResult(buildResult(job, {
-      outcome: terminal?.outcome || 'stopped', cause: 'bridge_loss', detail: terminal?.detail,
-      stopEvidence, finishedAt: this.clock.now(),
-    }), job.writer);
-    this.records.writeJob({ ...job, state: 'closed', cleanup: stopEvidence }, job.writer);
-    return this.status({ thread });
+    const jobId = this.records.readThread(thread)?.jobId;
+    let checked, stopEvidence;
+    for (let checks = 0; ; checks++) {
+      const job = jobId && this.records.readJob(jobId);
+      if (!job) return null;
+      const saved = this.records.readResult(jobId);
+      // Without a pid only a cleanup that ran proves that nothing was started.
+      if (this.live.has(jobId) || isClosed(job, saved) || !(job.processes?.pid || job.cleanup?.gone)) return this.status({ thread });
+      // The owner or the watcher can write during a listing, which then proves nothing about the
+      // processes they added. Close the job only on a check of the record as it is now.
+      if (stopEvidence && isDeepStrictEqual(job.processes, checked)) {
+        const terminal = job.terminal;
+        discardInterventions(job);
+        if (!saved) this.records.writeResult(buildResult(job, {
+          outcome: terminal?.outcome || 'stopped', cause: 'bridge_loss', detail: terminal?.detail,
+          stopEvidence, finishedAt: this.clock.now(),
+        }), job.writer);
+        this.records.writeJob({ ...job, state: 'closed', cleanup: stopEvidence }, job.writer);
+        return this.status({ thread });
+      }
+      if (checks === 3) return this.status({ thread });
+      checked = job.processes;
+      const supervisor = this.createSupervisor({ record: checked, clock: this.clock });
+      // This runs once per start or send, so ask again when the listing itself failed.
+      stopEvidence = await supervisor.verifyGone();
+      for (let n = 1; stopEvidence.error && n < 5; n++) stopEvidence = await supervisor.verifyGone();
+      if (!stopEvidence.gone || (stopEvidence.owner && !saved)) return this.status({ thread });
+    }
   }
   async bridgeLost() {
     this.lost = true;

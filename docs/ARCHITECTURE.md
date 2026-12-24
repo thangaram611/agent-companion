@@ -559,9 +559,12 @@ Recovery applies the same rule to a saved record, but signals nothing and saves
 nothing about a survivor: a living helper in the group means the tree is not gone.
 Neither the watcher nor recovery verifies the tree of a root that was never named: a pid
 without a birth time cannot be told from a later process with the same number.
-Recovery runs at bridge start and before a follow-up whose previous job is not verified
-gone. It asks up to five times when the listing fails, which adds at most about 5 s to
+Recovery runs at bridge start and before a follow-up whose previous job is not closed.
+It asks up to five times when the listing fails, which adds at most about 5 s to
 that send, and does not ask again when it shows a survivor.
+The bridge or watcher that runs the job can write to its record during that listing. So
+recovery reads the record again afterwards. If the processes or the owner changed, it
+checks the new record, three checks at most, and then leaves the job alone.
 A job without a saved result belongs to the process that writes it. Each census records
 the process that took it as the owner, by pid and birth: the bridge from the listing
 that names the root, then the cleanup watcher from its first one. Recovery writes
@@ -570,7 +573,12 @@ while that owner still reads the transcript. When the owner is gone or this same
 or the record is from a release that named none, a gone tree is enough. A saved result
 needs no owner. Between a handoff and the watcher's first listing recovery can write the
 result once the tree is gone; it has the outcome and text the watcher would write.
-A previous job still running elsewhere or still not verified gone refuses the send
+One rule, `isClosed` in `records.mjs`, decides for status, recovery and a new job whether
+the last one is over: its result is saved, and its processes were verified gone, in the
+result or on the job record. A tree verified gone before a bridge loss therefore counts
+even when the watcher could list nothing. A gone tree without a result is not enough,
+because the process that ended it is still saving the answer.
+A previous job that is not closed after that check refuses the send
 with `previous_job_unverified`. Recovery keeps a saved result as it was, so its detail
 stays `cleanup_unverified`; without one it writes and publishes a `bridge_loss` result.
 Closure attempts native interrupt

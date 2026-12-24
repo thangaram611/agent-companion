@@ -14,14 +14,22 @@ export function snapshot(dir) {
     .map((p) => [p, statSync(join(dir, p)).mtimeMs, readFileSync(join(dir, p), 'utf8')]);
 }
 
-test('an unverified previous cleanup refuses a new job with its own code', () => {
+// 'closed' is what release 1.3.1 saved when a later check found the processes gone. A tree
+// verified before a bridge loss keeps the state of the handoff.
+for (const state of ['closed', 'cleanup_pending']) test(`an unverified previous cleanup refuses a new job with its own code until the job is verified (${state})`, () => {
   const records = make();
   const first = records.begin(input(), 0);
   records.writeResult({ ...first, outcome: 'completed', cause: 'native_complete', text: 'answer', stopEvidence: { gone: false, survivors: [{ pid: 1129 }] } });
   records.writeJob({ ...first, state: 'closed', cleanup: { gone: false, survivors: [{ pid: 1129 }] } });
   assert.throws(() => records.begin(input('e2'), 1), { code: 'previous_job_unverified' });
-  records.writeJob({ ...first, state: 'closed', cleanup: { gone: true } });
+  records.writeJob({ ...first, state, cleanup: { gone: true } });
   assert.equal(records.begin(input('e2'), 1).generation, 2);
+});
+
+test('a job whose result is not saved yet refuses a new job even after its tree was verified gone', () => {
+  const records = make(), first = records.begin(input(), 0);
+  records.writeJob({ ...first, state: 'stopping', cleanup: { gone: true } });
+  assert.throws(() => records.begin(input('e2'), 1), { code: 'previous_job_unverified' });
 });
 
 test('stale generation refused and logged; terminal results are immutable', () => {
@@ -94,11 +102,11 @@ test('effort is recorded on job and deferred on thread until accepted', () => {
   assert.equal(fresh.readThread('child').effortOverride, undefined);
   records.writeThread({ ...fresh.readThread('child'), effortOverride: 'low' });
   assert.equal(fresh.readThread('child').effortOverride, 'low');
-  records.writeJob({ ...record, state: 'closed', cleanup: { gone: true } });
+  records.writeResult({ ...record, outcome: 'stopped', stopEvidence: { gone: true } });
   records.begin({ ...input('e2'), effortOverride: 'invalid' }, 1);
   assert.equal(fresh.readThread('child').effortOverride, 'low');
   assert.equal(fresh.readJob('e2').effortOverride, 'invalid');
-  assert.deepEqual(readdirSync(records.dir).sort(), ['jobs', 'locks', 'threads']);
+  assert.deepEqual(readdirSync(records.dir).sort(), ['jobs', 'locks', 'results', 'threads']);
 });
 
 test('a lock another writer holds is waited out, and one nobody releases still fails closed', () => {

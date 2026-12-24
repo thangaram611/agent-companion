@@ -9,6 +9,7 @@ import { Controller } from '../../bridge-server/controller/controller.mjs';
 import { delay } from '../../bridge-server/controller/clock.mjs';
 import { ProcessSupervisor } from '../../bridge-server/controller/process-supervisor.mjs';
 import { Records } from '../../bridge-server/controller/records.mjs';
+import { cleanupJob } from '../../scripts/cleanup-watcher.mjs';
 import { setupController as setup, fakeAdapter, deferred, until } from './helpers.mjs';
 
 const calls = (adapter, method) => adapter.calls.filter(([name]) => name === method);
@@ -417,6 +418,7 @@ test('recovery takes a job only when no other living process owns it', async () 
     ['an owner that is gone', owner, [], 'closed'],
     ['another process under the owner’s pid', owner, [{ ...owner, birthTime: 'later' }], 'closed'],
     ['a listing that keeps failing', owner, null, 'job_not_controlled'],
+    ['an owner that has exited as a zombie', owner, [{ ...owner, state: 'Z' }], 'closed'],
     ['this process, which no longer runs the job', self, [self], 'closed'],
     ['a record from a release that named no owner', undefined, [owner], 'closed'],
   ]) for (const writer of ['controller', 'watcher']) {
@@ -580,6 +582,79 @@ test('one failed bridge-loss handoff does not strand another job', async () => {
   assert.equal(results[0].error, 'writer_fenced'); assert.equal(h.supervisors[0].terminated, 1);
   assert.equal(launches[0].jobId, sibling.jobId);
   assert.equal(h.records.readJob(sibling.jobId).writer, 'watcher');
+});
+
+// The cleanup watcher takes over a lost job while the next bridge lists the processes for it.
+for (const [name, helper, changes, state, listings] of [
+  ['a helper that the watcher saved keeps the job', { pid: 91002, pgid: 91002, birthTime: 'helper' }, 1, 'job_not_controlled', 2],
+  ['the job closes over the record that the watcher left', null, 1, 'closed', 2],
+  ['a record that keeps changing is left alone', null, Infinity, 'job_not_controlled', 3],
+]) test(`recovery decides on the record as it is after its listing: ${name}`, async () => {
+  const h = setup();
+  const job = h.records.begin({ thread: 'child', companion: 'fake', cwd: realpathSync(h.dir), text: 'work', jobId: 'old', now: h.clock.now() }, 0);
+  h.records.handoff({ ...job, processes: { ...root, owner, processes: [root] } });
+  let listed = 0, rows = helper ? [helper] : [], saved;
+  const second = secondBridge(h, async () => {
+    if (++listed <= changes) {
+      saved = { ...root, owner: { ...owner, pid: owner.pid + listed }, processes: helper ? [root, helper] : [root] };
+      h.records.writeJob({ ...h.records.readJob('old'), processes: saved }, 'watcher');
+    }
+    return new Map(rows.map(row => [row.pid, row]));
+  });
+  const view = await second.recover({ thread: 'child' });
+  assert.equal(view.state, state);
+  assert.equal(listed, listings);
+  assert.equal(view.result?.cause, state === 'closed' ? 'bridge_loss' : undefined);
+  assert.deepEqual(h.records.readJob('old').processes, saved);
+  if (!helper) return;
+  await assert.rejects(followUp(h, second), { code: 'previous_job_unverified' });
+  rows = [];
+  assert.equal((await followUp(h, second)).acknowledged, true);
+});
+
+// The bridge is lost after its tree was verified gone and before it could save the result.
+async function lostAfterCleanup(options = {}) {
+  let snapshots = 0;
+  const none = { available: false, reason: 'test_non_git' }, h = setup({ snapshot: async () => ++snapshots > 1 ? new Promise(() => {}) : none, ...options });
+  const sending = h.send(); await h.clock.flush();
+  const { jobId } = h.records.listJobs()[0];
+  if (!options.startCrash) {
+    h.supervisors[0].serialize = () => ({ ...root, owner, processes: [root] });
+    h.adapters[0].terminal.resolve({ outcome: 'completed', text: 'answer' });
+  }
+  await until(() => snapshots === 2, 'the end snapshot');
+  await h.controller.bridgeLost(); await sending;
+  assert.equal(h.records.readJob(jobId).cleanup.gone, true);
+  return { ...h, jobId };
+}
+
+test('a job whose tree was verified gone takes a follow-up even when its watcher could list nothing', async () => {
+  const h = await lostAfterCleanup();
+  const result = await cleanupJob({ job: h.records.readJob(h.jobId), records: h.records, createSupervisor: options => new ProcessSupervisor({ ...options,
+    processTable: async () => { throw new Error('ps timed out after 1000 ms'); } }) });
+  assert.equal(result.detail, 'cleanup_unverified');
+  const second = secondBridge(h, async () => new Map());
+  assert.equal(second.status({ thread: 'child' }).state, 'closed');
+  assert.equal((await followUp(h, second)).acknowledged, true);
+});
+
+test('a verified tree does not let a follow-up overtake the watcher that still has to save the result', async () => {
+  const h = await lostAfterCleanup(), published = [];
+  let rows = [owner];
+  const second = secondBridge(h, async () => new Map(rows.map(row => [row.pid, row])));
+  second.onResult = (job, result) => published.push([job.jobId, result.text]);
+  assert.equal(second.status({ thread: 'child' }).state, 'job_not_controlled');
+  await assert.rejects(followUp(h, second), { code: 'previous_job_unverified' });
+  rows = [];
+  assert.equal((await followUp(h, second)).acknowledged, true);
+  assert.deepEqual(published, [[h.jobId, 'answer']]);
+});
+
+test('a job that failed before it had a process takes a follow-up after its watcher was killed', async () => {
+  const h = await lostAfterCleanup({ startCrash: true });
+  assert.equal(h.records.readJob(h.jobId).processes.pid, undefined);
+  const next = await followUp(h, secondBridge(h, async () => new Map()));
+  assert.equal(next.detail, 'runtime_unavailable', 'the follow-up was started, and fails as the first job did');
 });
 
 test('ambiguous delivery still attempts native interrupt before killing the runtime', async () => {
