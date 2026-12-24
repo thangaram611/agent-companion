@@ -700,12 +700,18 @@ reason, not an edit: the text was not found, the file was missing, the folder wa
 or a rule, a hook or a missing approval refused it (2026-12-24, scripted model). A Claude
 edit that a `PostToolUse` hook objects to did happen and stays an edit. Antigravity's reader
 follows the same rule, inferred from a denied command: no failed edit has been recorded there.
+It also keeps an edit that was cancelled, still running or waiting for approval as a tool call.
+The summary's edits leave out one that has no result yet, during the job and after it ends
+(2026-12-24, synthetic histories). The live view and the digest's transcript still show the
+call, marked running or unfinished.
 
 A patch that failed partway also lists what it changed. OpenCode names those files in its
 reason, joined by ", ", so a file name that contains ", " is split there and listed wrongly.
 Codex records every file the patch named, in no order, and only where it stopped.
 It applies files in the patch's order (measured on 0.180.0), so the reader takes that order
-from the call that carried the patch. A script that builds the file names leaves no order;
+from the call that carried the patch. Only the start of a patch's own line names a file: the
+same words in an added or context line are file content. A script that builds the file names, or
+joins the patch from several strings, leaves no order;
 the failed call then says that the record does not tell which files changed. Codex writes no
 `FileChange` record for a patch it refused before starting, such as a write outside the
 workspace. The refusal is only in the call's output.
@@ -741,7 +747,9 @@ message. On agy a corrupt image returned `end_turn` with
 `INVALID_ARGUMENT (code 400)` as reply text and a final error step. An error
 retried before an answer stays in the work summary and the turn stays completed.
 For Copilot and Antigravity only an error that ends the job's last turn counts:
-a queued message that is answered after a refused turn completes the job.
+a queued message that is answered after a refused turn completes the job. A later prompt,
+reply or error of the companion itself shows that it went on. A shutdown, a notice or a
+subagent's work does not. A Copilot error without a message is an unrecognized record.
 
 Claude keeps its own transcripts under `~/.claude/projects` (or
 `CLAUDE_CONFIG_DIR/projects`). The bridge stores only the native session id as
@@ -1219,6 +1227,13 @@ These passive fixtures establish host signals, not the shipped cleanup implement
   fence did not help: both bridges write as `controller`. With the owner on the record
   the second bridge left the job alone in 10 of 10 runs, five of them with a follow-up
   sent from it, and the lead was woken once.
+- **A record after an error does not mean the companion went on (2026-12-24).** An error
+  used to end the job only as the last item in the job's time window. Closing Copilot makes
+  it save a `session.shutdown`, in one recorded job 8 ms after the stop was decided. With
+  the stop 8 ms later that refused job read as completed, with the error as its answer. A
+  warning did the same, and so did a system message on Antigravity (synthetic step). Now
+  only a later prompt, reply or error of the companion itself counts. Copilot's
+  `assistant.turn_end` does not count: it closes a refused turn as well.
 - **A coverage report can fail a run whose tests all passed (2026-12-23).** On Node
   26.15.1, `node --test --experimental-test-coverage` exits 1 when one file in its
   coverage folder is empty or cut off. A run of CI's command at a load average of 25

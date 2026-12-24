@@ -6,6 +6,8 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { USAGE_COUNTERS } from '../lib/usage.mjs';
+import { patchFiles } from '../lib/transcripts/common.mjs';
+import { selectTurnItems } from '../lib/work-summary.mjs';
 import { sweep } from './copilot-follow-up.mjs';
 import { saveConversation, saveSubagents } from './antigravity-store.mjs';
 import { failedEdits, recordings } from './failed-edits.mjs';
@@ -435,6 +437,19 @@ test('Codex: a declined patch or command reads as failed', async t => {
   const [command] = read(text => text.replace(/"item":\{"type":"FileChange".*?"stderr":".*?"\}/, '"item":{"type":"CommandExecution","id":"c","command":["ls"],"status":"declined"}')).filter(i => i.kind === 'command');
   assert.equal(command.status, 'failed');
 });
+// A patch can edit a file that is itself about patches.
+test('a patch names a file only where one of its own lines starts, in each form a call carries it', () => {
+  const patch = ['*** Begin Patch', '*** Update File: a.txt', '*** Move to: b.txt', '@@', ' *** Delete File: content.txt', '-*** Add File: content.txt',
+    '+*** Add File: content.txt', String.raw`+const p = '*** Begin Patch\n*** Add File: content.txt\n';`, '*** Delete File: c.txt', '*** Add File: "d".txt', '+x', '*** End Patch', ''].join('\n');
+  for (const [form, call] of Object.entries({ 'the patch itself': patch, 'a script': 'const p = `' + patch.replaceAll('\\', '\\\\') + '`;\ntext(await tools.apply_patch(p));',
+    "a script's string": `text(await tools.apply_patch(${JSON.stringify(patch)}));`, 'a shell command': JSON.stringify({ cmd: `apply_patch <<'P'\n${patch}P` }) }))
+    assert.deepEqual(patchFiles(call).map(f => [f.change, f.path, f.to]), [['update', 'a.txt', 'b.txt'], ['delete', 'c.txt', undefined], ['add', '"d".txt', undefined]], form);
+});
+test("Codex: a failed patch's own content is not listed as a file it changed", async t => {
+  const { readTranscript } = await api();
+  const { items } = readTranscript(failedEdits('codex', temp(t), text => text.replace('-alpha\\n+beta\\n', '-alpha\\n+*** Add File: after.txt\\n')).transcript);
+  assert.deepEqual(items.filter(i => i.kind === 'edit').map(i => i.paths.map(p => `${p.change} ${p.path.replace(recordings.codex.work, '')}`)), recordings.codex.edits);
+});
 test('unsettled abort and unseen subtypes remain visible instead of being guessed', async t => {
   const { readTranscript } = await api();
   const loc = shapeFixture(t, 'copilot', 'unsettled-shapes.jsonl');
@@ -446,6 +461,9 @@ test('unsettled abort and unseen subtypes remain visible instead of being guesse
     ['claude', { type: 'system', subtype: 'future.system', content: 'unknown' }],
     ['copilot', { type: 'system.notification', data: { kind: { type: 'future.notification' } } }],
     ['copilot', { type: 'model.future_lifecycle', data: {} }],
+    // An error that says nothing cannot fail the job.
+    ['copilot', { type: 'session.error', data: {} }],
+    ['copilot', { type: 'session.error', data: { errorType: 'query', message: { text: 'refused' } } }],
   ]) {
     const other = shapeFixture(t, companion); const first = readTranscript(other);
     appendFileSync(other.path, JSON.stringify(record) + '\n');
@@ -608,18 +626,25 @@ test('antigravity: legacy command, edit and refused-call shapes cannot produce a
   }
 });
 
-test('antigravity: only the last step marks a terminal error, including across cursor reads', async t => {
+test('antigravity: only a reply retracts the error that ended the job, including across cursor reads', async t => {
   const { followTranscript } = await api();
-  const loc = fixture(t, 'antigravity'), db = new DatabaseSync(loc.path), follower = followTranscript(loc);
-  const errors = follower.read().items.filter(i => i.kind === 'error');
-  assert.deepEqual(errors.map(i => [i.error.type, i.terminal === true]), [['UNAVAILABLE', false], ['UNAVAILABLE', false], ['INVALID_ARGUMENT', true]]);
-  assert.equal(errors[0].at, new Date(1800000014123).toISOString());
-  assert.match(errors[0].error.message, /attempt 1/);
-  assert.match(errors[2].error.message, /Unable to process input image/);
-  assert.doesNotMatch(JSON.stringify(errors), /PRIVATE/);
-  db.exec('INSERT INTO steps SELECT 19, 15, status, has_subtrajectory, metadata, error_details, permissions, task_details, render_info, step_payload, step_format FROM steps WHERE idx=16');
+  const loc = fixture(t, 'antigravity'), db = new DatabaseSync(loc.path), follower = followTranscript(loc), items = new Map();
+  const errors = () => {
+    for (const item of follower.read().items) items.set(item.id, item);
+    return selectTurnItems([...items.values()], { companion: 'antigravity', startedAt: 0 }).filter(i => i.kind === 'error');
+  };
+  const ended = () => errors().map(i => [i.error.type, i.terminal]), first = errors();
+  assert.deepEqual(ended(), [['UNAVAILABLE', false], ['UNAVAILABLE', false], ['INVALID_ARGUMENT', true]]);
+  assert.equal(first[0].at, new Date(1800000014123).toISOString());
+  assert.match(first[0].error.message, /attempt 1/);
+  assert.match(first[2].error.message, /Unable to process input image/);
+  assert.doesNotMatch(JSON.stringify(first), /PRIVATE/);
+  const append = (idx, from) => db.exec(`INSERT INTO steps SELECT ${idx}, step_type, status, has_subtrajectory, metadata, error_details, permissions, task_details, render_info, step_payload, step_format FROM steps WHERE idx=${from}`);
+  append(19, 8); // A task's notice.
+  assert.deepEqual(ended().at(-1), ['INVALID_ARGUMENT', true]);
+  append(20, 16);
   db.close();
-  assert.equal(follower.read().items.find(i => i.id === errors[2].id)?.terminal, false);
+  assert.deepEqual(ended().at(-1), ['INVALID_ARGUMENT', false]);
 });
 
 function saved(t, conversations, children) {
@@ -657,11 +682,15 @@ test('antigravity: a finished background command keeps its exit code', async t =
   assert.deepEqual([cmd.exitCode, cmd.status], [2, 'completed']);
 });
 
-test('antigravity: a denied or failed edit is not reported as a change', async t => {
+test('antigravity: only an edit that finished is reported as a change', async t => {
   const { readTranscript } = await api();
   const write = (id, rest) => ({ call: [id, 'write_file', { Path: '/tmp/fixture/note.md' }], ...rest });
-  const { items } = readTranscript(saved(t, { parent: [write('call_1', { refusal: 'user denied permission to write file' }), write('call_2', { refusal: 'disk full' }), write('call_3', { result: 'Created file.' })] }));
-  assert.deepEqual(items.map(i => [i.kind, i.toolCallId, i.status]), [['tool', 'call_1', 'failed'], ['tool', 'call_2', 'failed'], ['edit', 'call_3', 'completed']]);
+  const loc = saved(t, { parent: [write('call_1', { refusal: 'user denied permission to write file' }), write('call_2', { refusal: 'disk full' }), write('call_3', { result: 'Created file.' }), write('call_4'), write('call_5'), write('call_6')] });
+  const db = new DatabaseSync(loc.path);
+  db.exec('UPDATE steps SET status = CASE idx WHEN 3 THEN 6 WHEN 4 THEN 9 ELSE 2 END WHERE idx > 2');
+  db.close();
+  assert.deepEqual(readTranscript(loc).items.map(i => [i.kind, i.toolCallId, i.status]), [['tool', 'call_1', 'failed'], ['tool', 'call_2', 'failed'], ['edit', 'call_3', 'completed'],
+    ['tool', 'call_4', 'cancelled'], ['tool', 'call_5', 'waiting_for_approval'], ['tool', 'call_6', 'running']]);
 });
 
 test('antigravity: live rows, follow and digest show planner calls, system messages and only this record', async t => {
