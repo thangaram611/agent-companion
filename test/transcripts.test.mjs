@@ -445,6 +445,12 @@ test('a patch names a file only where one of its own lines starts, in each form 
     "a script's string": `text(await tools.apply_patch(${JSON.stringify(patch)}));`, 'a shell command': JSON.stringify({ cmd: `apply_patch <<'P'\n${patch}P` }) }))
     assert.deepEqual(patchFiles(call).map(f => [f.change, f.path, f.to]), [['update', 'a.txt', 'b.txt'], ['delete', 'c.txt', undefined], ['add', '"d".txt', undefined]], form);
 });
+test('a script names the files of each patch, however each is spelled and whatever its line ends', () => {
+  const one = '*** Begin Patch\n*** Add File: one.txt\n+x\n*** End Patch\n', two = '*** Begin Patch\r\n*** Update File: two.txt\r\n*** Move to: three.txt\r\n@@\r\n*** End Patch\r\n';
+  const files = script => patchFiles(script).map(f => [f.change, f.path, f.to]), both = [['add', 'one.txt', undefined], ['update', 'two.txt', 'three.txt']];
+  assert.deepEqual(files('await tools.apply_patch(`' + one + '`);\ntext(await tools.apply_patch(' + JSON.stringify(two) + '));'), both, 'the second as a string');
+  assert.deepEqual(files('await tools.apply_patch(' + JSON.stringify(one) + ');\ntext(await tools.apply_patch(`' + two + '`));'), both, 'the first as a string');
+});
 test("Codex: a failed patch's own content is not listed as a file it changed", async t => {
   const { readTranscript } = await api();
   const { items } = readTranscript(failedEdits('codex', temp(t), text => text.replace('-alpha\\n+beta\\n', '-alpha\\n+*** Add File: after.txt\\n')).transcript);
