@@ -41,6 +41,17 @@ test('items fold output to its first and last lines with a count, and expand in 
   assert.deepEqual(text(itemLines({ kind: 'command', command: 'sleep 100', status: 'unfinished' }).flatMap(line => layoutLine(line, 23))), ['$ sleep 100  unfinished']);
 });
 
+test('an edit without a result says so, claims no change and always names something', () => {
+  const row = (item, ended) => text(itemLines({ kind: 'edit', name: 'write', ...item }, { ended, cwd: '/w' }).flatMap(line => layoutLine(line, 24)));
+  const paths = [{ path: '/w/never.txt', change: 'add' }];
+  assert.deepEqual(row({ status: 'running', paths }, false), ['✎ never.txt      running']);
+  assert.deepEqual(row({ status: 'running', paths }, true), ['✎ never.txt   unfinished']);
+  // OpenCode saves a call while the model still writes its input, so it names no file yet.
+  assert.deepEqual(row({ status: 'streaming', paths: [{ path: undefined, change: 'add' }] }, false), ['✎ write          running']);
+  // Copilot's patch that failed partway did change this file.
+  assert.deepEqual(row({ status: 'failed', paths }, true), ['✎ never.txt  added']);
+});
+
 test('the pane rebuilds only changed blocks and slices visible rows across blocks', () => {
   const pane = new Pane();
   let built = 0;

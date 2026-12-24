@@ -149,11 +149,13 @@ function outputLines(all, truncated, expanded) {
   if (truncated && expanded) out.push({ segs: [['output capped by the transcript reader; the native transcript has the rest', 'faint']], indent: 2 });
   return out;
 }
+// A call without a result yet. lib/work-summary.mjs has the same check: this file imports nothing.
+const unfinished = item => ['running', 'streaming'].includes(item.status);
 function commandStatus(item, ended) {
   if (item.denied) return [['refused', 'warn']];
   if (item.exitCode === 0) return [['ok', 'ok']];
   if (item.exitCode != null) return [[`exit ${item.exitCode}`, 'bad']];
-  if (['running', 'streaming'].includes(item.status)) return ended ? [['unfinished', 'warn']] : [['running', 'ok']];
+  if (unfinished(item)) return ended ? [['unfinished', 'warn']] : [['running', 'ok']];
   if (item.status === 'waiting_for_approval') return [['waiting for approval', 'warn']];
   if (item.status === 'cancelled') return [['cancelled', 'warn']];
   if (item.status === 'unfinished') return [['unfinished', 'warn']];
@@ -183,7 +185,9 @@ export function itemLines(item, { expanded = false, ended = false, cwd = null, a
       const extra = item.denied ? [{ segs: [[`refused: ${clean(item.denied)}`, 'warn']], indent: 2 }] : [];
       return [head, ...extra, ...outputLines(item.output ? linesOf(item, 'output') : [], item.truncated, expanded)];
     }
-    case 'edit': return (item.paths ?? []).map(entry => ({ segs: [['✎ ', 'edit'], [relPath(entry.path, cwd), 'normal'], ['  ' + (CHANGE[entry.change] ?? clean(entry.change)), 'dim']], hang: 2 }));
+    // Without a result an edit has a state in place of a change, and it may not name its file yet.
+    case 'edit': return (item.paths ?? []).map(entry => ({ segs: [['✎ ', 'edit'], [relPath(entry.path || item.name, cwd), 'normal'],
+      ...(unfinished(item) ? [] : [['  ' + (CHANGE[entry.change] ?? clean(entry.change)), 'dim']])], hang: 2, right: unfinished(item) ? commandStatus(item, ended) : null }));
     case 'tool': {
       const input = item.input === undefined ? '' : clean(typeof item.input === 'string' ? item.input : JSON.stringify(item.input)).replaceAll('\n', ' ');
       const head = { segs: [['▸ ', 'title'], [clean(item.name ?? 'tool'), 'title'], ...(input ? [['  ' + input, 'dim']] : [])], hang: 2, wrap: expanded, right: commandStatus(item, ended) };
