@@ -313,13 +313,14 @@ test('a process that lost only its first thread is no zombie: it is a survivor a
 });
 
 test('ps shows a child that nobody waited for as a zombie, and it counts as gone', async (t) => {
-  // The shell becomes a sleep, which never waits for the child it inherited.
-  const parent = spawn('/bin/sh', ['-c', 'true & echo $!; exec sleep 60'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  // The shell becomes a sleep, which never waits for the child it inherited. The child must outlive the
+  // shell: one that has already exited is collected by the shell, by dash after its next builtin.
+  const parent = spawn('/bin/sh', ['-c', 'sleep 1 & echo $!; exec sleep 60'], { stdio: ['ignore', 'pipe', 'ignore'] });
   t.after(() => parent.kill('SIGKILL'));
   const pid = Number((await once(parent.stdout, 'data'))[0]);
   const processTable = () => readProcessTable(new ManualClock());
   let row;
-  await until(async () => { row = (await processTable()).get(pid); return row.state.startsWith('Z'); }, 'a zombie');
+  await until(async () => { row = (await processTable()).get(pid); return row?.state.startsWith('Z'); }, 'a zombie');
   assert.equal((await new ProcessSupervisor({ record: { processes: [row] }, processTable }).verifyGone()).gone, true);
 });
 

@@ -269,7 +269,13 @@ and verify fresh CI on that exact commit before publication.
 ## 1.4.0 record (2026-12-24)
 
 - Candidate: main at `8cf9d87`, 40 commits after the 1.3.1 tag, plus the 1.4.0
-  version commit; CI on that exact commit is required before publication.
+  version commit `d20bd28` and the test fix after it; CI on that last commit is
+  required before publication.
+- GitHub's run on `d20bd28` (51544517604) failed one of 1,421 tests on its Linux
+  runner: the new test that makes a real zombie and reads it from `ps`. Its
+  child had exited before the shell became `sleep`, and dash collects such a
+  child after its next builtin, so no zombie was left to read. The test's child
+  now outlives the shell. The supervisor did not change.
 - What it carries: steer for a running Copilot job, the accepted pins for all
   six CLIs with the Codex 0.180.0 contract, and a hardening pass over job
   control, delivery acknowledgement, Grok and Antigravity turn ends, the
