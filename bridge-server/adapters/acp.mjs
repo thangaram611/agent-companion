@@ -46,7 +46,7 @@ function binaryFor(descriptor, env) {
 // The prompt has ended with open work. Poll native-only state even on a silent
 // wire. Silence alone never ends the turn: the agent may be retrying upstream
 // before its reply. The turn ends on evidence that the reply is over.
-function waitForFollowOn(clock, hasOpenWork, settleMs) {
+function waitForFollowOn(clock, hasOpenWork, replyOver, settleMs) {
   const done = deferred();
   let emptySince, lastUpdate, lastKind, receivedUsage = false;
   let timer = clock.setTimeout(check, 2000);
@@ -58,6 +58,9 @@ function waitForFollowOn(clock, hasOpenWork, settleMs) {
     if (hasOpenWork()) {
       emptySince = null;
       receivedUsage = false;
+    } else if (replyOver()) {
+      done.resolve('completed');
+      return;
     } else {
       emptySince ??= now;
       // A model call that starts any tool is called again with its result,
@@ -117,13 +120,14 @@ class ProtocolConnection extends AcpConnection {
       // Only the user's message shows that the task was saved. Without one, Copilot still
       // replays the title, and a saved error as agent text (1.0.129, 2026-12-23).
       if (msg.params?.sessionId === this.awaitingReplayFor && msg.params.update?.sessionUpdate === 'user_message_chunk') this.awaitingReplayFor = null;
+      this.work?.notify(msg);
       this.activity(msg.params);
     } else if (this.work && msg.params?.sessionId === this.parentId && this.work.notify(msg, () => {
       // A wake answers in the same job. Keep it apart from the answer before it.
       const collector = this.sessionCollectors.get(this.parentId);
       if (collector?.events.messageChunks.length) collector._messageNeedsBreak = true;
     })) {
-      this.activity(msg.params, false);
+      this.activity(msg.params);
     }
   }
   _onAgentRequest(msg) {
@@ -202,7 +206,7 @@ export class AcpAdapter {
     this.cwd = cwd;
     this.env = env;
     const acp = this.descriptor.acp;
-    this.connection = new ProtocolConnection(this.descriptor, env, this.log, (params, acknowledge) => this._activity(params, acknowledge));
+    this.connection = new ProtocolConnection(this.descriptor, env, this.log, (params) => this._activity(params));
     const conn = this.connection;
     conn.model = model;
     conn.effort = effort;
@@ -271,15 +275,16 @@ export class AcpAdapter {
     this.progress = null;
     const events = { messageChunks: [], thoughtChunks: [], toolCalls: [], plans: [] };
     const acp = this.descriptor.acp;
-    const subagents = () => acp.subagents?.(this.sessionId, this.env) ?? [], earlier = subagents(), denied = [];
+    const subagents = () => acp.subagents?.(this.sessionId, this.env) ?? conn.work?.uncounted ?? [], earlier = subagents(), denied = [];
     const turn = this.turn = { done: deferred(), events, wakes: [], sinceMs: Date.now(), finished: false, pending: 0, sawBackground: conn.work?.background };
     const hasOpenWork = () => conn.work?.open || acp.hasOpenWork?.({ toolCalls: events.toolCalls, sessionId: this.sessionId, env: this.env,
-      earlier, denied: denied.map(call => call.toolCallId) });
+      earlier, denied: denied.map(call => call.toolCallId), promptDenied: turn.promptDenied });
     conn.sessionCollectors.set(this.sessionId, {
       events,
       onEvent: event => {
         if (event.decision !== 'reject') return;
         denied.push(event);
+        turn.promptDenied.push(event.toolCallId);
         // No answer follows a denied call, so nothing later would end a wait it leaves empty.
         if (!hasOpenWork()) turn.followOn?.resolve('completed');
       },
@@ -288,15 +293,16 @@ export class AcpAdapter {
         if (id !== turn.promptId || result?.stopReason !== 'end_turn') return;
         if (hasOpenWork() || turn.sawBackground) {
           turn.extended = true;
-          turn.followOn = waitForFollowOn(this.clock, hasOpenWork, acp.settleMs);
+          const replyOver = () => acp.replyOver?.({ sessionId: this.sessionId, env: this.env, denied: turn.promptDenied });
+          turn.followOn = waitForFollowOn(this.clock, hasOpenWork, replyOver, acp.settleMs);
           if (turn.cancelRequested) turn.followOn.resolve('interrupted');
         }
       },
     });
     turn.terminal = turn.done.promise.then(({ outcome, ...detail }) => {
       const { usage } = turn;
-      // A prompt's counters leave out the tokens of a subagent it started.
-      if (usage && (turn.extended && !turn.wakesCounted || subagents().length > earlier.length)) usage.partial = true;
+      // A prompt's counters leave out the tokens of these subagents.
+      if (usage && (turn.extended && !turn.wakesCounted || subagents().some(id => !earlier.includes(id)))) usage.partial = true;
       this.denied.push(...denied);
       return { outcome, text: answerText(events), usage, ...detail, denied: this.denied,
         nativeRefs: { sessionId: this.sessionId, promptRequestId: turn.promptId },
@@ -306,18 +312,19 @@ export class AcpAdapter {
     turn.terminal.catch(() => {});
     return this._prompt(turn, text);
   }
+  // The controller sets no deadline on a steer, so each kind carries its own.
   async steer({ text }) {
     if (this.descriptor.acp.steeringMethod && this.capabilities.interventions.steer) return this._requestSteer(text);
     const turn = this.turn;
     if (!this.capabilities.interventions.steer || !turn || turn.finished || turn.outcome) throw failure('DeliveryUnknown');
     turn.followOn?.resolve();
     turn.followOn = null;
-    await this._prompt(turn, text);
+    const accepted = this._prompt(turn, text);
+    await bounded(this.clock, () => accepted, PROTOCOL_MS, 'DeliveryUnknown');
     return { accepted: true, confirmed: true, nativeTurnId: null };
   }
   // The running prompt still gives the one answer. `injected` means the message is in that
-  // turn, not that the model read it: a stop can still cut it off. The controller sets no
-  // deadline on a steer, so the request carries its own.
+  // turn, not that the model read it: a stop can still cut it off.
   async _requestSteer(text) {
     const params = { sessionId: this.sessionId, prompt: [{ type: 'text', text }] };
     const result = await bounded(this.clock, () => this.connection._sendRequest(this.descriptor.acp.steeringMethod, params), PROTOCOL_MS, 'DeliveryUnknown')
@@ -330,15 +337,16 @@ export class AcpAdapter {
     const conn = this.connection, acp = this.descriptor.acp, sessionId = this.sessionId;
     const accepted = deferred();
     turn.pending++;
+    turn.promptDenied = []; // A steer starts another reply, which an earlier denial did not end.
     const response = conn._sendRequest('session/prompt', { sessionId, prompt: [{ type: 'text', text }] });
     const promptId = turn.promptId = conn.requestId;
-    const acknowledge = turn.acknowledge = () => accepted.resolve({
+    const acknowledge = () => accepted.resolve({
       acknowledged: true, nativeTurnId: null, nativeRefs: { promptRequestId: promptId },
     });
-    if (acp.receiptMethod) {
-      conn._sendRequest(acp.receiptMethod, { sessionId })
-        .then(acknowledge, err => accepted.reject(failure('DeliveryUnknown', err)));
-    }
+    // Setup and earlier work can still send updates after the prompt is written, so no update
+    // shows that it was read. The answer to this request does, and so does the prompt's own.
+    conn._sendRequest(acp.receiptMethod, { sessionId })
+      .then(acknowledge, err => accepted.reject(failure('DeliveryUnknown', err)));
     response.then(async result => {
       acknowledge();
       const usage = acp.usage({ result, sessionId, sinceMs: turn.sinceMs, paths: this.paths, readFile });
@@ -366,11 +374,9 @@ export class AcpAdapter {
     }, turn.done.reject);
     return accepted.promise;
   }
-  _activity(params, acknowledge = true) {
+  _activity(params) {
     const turn = this.turn;
     if (!turn || turn.finished || params?.sessionId !== this.sessionId) return;
-    // A setup update can cross the prompt write, so it says nothing about the prompt.
-    if (acknowledge && !this.descriptor.acp.setupUpdates?.includes(params.update?.sessionUpdate)) turn.acknowledge();
     if (this.connection.work?.background) turn.sawBackground = true;
     // Follow-on work has no prompt answer to refuse. The last wake to end decides.
     const wakeError = turn.followOn ? this.descriptor.acp.wakeError?.(params.update) : undefined;

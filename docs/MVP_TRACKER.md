@@ -233,11 +233,19 @@ waits for the other background work. The last wake to end decides: a refused one
 fails the job with Grok's reason, which the work summary lists as an error, and an
 answered one completes it without reporting an earlier refusal.
 
+A command that ends with `will_wake: true` while no prompt runs holds the job until its
+wake starts (2026-12-24). One that ends during a prompt or a wake does not, because Grok
+can drop that wake without a word. Its wake started 5 to 18 ms after the turn. One that
+started more than 2 s after it would be missed.
+
 Each wake ends with its own token counters, and the job's usage adds them to the
-prompt's. Usage is `partial` only when something goes uncounted. Grok reports no
-tokens for a background subagent (`tokens_used` was 0 for one that spent some) or
-a refused call. An interrupted wake sent its counters 29 ms after the cancel, when
-the turn had ended, so they stay uncounted.
+prompt's. Usage is `partial` when a subagent, call or wake goes uncounted. The prompt's
+counters include a subagent its model waited for, but not one in the background or a
+refused call. Grok marks a refused call. It marks a background subagent only when one is
+still running as the prompt ends, so the bridge marks the others (2026-12-24). An interrupted wake sent its counters
+29 ms after the cancel, when the turn had ended, so they stay uncounted. Grok also makes 2
+or 3 short model requests of its own per job. Its counters never include them, and usage is
+not marked for them.
 What xAI's own backend sends to 2.x is unmeasured.
 
 Read on 2026-12-02, xAI's consumer terms (updated 2026-10-27) prohibit sharing

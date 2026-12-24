@@ -181,8 +181,8 @@ in `~/.grok/config.toml`. The bridge starts `grok agent --always-approve stdio`.
 Run `grok` in the repo once and trust it (`/hooks-trust`) to enable project
 instructions, MCP servers and hooks. Grok queues by default and supports interrupt.
 A background command, monitor or subagent keeps the job open through its wake
-answers. Cancel a job to stop a command that runs indefinitely. Usage on an
-extended turn covers the first prompt only. [Account and trust boundaries](docs/MVP_TRACKER.md#grok-build)
+answers. Cancel a job to stop a command that runs indefinitely. Usage adds the
+wake answers to the prompt and is marked `partial` when something goes uncounted. [Account and trust boundaries](docs/MVP_TRACKER.md#grok-build)
 
 **Claude Code.** The companion runs your own unmodified `claude -p` with your login
 or `ANTHROPIC_API_KEY`. Billing follows your plan or API setup. Inherit your model

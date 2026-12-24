@@ -389,7 +389,9 @@ by user`, `Warning: …` and `Error: …`. A subagent's text and lines carry
 `_meta["github.com/copilot"].agentId`. The descriptor's `aside` names these and the
 adapter keeps them out of the answer and the partial text. An `Error:` line is still
 the text of a turn with no answer. When a reply is cut off and retried, the next
-message replaces it, as in Copilot's saved session. That session keeps an error, so
+message replaces it, as in Copilot's saved session, also when a background subagent
+worked in between. One limit: a `usage_update` never says whose it is. A subagent's
+right before the cut looks like the end of the parent's message, so the cut text stays. That session keeps an error, so
 the work summary lists it, and keeps nothing about a retry that worked.
 
 Measured on 1.0.129 through the controller (2026-12-23, scripted model): in 48 jobs
@@ -414,7 +416,8 @@ A foreground command that exceeds its wait becomes a background command.
 Each finished command or subagent and each monitor event can start another
 parent turn. Status shows the running command. After background work, the
 adapter waits through each running parent prompt and lets the queue settle
-between wakes. Parent answers are separated by a blank line. There is no time
+between wakes. A command that ends with `will_wake: true` while no prompt runs holds
+the job until a parent prompt starts. Parent answers are separated by a blank line. There is no time
 cap. A never-ending command holds the job until cancellation. A recurring
 schedule runs a subagent on each fire. Between fires the schedule alone does
 not hold the job and it ends with the job.
@@ -424,7 +427,8 @@ answers the first prompt with `end_turn` at once and continues the work under th
 new prompt. The bridge sums usage from both responses into the same turn. Queue
 waits for the turn to finish. Interrupt sends `session/cancel`, then the bridge
 prompts with the new text. All three were measured 2026-11-22 on agy 1.5.13,
-macOS, and steer again on 1.6.2 (2026-12-23). A fixed-choice question arrives as plain reply text and ends the turn.
+macOS, and steer again on 1.6.2 (2026-12-23). A steer that is not acknowledged in 10 s is
+`DeliveryUnknown`, like Copilot's, so an interrupt behind it can run. A fixed-choice question arrives as plain reply text and ends the turn.
 The parent answers with a follow-up.
 
 Claude Code pins a UUID with `--session-id` for fresh history and uses `--resume`
@@ -515,16 +519,17 @@ start or delivery bound passes, the job fails closed, its tree is removed and th
 reads which step timed out and after how many seconds.
 
 An adapter adds no timer to these steps. It sets one only where the controller has none:
-Codex and OpenCode on a steer, and OpenCode on requests about a running turn. Three
+Codex, OpenCode, Copilot and Antigravity on a steer, and OpenCode on requests about a
+running turn. Three
 shorter limits remain in the start. The process listings are described below. Codex's
 executable check allows 5 s for each `--version` and `xattr` call, because it blocks the
 whole bridge while it runs. OpenCode's catalog wait ends after 10 s, because an empty
 answer is also how OpenCode says that no default model exists.
 
 For Copilot, Antigravity and Grok the adapter writes a receipt request immediately after
-each prompt. The response proves the CLI read past the prompt. A session update or
-permission request can acknowledge earlier, except the kinds in the descriptor's
-`setupUpdates`, which can cross the prompt write. ACP has no native turn id:
+each prompt. Its answer proves the CLI read past the prompt. Only that answer or the
+prompt's own response acknowledges delivery. A session update never does, because setup
+and earlier work can still send one after the prompt is written. ACP has no native turn id:
 its JSON-RPC prompt id is retained as `nativeRefs.promptRequestId`. Retryable provider
 errors remain progress. Usage uses `lib/usage.mjs`'s shared counters and optional
 model/cost fields; absent usage is never invented as zero.
@@ -692,9 +697,10 @@ down to the original index second so Git rechecks same-size files at the timesta
 It stages changes in the temporary index and writes a tree. The real index, HEAD, refs
 and working files stay intact. Loose objects remain for git gc. After terminating the
 provider tree, the controller takes the end snapshot and reads the native transcript.
-The summary's commands, edits and errors are that saved history, plus an error the
-history omits. Only Grok's adapter hands one over: the refusal of the background wake
-that failed the job.
+The summary's commands, edits and errors are that saved history, plus errors the
+history omits. The ACP adapter hands those over: Grok's refusal of the background wake
+that failed the job, and each Antigravity request the bridge denied that no saved
+command shows.
 It records a locator after acknowledgement, retrying at terminal if none was found.
 Terminal envelopes expose the immutable result's `workSummary` as `meta.work_summary` with empty collections and null values omitted,
 including after hook delivery. Commands (20), deduplicated
@@ -806,7 +812,7 @@ includes cache reads. A result without counters can omit `usage` or carry
 | OpenCode | Native turn events and messages supply tokens and cost when reported. |
 | GitHub Copilot CLI | Prompt counters take precedence over the prompt's OTEL span. Streamed `usage_update` measures context occupancy. |
 | Google Antigravity | Sum the counters from the job's prompt responses. They leave out a subagent's tokens (1.6.2, 2026-12-23), and later streamed work can lack counters. Either marks usage `partial`. An upstream error can leave usage absent. |
-| Grok Build | Prompt counters come from `result._meta.usage`, or from a refused prompt's `error.data.promptUsage`, plus the counters each background wake carries in the `turn_completed` that ends it. Usage is `partial` when something goes uncounted: a background subagent or a refused call, which Grok marks incomplete, interrupted background work, or a wake that ended without counters. Whether input tokens include cache reads is unverified. |
+| Grok Build | Prompt counters come from `result._meta.usage`, or from a refused prompt's `error.data.promptUsage`, plus the counters each background wake carries in the `turn_completed` that ends it. The prompt counts a subagent its model waited for (2.0.25, 2026-12-24). Usage is `partial` after a background subagent, which Grok marks incomplete only while it runs, a refused call, which Grok marks, interrupted background work, or a wake that ended without counters. Grok's own side requests are in no counter and leave no mark. Whether input tokens include cache reads is unverified. |
 | Claude Code | Per-turn tokens and fresh-history cost follow the [companion protocol](#companion-matrix). |
 
 ## Host budgets
@@ -1012,8 +1018,7 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   normally 2–4 s, or 70 s while Google retried "No capacity available". After
   each prompt the adapter writes `_agent_companion/received`. The CLI answered
   "Method not found" immediately while the prompt ran, proving it read past
-  the prompt. The adapter can still acknowledge earlier on a same-session update.
-  Setup updates no longer count (2026-12-23); see the next section.
+  the prompt. Since 2026-12-24 no update acknowledges; see the next section.
 
 **Antigravity ACP (measured 2026-12-23 on agy 1.6.2, macOS)**
 
@@ -1051,8 +1056,38 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
 - **A setup update acknowledged every job's prompt.** `config_option_update` came
   0 to 7 ms after the prompt on 9 of 9, before the receipt's answer (4 to 88 ms).
   `available_commands_update`, `usage_update` with `used: 0` and, on a loaded
-  session, the saved title as `session_info_update` also crossed it. All four are in
-  `setupUpdates`; the receipt's answer acknowledges.
+  session, the saved title as `session_info_update` also crossed it.
+  **Superseded 2026-12-24:** a list of those four kinds was not enough. In review, with
+  synthetic frames, the end of an interrupted turn's background command acknowledged the
+  next prompt, and text from the running prompt acknowledged a steer, before the CLI had
+  read either. Now only the receipt's answer or the prompt's own response acknowledges,
+  on every ACP companion.
+- **A denial can leave a command running, and then nothing ends the wait (2026-12-24).**
+  Older versions answer `end_turn` early. If the companion's own call is denied during
+  that hold, no answer or usage follows, also not after the command ends. The turn now
+  ends when the command does. A denied child is different: its parent still answers. A
+  steer starts another reply, which waits for commands and children as usual. That wait
+  leaves out a denied child, and every child once a child's child was denied, because
+  nothing names the one that will not report. Found in review with synthetic frames.
+
+**Grok wakes (measured 2026-12-24 on 2.0.25, scripted loopback model)**
+
+- **Two seconds of quiet does not mean that no wake is coming.** `task_completed` carries
+  `will_wake`. When it was `true` and no prompt ran, a wake followed 54 of 54 times,
+  7 to 93 ms later. But nothing bounds that gap, and past the 2 s settling delay the job
+  ended without the wake's answer and usage (found in review with synthetic frames). Such a
+  promise now holds the job with no deadline until a parent prompt starts.
+- **The same promise during a prompt or a wake is not one.** 8 of 15 had no wake of their
+  own. Grok drops the wake without a word when the model reads the output with `Await`
+  before its turn ends, or when the prompt is cancelled. Two commands that ended during one
+  prompt shared one wake. Holding the job for a dropped wake hung it, so such a promise
+  leaves only the settling delay after the turn. The wakes that came started 5 to 18 ms
+  after it.
+- **Nothing else names a coming wake.** `entries` in `_x.ai/queue/changed` listed only the
+  bridge's own prompt, queued behind a wake. A subagent's `subagent_finished` said
+  `will_wake: false` 7 of 7 times, also when its wake came after it.
+- **A wake can start before its promise.** 1.0.98 sent the queue change first. The promise
+  then arrives during a prompt and holds nothing.
 
 **Historical measurements of caller silence (2026-11-19, Claude Code 2.1.328, codex-cli 0.170.0)**
 

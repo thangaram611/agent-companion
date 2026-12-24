@@ -32,10 +32,10 @@ process.stdout.write = (chunk, ...args) => {
     if (frame.params.update.sessionUpdate === 'tool_call') Object.assign(frame.params.update, { kind: 'execute', rawInput: { command: 'fixture-command' } });
   }
   if (update && fault === 'die-before-ack') process.exit(9);
-  if (update && fault === 'die-after-ack') {
-    if (frame.params.update.sessionUpdate === 'agent_thought_chunk') write(JSON.stringify({ ...frame, params: { ...frame.params,
+  if (fault === 'die-after-ack') {
+    if (update && frame.params.update.sessionUpdate === 'agent_thought_chunk') write(JSON.stringify({ ...frame, params: { ...frame.params,
       update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'partial answer' } } } }) + '\n');
-    setImmediate(() => process.exit(9));
+    if (frame.error?.message.endsWith('_agent_companion/received')) setImmediate(() => process.exit(9));
   }
   if ((update || terminal) && fault === 'silent') return true;
   if (update && ['terminal-only', 'prompt-error'].includes(fault)) return true;

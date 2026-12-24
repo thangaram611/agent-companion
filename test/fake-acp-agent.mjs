@@ -94,6 +94,7 @@ export function fakeAcpDescriptor({ id = 'fake-acp', loadSession = true, updates
       // `FAKE_ACP_POLICY` = all | edit | none, read at answer time like a real
       // descriptor reads its own knob.
       permission: (env) => env.FAKE_ACP_POLICY || 'all',
+      receiptMethod: '_agent_companion/received',
       usage: fakeAcpUsage,
       updates,
     },

@@ -92,13 +92,19 @@ for (const fault of ['session-new-error', 'session-new-empty-error', 'session-ne
   });
 }
 
-for (const fault of ['prompt-error', 'prompt-error-after-ack']) test(`ACP prompt error keeps the explanation and partial answer: ${fault}`, async t => {
-  const h = setup(t, { env: { ACP_FIXTURE_FAULT: fault } });
-  const result = await h.finish(await h.send());
-  assert.equal(result.outcome, fault === 'prompt-error' ? 'delivery_unknown' : 'failed');
-  assert.equal(result.detail, fault === 'prompt-error' ? 'delivery_unknown' : 'prompt refused');
+for (const receipt of ['silent', 'error']) test(`ACP prompt error keeps the explanation and partial answer, receipt ${receipt}`, async t => {
+  const h = setup(t, { env: { ACP_FIXTURE_FAULT: receipt === 'silent' ? 'prompt-error' : 'prompt-error-after-ack', ACP_FAKE_RECEIPT: receipt } });
+  h.childEnv.ACP_FIXTURE_GATE = join(h.dir, 'release');
+  const sending = h.send();
+  await until(() => h.frames('session/prompt').length === 1);
+  if (receipt === 'error') await sending;
+  releasePrompt(h, 0);
+  const result = await h.finish(await sending);
+  const code = receipt === 'silent' ? 'delivery_unknown' : 'failed';
+  assert.equal(result.outcome, code);
+  assert.equal(result.detail, receipt === 'silent' ? 'delivery_unknown' : 'prompt refused');
   assert.equal(Object.hasOwn(result, 'usage'), false, 'a refused request has no prompt counters');
-  assert.equal(result.text, fault === 'prompt-error' ? 'prompt refused' : 'ready\n\nprompt refused');
+  assert.equal(result.text, receipt === 'silent' ? 'prompt refused' : 'ready\n\nprompt refused');
   assert.doesNotMatch(JSON.stringify(result), /SECRET_/);
 });
 
@@ -269,7 +275,7 @@ for (const [policy, kind, optionId] of [['all', 'execute', 'proceed_once'], ['ed
   });
 }
 
-test('delivery is acknowledged by native activity while the prompt is still running; cancel removes the tree', async (t) => {
+test('delivery is acknowledged by the receipt while the prompt is still running; cancel removes the tree', async (t) => {
   const h = setup(t, { env: { ACP_FAKE_TURN_MS: '60000', ACP_FIXTURE_TREE: '1', ACP_FIXTURE_RETRY: '1' } });
   const sent = await h.send();
   assert.equal(sent.acknowledged, true); assert.equal(sent.state, 'running');
@@ -287,14 +293,14 @@ test('delivery is acknowledged by native activity while the prompt is still runn
 });
 
 test('a terminal-only prompt response also acknowledges delivery', async (t) => {
-  const h = setup(t, { env: { ACP_FIXTURE_FAULT: 'terminal-only' } });
+  const h = setup(t, { env: { ACP_FIXTURE_FAULT: 'terminal-only', ACP_FAKE_RECEIPT: 'silent' } });
   const sent = await h.send(); assert.equal(sent.acknowledged, true);
   assert.equal((await h.finish(sent)).outcome, 'completed');
 });
 
 for (const fault of ['die-before-ack', 'prompt-error']) {
   test(`delivery failure ${fault} is DeliveryUnknown with one prompt and no resend`, async (t) => {
-    const h = setup(t, { env: { ACP_FIXTURE_FAULT: fault } });
+    const h = setup(t, { env: { ACP_FIXTURE_FAULT: fault, ACP_FAKE_RECEIPT: 'silent' } });
     const result = await h.send();
     assert.equal(result.outcome, 'delivery_unknown');
     assert.equal(h.records.readJob(result.jobId).terminal.error, 'DeliveryUnknown');
@@ -302,39 +308,35 @@ for (const fault of ['die-before-ack', 'prompt-error']) {
   });
 }
 
-for (const [companion, update] of [
-  // Recorded on 1.0.129: the config answer, our prompt, one more commands update.
-  ['copilot', { sessionUpdate: 'available_commands_update', availableCommands: [] }],
-  // Recorded on 2.0.25: the config answer, our prompt, the config update or the commands update.
-  ['grok', { sessionUpdate: 'config_option_update', configOptions: [] }],
-  ['grok', { sessionUpdate: 'available_commands_update', availableCommands: [] }],
-  // The title for one prompt can land after the next prompt on the same connection.
-  ['grok', { sessionUpdate: 'session_info_update', title: 'Fixture' }],
-  // Recorded on 1.6.2: each of these after our prompt, two of them before the receipt's answer.
-  ['antigravity', { sessionUpdate: 'config_option_update', configOptions: [] }],
-  ['antigravity', { sessionUpdate: 'available_commands_update', availableCommands: [] }],
-  ['antigravity', { sessionUpdate: 'usage_update', used: 0, size: 1048576 }],
-  ['antigravity', { sessionUpdate: 'session_info_update', title: 'Saved title' }],
-]) test(`a late ${companion} ${update.sessionUpdate} does not acknowledge the prompt it follows`, async t => {
-  // The CLI dies right after that update, without answering the receipt.
-  const h = setup(t, { descriptor: getCompanionById(companion), env: { ACP_FAKE_MODELS: '["local-model"]', ACP_FIXTURE_FAULT: 'die-after-ack',
-    ACP_FAKE_RECEIPT: 'silent', ACP_FAKE_BATCHES: JSON.stringify([[update]]) } });
-  // The fake agy sends a config update for a model choice too, and would die before the prompt.
-  const chosen = companion === 'antigravity' ? [] : ['session/set_config_option'];
-  const result = await h.finish(await h.send(chosen.length ? { model: 'local-model' } : {}));
-  assert.deepEqual(lines(h.trace).filter(f => f.method).map(f => f.method).slice(2, 3 + chosen.length), [...chosen, 'session/prompt']);
-  assert.equal(result.outcome, 'delivery_unknown');
-  assert.equal(h.records.readJob(result.jobId).terminal.error, 'DeliveryUnknown');
-});
-
 for (const companion of ['copilot', 'grok', 'antigravity']) test(`the receipt acknowledges a ${companion} prompt that has no update yet`, async t => {
   const h = setup(t, { descriptor: getCompanionById(companion), env: { ACP_FAKE_BATCHES: '[[]]' } });
   assert.equal((await h.send()).acknowledged, true);
   assert.deepEqual(h.progress, []);
 });
 
+// Setup updates and a saved title were recorded between a prompt and its receipt's answer
+// (2026-12-23). Output of earlier work can land there too.
+const RECEIPT = '_agent_companion/received';
+const heldReceipts = (h, count) => until(() => lines(h.trace).filter(f => f.held === RECEIPT).length === count, 'a held receipt');
+const answerReceipt = async (h, count, adapter = h.adapters[0]) => {
+  await heldReceipts(h, count);
+  adapter.connection._sendNotification('_fixture/release', {});
+};
+for (const companion of ['copilot', 'grok', 'antigravity']) test(`no update acknowledges the ${companion} prompt it follows`, async t => {
+  const h = await scriptedAcp(t, companion, [[{ sessionUpdate: 'config_option_update', configOptions: [] }, { sessionUpdate: 'available_commands_update', availableCommands: [] },
+    { sessionUpdate: 'session_info_update', title: 'Fixture' }, usageUpdate, message('from earlier work'), command('old'), completed('old')]], { ACP_FAKE_HOLD: RECEIPT });
+  let ack;
+  const delivering = h.adapter.deliver({ text: 'next' }).then(value => { ack = value; });
+  await heldReceipts(h, 1);
+  await h.next();
+  assert.equal(ack, undefined);
+  await answerReceipt(h, 1);
+  await delivering;
+  assert.equal(ack.acknowledged, true);
+});
+
 test('no native acknowledgement times out as DeliveryUnknown without resending', async (t) => {
-  const clock = new ManualClock(), h = setup(t, { controllerClock: clock, env: { ACP_FIXTURE_FAULT: 'silent' } });
+  const clock = new ManualClock(), h = setup(t, { controllerClock: clock, env: { ACP_FIXTURE_FAULT: 'silent', ACP_FAKE_RECEIPT: 'silent' } });
   const sending = h.send();
   await until(() => h.frames('session/prompt').length);
   await clock.advance(60_000);
@@ -799,6 +801,8 @@ const answers = [
   ['a reply cut off and started again', [said('Making it.', 'one'), command('c'), completed('c'), usageUpdate, said('Half ', 'two'), said('an ans', 'two'), cut, usageUpdate, said('Whole ', 'three'), said('answer', 'three')], 'Making it.\n\nWhole answer'],
   ['a reply cut off twice', [said('Half', 'one'), cut, usageUpdate, said('Half again', 'two'), cut, usageUpdate, retrying, usageUpdate, said('Whole', 'three')], 'Whole'],
   ['a reply cut off and never finished', [said('Half an ans', 'one'), cut, usageUpdate, refused], 'Half an ans'],
+  ["a reply cut off after a subagent's model call began inside it", [said('Half ', 'one'), usageUpdate, said('an ans', 'one'), cut, usageUpdate, said('Whole', 'two')], 'Whole'],
+  ["a reply cut off after a subagent's tool finished inside it", [said('Half an ans', 'one'), { ...completed('kid-tool'), _meta: { 'github.com/copilot': { agentId: 'kid' } } }, cut, usageUpdate, said('Whole', 'two')], 'Whole'],
   ['a call retried after a finished message', [said('First answer.', 'one'), usageUpdate, retrying, usageUpdate, said('Second answer.', 'two')], 'First answer.\n\nSecond answer.'],
   ["a model's own Info: line", [said('Info: this is the model speaking', 'one')], 'Info: this is the model speaking'],
   ['text without an id that is no notice', [message('plain '), message('text'), command('c'), completed('c'), message('more')], 'plain text\n\nmore'],
@@ -1003,6 +1007,53 @@ test('Antigravity ends a follow-on reply at a denied call, because no answer fol
   assert.equal(h.clock.timers.size, 0);
 });
 
+test("Antigravity's own denied call ends the reply, and the turn once the running command is done", async t => {
+  const h = await scriptedAgy(t, [background, denial('call_2'), [completed('one')]], attended);
+  await h.begin();
+  await h.next();
+  await h.clock.advance(3_600_000);
+  assert.equal(h.adapter.turn.finished, false, 'the command is still running');
+  await h.next();
+  assert.equal(h.adapter.turn.finished, true);
+  assert.equal(h.clock.timers.size, 0);
+});
+
+test('an Antigravity steer after a denied call gets its own follow-on reply', async t => {
+  const h = await scriptedAgy(t, [background, denial('call_2'), [], [message('\n\nSteered.'), usageUpdate, endTurn], [completed('one')], [message('\n\nDone.'), usageUpdate]], attended);
+  await h.begin();
+  await h.next();
+  await h.adapter.steer({ text: 'more' });
+  await h.next();
+  await h.next();
+  assert.equal(h.adapter.turn.finished, false, 'the denial ended the reply before the steer');
+  await h.next();
+  await h.clock.advance(3000);
+  assert.equal((await h.adapter.turn.terminal).text, 'Waiting.\n\nSteered.\n\nDone.');
+});
+
+// After a steer, a denied child or the parent of a denied one still never reports. The companion itself goes on.
+for (const [who, id, waits] of [['its own call', 'call_9', true], ['a child', 'child:call_9', false], ["a child's child", 'grandchild:call_9', false]]) {
+  test(`Antigravity, steered after a denial of ${who}, ${waits ? 'waits' : 'does not wait'} for the child`, async t => {
+    const h = await scriptedAgy(t, [[...launching, ...denial(id)], [], [firstAnswer, message('\n\nSteered.'), usageUpdate, endTurn], [message('\n\nReported.'), usageUpdate]], attended);
+    await h.begin(() => childFiles(h, 'SUBAGENT_STATE_ALIVE'));
+    await h.adapter.steer({ text: 'more' });
+    await h.next();
+    await h.clock.advance(3_600_000);
+    assert.equal(h.adapter.turn.finished, !waits);
+    if (!waits) return;
+    childFiles(h, 'SUBAGENT_STATE_KILLED');
+    await h.next();
+    await h.clock.advance(3000);
+    assert.equal((await h.adapter.turn.terminal).text, 'Waiting.\n\nSteered.\n\nReported.');
+  });
+}
+
+test('Antigravity ends the turn at a denied request that carries no call id', async t => {
+  const h = await scriptedAgy(t, [[...launching, ...denial(undefined), endTurn]], attended);
+  await h.begin(() => childFiles(h, 'SUBAGENT_STATE_ALIVE'));
+  assert.equal(h.adapter.turn.finished, true);
+});
+
 // The conversation cancelled on 2026-12-23 still lists its child as ALIVE, with no report from it.
 test('Antigravity does not wait for a child an earlier turn left behind', async t => {
   const h = await scriptedAgy(t, [launched, [message('Next.'), endTurn]]);
@@ -1126,8 +1177,6 @@ test('Antigravity default steer joins the controller turn and sums both prompt a
   assert.equal(ack.accepted, true); assert.equal(ack.confirmed, true);
   assert.equal(h.records.readJob(sent.jobId).interventions[0].state, 'joined');
   assert.deepEqual(h.frames('session/prompt')[1].params, { sessionId: 'fake-sess-1', prompt: [{ type: 'text', text }] });
-  // A session update acknowledges the steer before the agent has logged its receipt frame.
-  await until(() => h.frames('_agent_companion/received').length === 2, 'the steer prompt receipt');
   const adapter = h.adapters[0];
   assert.equal(adapter.turn.finished, false);
   assert.equal(adapter.clock.timers.size, 0, 'the superseded end_turn cannot start a follow-on wait');
@@ -1191,19 +1240,48 @@ test('Antigravity follows only the last of two steers through background complet
   assert.equal(h.clock.timers.size, 0);
 });
 
-for (const ackBy of ['update', 'response']) test(`Antigravity steer can be acknowledged by its ${ackBy}`, async t => {
-  const h = await scriptedAgy(t, [[message('A')], [firstAnswer], [], ackBy === 'update' ? [message('B')] : [endTurn], [endTurn]],
-    { ACP_FAKE_RECEIPT: 'silent' });
-  await h.begin();
+for (const ackBy of ['receipt', 'response']) test(`Antigravity steer is acknowledged by its own ${ackBy}, not by the running prompt`, async t => {
+  const h = await scriptedAgy(t, [[message('A')], [], [message('B'), firstAnswer], [endTurn]], { ACP_FAKE_HOLD: RECEIPT });
+  const delivered = h.adapter.deliver({ text: 'fixture prompt' });
+  await answerReceipt(h, 1);
+  await delivered;
+  await h.next();
   let ack;
   const steering = h.adapter.steer({ text: 'more' }).then(value => { ack = value; });
-  await h.next(); // The fake read the steer and answered only the first prompt.
-  assert.equal(ack, undefined, 'the old prompt response cannot acknowledge the steer');
+  await heldReceipts(h, 2);
   await h.next();
-  assert.equal(ack?.accepted, true);
+  assert.equal(ack, undefined, 'the first prompt can still write and answer');
+  if (ackBy === 'receipt') {
+    await answerReceipt(h, 2);
+    await steering;
+  }
+  await h.next();
   await steering;
-  if (ackBy === 'update') await h.next();
+  assert.equal(ack.accepted, true);
   assert.equal((await h.adapter.turn.terminal).outcome, 'completed');
+});
+
+test('an Antigravity steer without an answer is DeliveryUnknown after 10 s, and the interrupt behind it runs', async t => {
+  const clock = new ManualClock();
+  const h = setup(t, { descriptor: getCompanionById('antigravity'), clock, env: { ACP_FAKE_HOLD: RECEIPT, ACP_FAKE_BATCHES: JSON.stringify([
+    [], [], [{ stopReason: 'cancelled', promptIndex: 0 }, { stopReason: 'cancelled' }], [message('done'), endTurn]]) } });
+  const sending = h.send();
+  await answerReceipt(h, 1);
+  const sent = await sending, state = () => h.records.readJob(sent.jobId).interventions[0].state;
+  const refused = assert.rejects(input(h, sent, 'steer', 'lost'), { code: 'DeliveryUnknown' });
+  const interrupting = input(h, sent, 'interrupt', 'NOW');
+  await heldReceipts(h, 2);
+  await clock.advance(9999);
+  assert.equal(state(), 'accepted');
+  await clock.advance(1);
+  assert.equal(state(), 'not_delivered');
+  await refused;
+  await until(() => h.frames('session/cancel').length === 1, 'the interrupt');
+  h.adapters[0].connection._sendNotification('_fixture/next', {});
+  await interrupting;
+  const result = await h.finish(sent);
+  assert.deepEqual(result.turns.map(turn => [turn.outcome, turn.text]), [['interrupted', 'interrupted before answering'], ['completed', 'done']]);
+  assert.deepEqual(result.interventions.map(i => i.state), ['not_delivered', 'answered']);
 });
 
 test('Antigravity interrupt after steer waits for the newest cancelled response', async t => {
@@ -1255,6 +1333,7 @@ const grokNotice = (sessionUpdate, fields) => ({ method: '_x.ai/session_notifica
 const taskNotice = (sessionUpdate, fields) => ({ method: '_x.ai/' + sessionUpdate, params: { update: { sessionUpdate, ...fields } } });
 const started = (task_id = 'call_a', command = 'sleep 2') => taskNotice('task_backgrounded', { task_id, command });
 const finished = (task_id = 'call_a') => taskNotice('task_completed', { task_snapshot: { task_id } });
+const promised = (task_id = 'call_a') => taskNotice('task_completed', { will_wake: true, task_snapshot: { task_id } });
 const queue = runningPromptId => ({ method: '_x.ai/queue/changed', params: { entries: [], runningPromptId } });
 const wakeEnd = prompt_id => grokNotice('turn_completed', { prompt_id, stop_reason: 'end_turn' });
 const grokEnd = { ...endTurn, _meta: { modelId: 'fixture', usage: { inputTokens: 22, outputTokens: 14 } } };
@@ -1395,6 +1474,43 @@ test('Grok settles a finished task without a wake and finishes ordinary prompts 
   assert.equal(h.clock.timers.size, 0);
 });
 
+test('Grok holds the job for a promised wake however late it starts', async t => {
+  const h = await scriptedGrok(t, [[...launch, grokEnd], [promised()], [queue(wake), message('woke'), ...wakeDone]]);
+  await h.begin();
+  await h.next();
+  await h.clock.advance(3_600_000);
+  assert.equal(h.adapter.turn.finished, false, 'Grok said this command wakes it');
+  await h.next();
+  await h.clock.advance(3000);
+  assert.equal((await h.adapter.turn.terminal).text, 'interim\n\nwoke');
+});
+
+// Recorded on 2.0.25 (2026-12-24). Grok drops the wake when the model reads the output before its turn ends.
+for (const [during, frames] of [
+  ['prompt', [queue('own'), ...launch, promised(), wakeEnd('own'), queue(), grokEnd]],
+  ['wake', [...launch, started('call_b'), grokEnd, promised(), queue(wake), promised('call_b'), ...wakeDone]],
+]) test(`Grok does not hold the job for a wake promised during a ${during}`, async t => {
+  const h = await scriptedGrok(t, [frames]);
+  await h.begin();
+  await h.clock.advance(1999);
+  assert.equal(h.adapter.turn.finished, false, 'the wake may still start');
+  await h.clock.advance(1);
+  assert.equal(h.adapter.turn.finished, true);
+  assert.equal((await h.adapter.turn.terminal).outcome, 'completed');
+});
+
+test('Grok interrupt ends the wait for a promised wake, also for the next prompt', async t => {
+  const h = await scriptedGrok(t, [[...launch, grokEnd], [promised()], [queue('next'), message('next'), wakeEnd('next'), grokEnd, queue()]]);
+  await h.begin();
+  await h.next();
+  await h.adapter.interrupt();
+  assert.equal((await h.adapter.turn.terminal).outcome, 'interrupted');
+  await h.adapter.deliver({ text: 'again' });
+  await h.clock.advance(3000);
+  assert.equal(h.adapter.turn.finished, true);
+  assert.equal((await h.adapter.turn.terminal).text, 'next');
+});
+
 test('Grok interrupt resolves the wait and the connection keeps its background state', async t => {
   const h = await scriptedGrok(t, [[...launch, grokEnd], [message('next'), grokEnd], [finished()]]);
   await h.begin();
@@ -1416,6 +1532,13 @@ test('Grok ask-user gets method-not-found and the parent completes', async t => 
 
 // Measured on 2.0.25 (2026-12-23): Grok retries an HTTP 429 once, then refuses the
 // prompt. error.data is the reason, or holds it beside the counters of the calls that worked.
+// The refusal took 295 ms or more, so the receipt's answer comes first.
+const refusedPrompt = async (t, error) => {
+  const h = setup(t, { descriptor: getCompanionById('grok'), env: { ACP_FAKE_BATCHES: JSON.stringify([[], [message('partial'), { error }]]) } });
+  const sent = await h.send();
+  h.adapters[0].connection._sendNotification('_fixture/next', {});
+  return h.finish(sent);
+};
 const usedUp = "API error (status 429 Too Many Requests): subscription:free-usage-exhausted: You've used all the included free usage for model fixture for now. Usage resets over a rolling 24-hour window — tokens (actual/limit): 641435/600000. Upgrade to a Grok subscription for higher limits: https://grok.com/supergrok";
 for (const [call, data, usage] of [
   ['first', usedUp, null],
@@ -1424,9 +1547,7 @@ for (const [call, data, usage] of [
   { source: 'grok-acp', input_tokens: 11, output_tokens: 7, cached_input_tokens: 0, cache_write_input_tokens: 0,
     reasoning_output_tokens: 0, total_tokens: 18, partial: true }],
 ]) test(`Grok used up its allowance on the ${call} model call: the job reports the reason and the usage`, async t => {
-  const h = setup(t, { descriptor: getCompanionById('grok'), env: { ACP_FAKE_BATCHES: JSON.stringify([
-    [message('partial'), { error: { code: -32003, message: 'Rate limited', data } }]]) } });
-  const result = await h.finish(await h.send());
+  const result = await refusedPrompt(t, { code: -32003, message: 'Rate limited', data });
   assert.equal(result.outcome, 'failed');
   assert.equal(result.detail, usedUp);
   assert.equal(result.text, 'partial\n\n' + usedUp);
@@ -1435,9 +1556,8 @@ for (const [call, data, usage] of [
 
 // Measured on 2.0.25 (2026-12-23): a refused sign-in is "Internal error" with a reason that spans lines.
 test('Grok refuses the sign-in: the job detail is the reason on one line', async t => {
-  const h = setup(t, { descriptor: getCompanionById('grok'), env: { ACP_FAKE_BATCHES: JSON.stringify([[message('partial'), { error: { code: -32603, message: 'Internal error',
-    data: { message: 'Unauthorized (401) from http://127.0.0.1:1/v1/chat/completions: fixture bad credentials\n\n  Model:     fixture\n  Auth:      ApiKey', http_status: 401 } } }]]) } });
-  const result = await h.finish(await h.send());
+  const result = await refusedPrompt(t, { code: -32603, message: 'Internal error',
+    data: { message: 'Unauthorized (401) from http://127.0.0.1:1/v1/chat/completions: fixture bad credentials\n\n  Model:     fixture\n  Auth:      ApiKey', http_status: 401 } });
   assert.equal(result.outcome, 'failed');
   assert.equal(result.detail, 'Unauthorized (401) from http://127.0.0.1:1/v1/chat/completions: fixture bad credentials Model: fixture Auth: ApiKey');
   assert.equal(result.text, 'partial\n\n' + result.detail);
@@ -1506,6 +1626,25 @@ for (const [name, wakes, total, partial] of [
   await h.clock.advance(3000);
   const { usage } = await h.adapter.turn.terminal;
   assert.deepEqual([usage.input_tokens, usage.output_tokens, usage.total_tokens, usage.model, usage.partial], [100 * total, total, 101 * total, 'fixture', partial]);
+});
+
+// Recorded on 2.0.25 (2026-12-24). The prompt counts a subagent its model waited for. It leaves out one in the
+// background, and says so only when that one is still running at the prompt's end. The start notices are the same.
+const spawn = output => [command('spawn'), grokNotice('subagent_spawned', { subagent_id: 'sub' }), ...output];
+const subagentEnd = grokNotice('subagent_finished', { subagent_id: 'sub', tokens_used: 0, will_wake: false });
+for (const [kind, frames, total, partial] of [
+  ['in the background', [...spawn([{ ...completed('spawn'), rawOutput: { type: 'Text', text: 'Subagent started in background.' } }]), command('fg'), subagentEnd, completed('fg'),
+    message('interim'), spentEnd('own', 7), queue(), spentAnswer(7), queue(wake), message('woke'), spentEnd('subagent-completed-sub#x', 8), queue()], 15, true],
+  ['the model waited for', [...spawn([subagentEnd, { ...completed('spawn'), rawOutput: { type: 'SubagentCompleted', subagent_id: 'sub' } }]),
+    message('answer'), spentEnd('own', 103), queue(), spentAnswer(103)], 103, undefined],
+]) test(`Grok usage ${partial ? 'is partial' : 'is complete'} with a finished subagent ${kind}, and complete in the next turn`, async t => {
+  const h = await scriptedGrok(t, [[queue('own'), ...frames], [], [queue('next'), message('next'), spentEnd('next', 16), queue(), spentAnswer(16)]]);
+  const seen = ({ usage }) => [usage.output_tokens, usage.partial];
+  await h.begin();
+  await h.clock.advance(3000);
+  assert.deepEqual(seen(await h.adapter.turn.terminal), [total, partial]);
+  await h.begin();
+  assert.deepEqual(seen(await h.adapter.turn.terminal), [16, undefined]);
 });
 
 // Measured on 2.0.25 (2026-12-23): the end of an interrupted wake came 29 ms after the cancel, when the next prompt was already sent.

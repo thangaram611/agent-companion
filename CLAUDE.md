@@ -289,8 +289,9 @@ sender, mode, state and first line, including `not_delivered` messages.
   delegation; user settings, hooks and plugins still load. These are protocol
   measurements on 2.1.319, not installed-host qualification.
 - **Antigravity runs one `agy acp` per job.** Cold `session/load` must replay
-  history. Reapply requested model and thought level after each load. Setup
-  updates cross the prompt, so the receipt request acknowledges delivery. At
+  history. Reapply requested model and thought level after each load. Updates from
+  setup and earlier work cross the prompt, so on every ACP companion only the receipt's
+  answer or the prompt's own acknowledges delivery. At
   `end_turn`, keep the turn open while a non-daemon command is running or a
   subagent from this turn has yet to report. agy 1.6.2 holds its own prompt for
   both; 1.5.13 did not. A denial ends the denied agent's turn at once and a denied
@@ -303,7 +304,8 @@ sender, mode, state and first line, including `not_delivered` messages.
 - **Grok Build runs `grok agent --always-approve stdio`.** After background work,
   the wait follows `_x.ai/task_backgrounded`, `_x.ai/task_completed`,
   `_x.ai/queue/changed` and `_x.ai/session_notification` on the parent
-  session. Any running parent prompt holds the job. Wake ids have
+  session. Any running parent prompt holds the job, and so does a command that ended with
+  `will_wake: true` while no prompt ran, until one starts. Wake ids have
   no allowlist. Ignore child sessions. Grok skips project instructions, MCP
   servers and hooks in untrusted folders. The user grants trust inside Grok.
   The bridge checks only for the presence of `auth.json` or `XAI_API_KEY`.

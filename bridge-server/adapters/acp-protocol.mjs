@@ -180,7 +180,8 @@ export class AcpConnection {
       if (!collector) return;
 
       let streamEvent = null;
-      if (kind !== 'agent_message_chunk') collector._messageStart = null; // Only a message can be cut off by the next line.
+      // Only an unfinished message can be cut off. The parent's next step finishes it, a subagent's does not.
+      if (kind !== 'agent_message_chunk' && this.descriptor.acp.aside?.(update) !== 'subagent') collector._messageOver = true;
 
       switch (kind) {
         case 'agent_thought_chunk': {
@@ -198,7 +199,7 @@ export class AcpConnection {
           if (aside) {
             if (aside === 'error') collector.events.errorNotice = text;
             // The reply right before it was cut off. Its text goes once another message replaces it.
-            if (aside === 'retry') collector._cutFrom ??= collector._messageStart;
+            if (aside === 'retry' && !collector._messageOver) collector._cutFrom ??= collector._messageStart;
             streamEvent = { type: 'aside', text };
           } else if (text) {
             // When a thought/tool_call/plan interrupts the message stream,
@@ -216,6 +217,7 @@ export class AcpConnection {
                 && messageChunks.length && !/\n\s*$/.test(messageChunks.at(-1))) messageChunks.push('\n\n');
               collector._messageId = messageId;
             }
+            collector._messageOver = false; // A usage_update never says whose it is. A message that goes on was not finished.
             collector._messageNeedsBreak = false;
             messageChunks.push(text);
             streamEvent = { type: 'message', text };
