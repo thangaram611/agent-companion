@@ -28,8 +28,9 @@ export function readProcessTable(clock = systemClock) {
   });
 }
 const identity = ({ pid, pgid, birthTime }) => ({ pid, pgid, birthTime });
-// A zombie has exited: only its parent has not asked for its status yet.
-const running = (row) => row && !row.state?.startsWith('Z');
+// A zombie has exited: only its parent has not asked for its status yet. Linux also prints Z, with
+// an l, for a process whose first thread has exited while others run.
+const running = (row) => row && !/^Z(?!.*l)/.test(row.state ?? '');
 const matches = (record, row) => Boolean(running(row) && record.birthTime && record.birthTime === row.birthTime);
 // ps prints lstart in UTC (TZ above) to the second. Unparseable fixture values never compare.
 const bornAt = (birthTime) => Date.parse(`${birthTime} UTC`);

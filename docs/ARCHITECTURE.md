@@ -543,6 +543,7 @@ A `ps` that fails or exceeds its 1 s cap while recording a reported pid is noted
 as `censusError`, as the periodic census notes its own, and never ends the job.
 Before 2026-11-18 such a failure failed three healthy Codex jobs as `ProviderLost`.
 A zombie, which `ps` lists with state `Z`, has exited: it is no survivor and owns no job.
+Linux lists `Zl` for a process that lost only its first thread; its other threads run, so it is alive.
 The start and the close cannot go on without a listing, so each step that needs
 one asks up to five times. The first census reads the root's birth identity and
 its descendants from the same listing. Five misses fail the start after 5 s, well

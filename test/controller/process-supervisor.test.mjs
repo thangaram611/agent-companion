@@ -303,6 +303,15 @@ test('a zombie counts as gone, and a zombie root still leaves its group to the j
   assert.deepEqual(signals, [[helper.pid, 'SIGTERM']]);
 });
 
+// Linux prints Zl for a process whose first thread has exited while its other threads run.
+test('a process that lost only its first thread is no zombie: it is a survivor and is stopped', async () => {
+  const root = { pid: 990000, pgid: 990000, birthTime: at(5), state: 'Zl' };
+  const { supervisor, signals } = savedRoot(at(5), [root], (table, pid) => table.delete(pid));
+  assert.deepEqual((await supervisor.verifyGone()).survivors.map((p) => p.pid), [root.pid]);
+  assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(signals, [[-root.pgid, 'SIGTERM'], [root.pid, 'SIGTERM']]);
+});
+
 test('ps shows a child that nobody waited for as a zombie, and it counts as gone', async (t) => {
   // The shell becomes a sleep, which never waits for the child it inherited.
   const parent = spawn('/bin/sh', ['-c', 'true & echo $!; exec sleep 60'], { stdio: ['ignore', 'pipe', 'ignore'] });
