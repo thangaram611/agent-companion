@@ -1334,7 +1334,10 @@ const grokNotice = (sessionUpdate, fields) => ({ method: '_x.ai/session_notifica
 const taskNotice = (sessionUpdate, fields) => ({ method: '_x.ai/' + sessionUpdate, params: { update: { sessionUpdate, ...fields } } });
 const started = (task_id = 'call_a', command = 'sleep 2') => taskNotice('task_backgrounded', { task_id, command });
 const finished = (task_id = 'call_a') => taskNotice('task_completed', { task_snapshot: { task_id } });
-const promised = (task_id = 'call_a') => taskNotice('task_completed', { will_wake: true, task_snapshot: { task_id } });
+const promised = (task_id = 'call_a', shell = '101') => taskNotice('task_completed', { will_wake: true, task_snapshot: { task_id, output_file: `/x/terminals/${shell}.txt` } });
+const reminder = (shell = '101') => ({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: `<system-reminder>\nBackground task "${shell}" completed (exit code: 0).\n</system-reminder>` } });
+const awaited = (shell = '101') => ({ sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'completed',
+  rawOutput: { type: 'TaskOutput', Result: { task_id: 'call_a', status: 'completed', output_file: `/x/terminals/${shell}.txt` } } });
 const queue = runningPromptId => ({ method: '_x.ai/queue/changed', params: { entries: [], runningPromptId } });
 const wakeEnd = prompt_id => grokNotice('turn_completed', { prompt_id, stop_reason: 'end_turn' });
 const grokEnd = { ...endTurn, _meta: { modelId: 'fixture', usage: { inputTokens: 22, outputTokens: 14 } } };
@@ -1475,26 +1478,50 @@ test('Grok settles a finished task without a wake and finishes ordinary prompts 
   assert.equal(h.clock.timers.size, 0);
 });
 
-test('Grok holds the job for a promised wake however late it starts', async t => {
-  const h = await scriptedGrok(t, [[...launch, grokEnd], [promised()], [queue(wake), message('woke'), ...wakeDone]]);
+// Recorded on 2.0.25 (2026-12-24) and 2.0.31 (2026-12-30). A promise made during a prompt or a wake
+// counts too: its wake starts when that turn ends, unless Grok's model was told of the end before.
+for (const [when, frames] of [
+  ['while no prompt runs', [[...launch, grokEnd], [promised()]]],
+  ['during a prompt', [[queue('own'), ...launch, promised(), wakeEnd('own'), queue(), grokEnd], []]],
+  ['during another wake', [[...launch, grokEnd], [queue(wake), message('first'), promised(), wakeEnd('subagent-completed-sub#x'), queue()]]],
+]) test(`Grok holds the job for a wake promised ${when}, however late it starts`, async t => {
+  const h = await scriptedGrok(t, [...frames, [queue(wake), reminder(), message('woke'), ...wakeDone]]);
   await h.begin();
   await h.next();
   await h.clock.advance(3_600_000);
   assert.equal(h.adapter.turn.finished, false, 'Grok said this command wakes it');
   await h.next();
-  await h.clock.advance(3000);
-  assert.equal((await h.adapter.turn.terminal).text, 'interim\n\nwoke');
+  await h.clock.advance(1999);
+  assert.equal(h.adapter.turn.finished, false);
+  await h.clock.advance(1);
+  assert.match((await h.adapter.turn.terminal).text, /^interim(\n\nfirst)?\n\nwoke$/);
 });
 
-// Recorded on 2.0.25 (2026-12-24). Grok drops the wake when the model reads the output before its turn ends.
-for (const [during, frames] of [
-  ['prompt', [queue('own'), ...launch, promised(), wakeEnd('own'), queue(), grokEnd]],
-  ['wake', [...launch, started('call_b'), grokEnd, promised(), queue(wake), promised('call_b'), ...wakeDone]],
-]) test(`Grok does not hold the job for a wake promised during a ${during}`, async t => {
+test('Grok holds the job for each of two promised wakes', async t => {
+  const h = await scriptedGrok(t, [[...launch, started('call_b'), grokEnd], [promised(), promised('call_b', '102')],
+    [queue(wake), reminder(), message('one'), ...wakeDone], [queue('remote-turn-y'), reminder('102'), message('two'), wakeEnd('task-completed-call_b#y'), queue()]]);
+  await h.begin();
+  await h.next();
+  await h.next();
+  await h.clock.advance(3_600_000);
+  assert.equal(h.adapter.turn.finished, false, 'the first wake keeps only its own promise');
+  await h.next();
+  await h.clock.advance(3000);
+  assert.equal((await h.adapter.turn.terminal).text, 'interim\n\none\n\ntwo');
+});
+
+// Grok drops a wake when its model already knows that the command ended.
+for (const [known, frames] of [
+  ['its model awaited the command', [queue('own'), ...launch, promised(), awaited(), wakeEnd('own'), queue(), grokEnd]],
+  ['another wake names it', [queue('own'), ...launch, started('call_b'), promised(), promised('call_b', '102'), wakeEnd('own'), queue(), grokEnd,
+    queue(wake), reminder(), reminder('102'), ...wakeDone]],
+  // 2.0.31 named the wake of a monitored command after another command. Only the text was right.
+  ['its own wake carries the id of another command', [...launch, grokEnd, promised(), queue(wake), reminder(), wakeEnd('task-completed-call_b#x'), queue()]],
+]) test(`Grok stops waiting for a wake once ${known}`, async t => {
   const h = await scriptedGrok(t, [frames]);
   await h.begin();
   await h.clock.advance(1999);
-  assert.equal(h.adapter.turn.finished, false, 'the wake may still start');
+  assert.equal(h.adapter.turn.finished, false);
   await h.clock.advance(1);
   assert.equal(h.adapter.turn.finished, true);
   assert.equal((await h.adapter.turn.terminal).outcome, 'completed');
