@@ -202,6 +202,11 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
     job runs until it is cancelled (2026-12-24, synthetic frames; no agy version was seen
     to do this).
 
+  Open: a signed-in steer on agy 1.6.5. The one run on 2026-12-30 did not reach the steer:
+  Google refused the first model call with `PERMISSION_DENIED` (403, #3501, "You do not have
+  a valid license of this product"), and `/usage` gave the same error. The job failed after
+  8 s with that reason in its text and its work summary.
+
 ### Grok Build
 
 Measured 2026-12-02 on 1.0.98. In an untrusted folder Grok silently skips
