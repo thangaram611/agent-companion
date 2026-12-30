@@ -82,7 +82,7 @@ node probes/upgrade-check/run.mjs --live grok
 
 ## `acp-record/` — Copilot and Grok ACP record and replay
 
-For Grok Build 2.0.25, run `node probes/acp-record/record.mjs grok` to record
+For Grok Build 2.0.31, run `node probes/acp-record/record.mjs grok` to record
 `turn-command`, `effort`, `cancel`, `signed-out`, `background`, `subagent` and
 `monitor`. Each uses a fresh Grok home and a scripted Chat Completions provider
 on loopback. The signed-out case omits the custom model.
