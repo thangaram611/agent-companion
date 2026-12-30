@@ -212,12 +212,17 @@ brew audit --strict --online thangaram611/tap/agent-companion
 ```
 
 Front-door gate, required for every release, before the version commit and again on
-the installed copy after the hosts are updated. It costs nothing and needs a signed-in `agy`:
+the installed copy after the hosts are updated. It costs nothing. The doctor must call all
+six CLIs ready, `agy` signed in among them; if one is not, the gate names it and sends no job:
 
 ```bash
 node probes/smoke/front-door.mjs
-AGENT_COMPANION_REPO=~/.local/share/agent-companion node probes/smoke/front-door.mjs
+node probes/smoke/front-door.mjs opencode 'Reply with exactly this one word and nothing else: quillofern' quillofern opencode/deepseek-v4.1-flash-free
 ```
+
+For the installed copy, put `AGENT_COMPANION_REPO=~/.local/share/agent-companion` before each.
+The second line is a real model turn on OpenCode's free model. It uses your real OpenCode
+profile, and each run saves one session there.
 
 Manual smoke gates before a public tag (real delegations spend model tokens):
 
