@@ -202,10 +202,11 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
     job runs until it is cancelled (2026-12-24, synthetic frames; no agy version was seen
     to do this).
 
-  Open: a signed-in steer on agy 1.6.5. The one run on 2026-12-30 did not reach the steer:
-  Google refused the first model call with `PERMISSION_DENIED` (403, #3501, "You do not have
-  a valid license of this product"), and `/usage` gave the same error. The job failed after
-  8 s with that reason in its text and its work summary.
+  Steer again on agy 1.6.5, signed in (2026-12-30): sent while `sleep 15` ran, it was
+  acknowledged in under 0.1 s, the turn answered both messages and the record says `answered`.
+  An earlier run that day was refused by Google with `PERMISSION_DENIED` (403, #3501, "You do
+  not have a valid license of this product"). That job failed after 8 s with the reason in its
+  text and its work summary.
 
 ### Grok Build
 
@@ -356,7 +357,7 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
    `--permission-prompts` needs at least 2.1.259; that flag minimum does not
    qualify older versions of the complete integration.
 
-10. The plugin manifests and private bridge package declare `1.4.0`.
+10. The plugin manifests and private bridge package declare `1.4.1`.
     Build release artifacts from the reviewed commit; version metadata alone
     does not establish that the release gates pass.
 

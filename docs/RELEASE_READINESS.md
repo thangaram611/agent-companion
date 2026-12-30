@@ -1,8 +1,8 @@
 # Release Readiness
 
-Last updated: 2026-12-24
+Last updated: 2026-12-30
 
-Release metadata is `1.4.0` in the plugin manifests and the private bridge
+Release metadata is `1.4.1` in the plugin manifests and the private bridge
 package. Readiness requires the gates below on the reviewed candidate commit;
 installed versions and a matching wire fixture do not establish live transport
 qualification. Product vocabulary and supported capabilities belong in
@@ -265,6 +265,36 @@ while a required capability remains unqualified.
 Record the candidate commit, binary versions and results with the release.
 Use isolated state/runtime directories for smokes, stop probe-owned processes,
 and verify fresh CI on that exact commit before publication.
+
+## 1.4.1 record (2026-12-30)
+
+- Candidate: `44ccf59` (1.4.0) plus the commits of `fix/shipped-limits` and this
+  version commit. CI must be green on that exact commit, on GitHub's Linux
+  runner, before main moves and again on the tag.
+- What it carries: fixes for the three limits written down for 1.4.0. A Grok job
+  waits for every wake Grok promised. After a subagent's own subagent is denied,
+  an Antigravity job still waits for a subagent started later. A message the
+  companion had, or may have had, without an answer is `unanswered`, and a late
+  acknowledgement of a steer settles it. No tool argument changed.
+- Each fix starts from tests that fail on the code before it: 3 for Grok, 2 for
+  Antigravity and 21 for the message states. The Antigravity limit was also
+  there without a steer, which the 1.4.0 record did not say.
+- CI's steps locally on Node 26.15.1, before the version commit: 1,436 of 1,436
+  tests pass in 72 files and the audit is at 0 vulnerabilities. The three slowest
+  files ran in parts beside the rest, and the parts add up to the whole.
+- Upgrade check, static: Claude Code 2.1.358 and Grok Build 2.0.31 are `same`,
+  Antigravity 1.6.5 is `partial` as always, and their pins changed only in the
+  version. Grok's ACP fixtures were recorded again on 2.0.31: one new `_meta` key
+  that the bridge does not read. Codex CLI 0.180.0, OpenCode 2.5.1 and Copilot CLI
+  1.0.129 did not move.
+- Upgrade check, scripted live pass on the installed CLIs: 18 of 18 scenarios.
+- Grok Build 2.0.25 and 2.0.31 with a scripted model: 102 promised wakes in 119
+  captured wires. On the new rule no wake starts unheld and no job stays held.
+- Antigravity on agy 1.6.5, signed in on the operator's account: one steer during
+  a command, answered with the task in one turn.
+- Not rerun for this release: setup on the operator host, manual smoke gates 3
+  and 4, the direct-lead host scenarios, a denied call on a signed-in agy, and a
+  Grok job on a signed-in model.
 
 ## 1.4.0 record (2026-12-24)
 
