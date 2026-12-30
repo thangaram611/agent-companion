@@ -313,25 +313,37 @@ export class AcpAdapter {
     return this._prompt(turn, text);
   }
   // The controller sets no deadline on a steer, so each kind carries its own.
-  async steer({ text }) {
-    if (this.descriptor.acp.steeringMethod && this.capabilities.interventions.steer) return this._requestSteer(text);
+  async steer({ text, id }) {
+    if (this.descriptor.acp.steeringMethod) return this._requestSteer({ text, id });
     const turn = this.turn;
-    if (!this.capabilities.interventions.steer || !turn || turn.finished || turn.outcome) throw failure('DeliveryUnknown');
+    if (!turn || turn.finished || turn.outcome) throw Object.assign(failure('TurnEnded'), { notTaken: true });
     turn.followOn?.resolve();
     turn.followOn = null;
     const accepted = this._prompt(turn, text);
-    await bounded(this.clock, () => accepted, PROTOCOL_MS, 'DeliveryUnknown');
+    await this._steered(id, accepted, () => 'joined');
     return { accepted: true, confirmed: true, nativeTurnId: null };
   }
   // The running prompt still gives the one answer. `injected` means the message is in that
   // turn, not that the model read it: a stop can still cut it off.
-  async _requestSteer(text) {
-    const params = { sessionId: this.sessionId, prompt: [{ type: 'text', text }] };
-    const result = await bounded(this.clock, () => this.connection._sendRequest(this.descriptor.acp.steeringMethod, params), PROTOCOL_MS, 'DeliveryUnknown')
-      .catch(err => { throw failure('DeliveryUnknown', err); });
+  async _requestSteer({ text, id }) {
+    const asked = this.connection._sendRequest(this.descriptor.acp.steeringMethod, { sessionId: this.sessionId, prompt: [{ type: 'text', text }] });
+    // The lead was told that delivery is unknown, so a late `promptRequired` does not send it again.
+    const result = await this._steered(id, asked, late => ({ injected: 'joined', promptRequired: 'not_delivered' })[late?.outcome]);
     if (result?.outcome === 'promptRequired') return { nextPrompt: true };
     if (result?.outcome !== 'injected') throw failure('DeliveryUnknown');
     return { accepted: true, confirmed: false, nativeTurnId: null };
+  }
+  // Without an acknowledgement in time the companion may still have the message. A late one settles it.
+  async _steered(id, acknowledged, lateState) {
+    const turn = this.turn;
+    try { return await bounded(this.clock, () => acknowledged, PROTOCOL_MS, 'DeliveryUnknown'); }
+    catch (err) {
+      acknowledged.then(late => {
+        const state = lateState(late);
+        if (state && this.turn === turn && !turn.finished) this.onInput?.({ id, state, nativeTurnId: null });
+      }, () => {});
+      throw failure('DeliveryUnknown', err);
+    }
   }
   _prompt(turn, text) {
     const conn = this.connection, acp = this.descriptor.acp, sessionId = this.sessionId;
@@ -390,8 +402,9 @@ export class AcpAdapter {
       retry: params.update?.retry ?? null, partialText: answerText(turn.events) };
     this.onProgress?.(this.progress);
   }
-  observe({ onProgress }) {
+  observe({ onProgress, onInput }) {
     this.onProgress = onProgress;
+    this.onInput = onInput;
     if (this.progress) onProgress(this.progress);
     return this.turn.terminal;
   }

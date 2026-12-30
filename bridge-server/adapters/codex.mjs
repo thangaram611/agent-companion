@@ -208,7 +208,7 @@ export class CodexAdapter {
 
   async steer({ text }) {
     const turnId = this.activeTurnId;
-    if (!turnId || this.terminal) throw new Error('no active turn to steer');
+    if (!turnId || this.terminal) throw Object.assign(failure('TurnEnded'), { notTaken: true });
     const seen = { ...deferred(), text, turnId };
     this.steers.add(seen);
     try {
@@ -269,7 +269,7 @@ export class CodexAdapter {
       const pending = this.pending.get(msg.id);
       if (!pending) return; // Late acknowledgements never re-open delivery.
       this.pending.delete(msg.id);
-      if (msg.error) pending.reject(Object.assign(new Error(msg.error.message), { code: msg.error.code }));
+      if (msg.error) pending.reject(Object.assign(new Error(msg.error.message), { code: msg.error.code, notTaken: true }));
       else pending.resolve(msg.result);
       return;
     }

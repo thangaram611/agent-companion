@@ -283,7 +283,21 @@ and starts the queued message after the running turn ends. Bridge-held queues st
 Interrupt ends the active turn natively, then sends only the new text, ahead
 of held queues. A Copilot steer that finds the turn over also starts the next turn,
 after an interrupt and ahead of held queues. Its acknowledgement carries `nextPrompt: true`.
-Failure ends the job; outstanding messages become `not_delivered`.
+Failure ends the job.
+
+A message's state is `accepted` while the bridge holds it. The bridge saves `unanswered`
+before it writes the message to the companion, so a stop or a crash in between is
+recorded right. An acknowledgement makes it `delivered` or `joined`, and the completed
+turn `answered`. Two states end a message without an answer:
+
+- `unanswered`: the companion had it or may have had it. Its turn was cut off by a cancel,
+  an interrupt, a failure or bridge loss, or no acknowledgement came. It may be in the
+  companion's saved session, so a follow-up can still carry it.
+- `not_delivered`: the companion's model never had it. The bridge still held it, the
+  companion refused it, or it was waiting in Claude's own queue when the job ended.
+
+The bridge resends neither. An adapter marks an error `notTaken` when the message was not
+written or the companion refused it.
 The result lists each turn's answer once, labelled with the message(s) it answers,
 and sums per-turn usage. The terminal envelope's optional `meta.interventions`
 contains `{ from, mode, state, first_line }` for each message; the first line is
@@ -378,8 +392,9 @@ still gives the one answer. The bridge uses it only when `initialize` returned
 `intervention_unavailable` with reason `capability`. `injected` means Copilot took the
 message into the turn, so the lead reads `accepted: true, confirmed: false` and
 the record says `joined`. `promptRequired` means no turn was running and Copilot
-did nothing. No answer in 10 s is `DeliveryUnknown`, recorded `not_delivered` and
-never resent. Text after a steer gets its own paragraph, as each new Copilot
+did nothing. No answer in 10 s is `DeliveryUnknown`, recorded `unanswered` and
+never resent. A late `injected` still makes it `joined`, and a late `promptRequired`
+`not_delivered`. Text after a steer gets its own paragraph, as each new Copilot
 message does: every one has its own `messageId`.
 
 Copilot sends more than its answer as agent text (1.0.129, 2026-12-24, scripted
@@ -398,8 +413,9 @@ Measured on 1.0.129 through the controller (2026-12-23, scripted model): in 48 j
 steered around the turn's end, 13 messages joined, 8 became the next prompt and
 27 were refused because the job had ended. The model read each of the 21 once.
 Three limits. A slow MCP server start held the answer for 14.9 s, past the deadline,
-and Copilot then read the message. A steer cut off by a stop is recorded
-`not_delivered`, but Copilot can keep it in the session, and the next prompt's model
+and Copilot then read the message. The sender is told `DeliveryUnknown`, and the result
+says `answered`. A steer cut off by a stop is recorded
+`unanswered`, and Copilot can keep it in the session: the next prompt's model
 call then carries it. With 50 ms between steer and cancel that happened in 6 of 6
 runs. With no gap it was 0 of 6 after a cancel and 4 of 24 after an interrupt.
 A command that a steer moved to the background can outlive an interrupt sent right
@@ -416,8 +432,9 @@ A foreground command that exceeds its wait becomes a background command.
 Each finished command or subagent and each monitor event can start another
 parent turn. Status shows the running command. After background work, the
 adapter waits through each running parent prompt and lets the queue settle
-between wakes. A command that ends with `will_wake: true` while no prompt runs holds
-the job until a parent prompt starts. Parent answers are separated by a blank line. There is no time
+between wakes. Each command that ends with `will_wake: true` holds the job until its wake
+runs or Grok's model learned of the end another way: it awaited the command, another
+wake's text names it, or the bridge's next prompt starts. Parent answers are separated by a blank line. There is no time
 cap. A never-ending command holds the job until cancellation. A recurring
 schedule runs a subagent on each fire. Between fires the schedule alone does
 not hold the job and it ends with the job.
@@ -428,9 +445,9 @@ new prompt. The bridge sums usage from both responses into the same turn. Queue
 waits for the turn to finish. Interrupt sends `session/cancel`, then the bridge
 prompts with the new text. All three were measured 2026-11-22 on agy 1.5.13,
 macOS, and steer again on 1.6.2 (2026-12-23). A steer that is not acknowledged in 10 s is
-`DeliveryUnknown`, like Copilot's, so an interrupt behind it can run. It stays the turn's prompt,
-since agy may still read it: a later answer to it ends the job, and without one the job waits for a
-cancel. A fixed-choice question arrives as plain reply text and ends the turn.
+`DeliveryUnknown` and `unanswered`, like Copilot's, so an interrupt behind it can run. It stays the
+turn's prompt, since agy may still read it: a later answer to it makes it `answered` and ends the job.
+Without one the job waits for a cancel. A fixed-choice question arrives as plain reply text and ends the turn.
 The parent answers with a follow-up.
 
 Claude Code pins a UUID with `--session-id` for fresh history and uses `--resume`
@@ -1038,8 +1055,8 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   `SUBAGENT_STATE_ALIVE` with no report, and the job waited until it was cancelled.
   agy cancelled that child alone: it saved a `system` notice naming it, not the
   notice a `session/cancel` leaves for all children. So a denial drops the child it
-  names, and another child is still waited for. A denial that names no child of the
-  session is taken as the companion's own and ends the hold for all of them. A
+  names, and another child is still waited for. The companion's own denial, whose id
+  has no prefix, ends the hold for all of them. A
   denial that leaves nothing open ends a wait at once, because no answer follows one.
 - **A denial ends one agent's turn, not the prompt (2026-12-24).** The prompt
   answered 4 ms after the denial only when nothing else in the session was working.
@@ -1050,7 +1067,8 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   child's report. A child's own child sends its request under its own id, which is no
   child of the session. There the prompt ended 4 ms after the denial, and the direct
   child stayed `ALIVE` without a report, so only the rule for a denial that names no
-  child ended the job. Its result named the request as a `permission_denied` error.
+  child ended the job. Nothing says which child that was, so the rule drops each child
+  there was at the denial, and a child started later is waited for (2026-12-30). Its result named the request as a `permission_denied` error.
 - **`ALIVE` is not evidence of work.** The child's file also stayed `ALIVE` after
   `session/cancel` and after the process exited. Reading it on a later job would
   hold that job forever. Only children that appear after the prompt is sent count.
@@ -1071,27 +1089,35 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   that hold, no answer or usage follows, also not after the command ends. The turn now
   ends when the command does. A denied child is different: its parent still answers. A
   steer starts another reply, which waits for commands and children as usual. That wait
-  leaves out a denied child, and every child once a child's child was denied, because
-  nothing names the one that will not report. That includes a child started after a later steer. Found in review with synthetic frames.
+  leaves out a denied child, and the children there were when a child's child was denied. Found in review with synthetic frames.
 
-**Grok wakes (measured 2026-12-24 on 2.0.25, scripted loopback model)**
+**Grok wakes (measured 2026-12-24 on 2.0.25 and 2026-12-30 on 2.0.31, scripted loopback model)**
 
 - **Two seconds of quiet does not mean that no wake is coming.** `task_completed` carries
   `will_wake`. When it was `true` and no prompt ran, a wake followed 54 of 54 times,
   7 to 93 ms later. But nothing bounds that gap, and past the 2 s settling delay the job
-  ended without the wake's answer and usage (found in review with synthetic frames). Such a
-  promise now holds the job with no deadline until a parent prompt starts.
-- **The same promise during a prompt or a wake is not one.** 8 of 15 had no wake of their
-  own. Grok drops the wake without a word when the model reads the output with `Await`
-  before its turn ends, or when the prompt is cancelled. Two commands that ended during one
-  prompt shared one wake. Holding the job for a dropped wake hung it, so such a promise
-  leaves only the settling delay after the turn. The wakes that came started 5 to 18 ms
-  after it.
+  ended without the wake's answer and usage (found in review with synthetic frames). A
+  promise now holds the job with no deadline.
+- **A promise during a prompt or a wake can have no wake of its own, and the wire says why.**
+  8 of 15 had none on 2.0.25. 1.4.0 therefore held the job only for a promise made while no
+  prompt ran, and the first wake ended that hold for every command. A later wake was then
+  lost if it started more than 2 s after the turn before it. In 102 promises over 119
+  captures each one ended in a visible way: its own wake, a wake whose text names
+  it with others, a `TaskOutput` result because the model awaited it, or a cancel. Reading
+  the output file, polling the command while it ran and killing it all left the wake in place.
+  The bridge now holds the job for each command until one of these is seen.
+- **A wake's `prompt_id` does not name its command.** After a monitor match and the end of a
+  second command in one prompt, the wake's id named the monitored command, which still ran,
+  and its text reported the second. The wake for the monitored command's end then carried the
+  second one's id. The text was right both times: `Background task "<shell id>" completed`,
+  where the shell id is the name of `output_file`. The bridge reads the text. A Grok that words it differently would
+  hold a job until a cancel, and the `background` scenario of the live upgrade check
+  fails on that.
 - **Nothing else names a coming wake.** `entries` in `_x.ai/queue/changed` listed only the
   bridge's own prompt, queued behind a wake. A subagent's `subagent_finished` said
   `will_wake: false` 7 of 7 times, also when its wake came after it.
-- **A wake can start before its promise.** 1.0.98 sent the queue change first. The promise
-  then arrives during a prompt and holds nothing.
+- **A wake can start before its promise.** 1.0.98 sent the queue change first. The wake's
+  text comes after both and ends the hold.
 
 **Historical measurements of caller silence (2026-11-19, Claude Code 2.1.328, codex-cli 0.170.0)**
 

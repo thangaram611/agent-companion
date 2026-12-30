@@ -203,6 +203,7 @@ test('pending and transcript labels: task, lead and you from the record; an unma
     { id: 'u1', from: 'user', mode: 'interrupt', text: 'Stop and use the idle event.', at: at + 2000, state: 'accepted' },
     { id: 'l1', from: 'caller', mode: 'queue', text: 'Also check the logout route.', at: at + 1000, state: 'accepted' },
     { id: 'u0', from: 'user', mode: 'queue', text: 'Dropped.', at: at + 500, state: 'not_delivered' },
+    { id: 'l2', from: 'caller', mode: 'steer', text: 'Lost.', at: at + 700, state: 'unanswered' },
     { id: 'u2', from: 'user', mode: 'steer', text: 'Answered.', at, state: 'answered' }] }));
   f.append([codexItem('turn-2', { type: 'UserMessage', id: 'x1', content: [{ type: 'text', text: 'Lead steer.' }] }),
     codexItem('turn-2', { type: 'UserMessage', id: 'x2', content: [{ type: 'text', text: 'Not recorded.' }] })]);
@@ -212,7 +213,7 @@ test('pending and transcript labels: task, lead and you from the record; an unma
   assert.match(text, /│  task {3}Step 1b-2 of the live-view plan/);
   assert.match(text, /│  lead {3}Lead steer\.\n[^\n]*│  user {3}Not recorded\./);
   press(model, 'pageDown', 'pageDown');
-  assert.match(screen(model), /✗ you · not delivered  Dropped\.\n[^\n]*◌ lead · queued  Also check the logout route\.  runs after this turn\n[^\n]*◌ you · interrupting  Stop and use the idle event\.  runs once this turn stops\n[^\n]*╭/);
+  assert.match(screen(model), /✗ you · not delivered  Dropped\.\n[^\n]*◌ lead · unanswered  Lost\.  the companion may have it\n[^\n]*◌ lead · queued  Also check the logout route\.  runs after this turn\n[^\n]*◌ you · interrupting  Stop and use the idle event\.  runs once this turn stops\n[^\n]*╭/);
   assert.doesNotMatch(screen(model), /· joined|Answered/, 'a message in the transcript, or answered, is no longer pending');
 });
 

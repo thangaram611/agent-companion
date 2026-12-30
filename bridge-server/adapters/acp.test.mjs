@@ -122,7 +122,7 @@ function setup(t, { descriptor = fakeAcpDescriptor(), env = {}, clock, controlle
     providers: { fake: { enabled: true, ready: true, modelAllowed: () => true, create() {
       const adapter = new AcpAdapter(descriptor, { clock, log: (...args) => logs.push(args) });
       const observe = adapter.observe.bind(adapter);
-      adapter.observe = ({ onProgress }) => observe({ onProgress: (value) => { progress.push(value); onProgress(value); } });
+      adapter.observe = ({ onProgress, ...rest }) => observe({ ...rest, onProgress: (value) => { progress.push(value); onProgress(value); } });
       adapters.push(adapter); return adapter;
     } } },
     createSupervisor(options) {
@@ -628,7 +628,6 @@ test('Copilot without the steering request refuses steer without writes; interru
   const sent = await h.send({ text: 'sleep:60000' });
   assert.deepEqual(h.controller.status({ jobId: sent.jobId }).interventions, { default: 'queue', steer: false, queue: true, interrupt: true });
   assert.deepEqual(await input(h, sent, 'steer', 'not supported'), { ok: false, status: 'intervention_unavailable', reason: 'capability' });
-  await assert.rejects(h.adapters[0].steer({ text: 'unsupported' }), { code: 'DeliveryUnknown' });
   assert.deepEqual(h.records.readJob(sent.jobId).interventions, []);
   assert.equal((await input(h, sent, 'queue', 'QUEUED')).ok, true);
   assert.equal(h.frames('session/cancel').length, 0); assert.equal(h.frames('session/prompt').length, 1);
@@ -702,15 +701,44 @@ test('a Copilot steer without an answer is DeliveryUnknown after 10 s and is nev
   const steering = input(h, sent, 'steer', 'lost'), refused = assert.rejects(steering, { code: 'DeliveryUnknown' });
   await until(() => steers(h).length === 1);
   await clock.advance(9999);
-  assert.equal(h.records.readJob(sent.jobId).interventions[0].state, 'accepted');
+  let settled = false; steering.catch(() => {}).then(() => { settled = true; });
+  await clock.flush();
+  assert.equal(settled, false);
   await clock.advance(1);
   await refused;
-  assert.equal(h.records.readJob(sent.jobId).interventions[0].state, 'not_delivered');
+  assert.equal(h.records.readJob(sent.jobId).interventions[0].state, 'unanswered');
   endWork(h);
   const result = await h.finish(sent);
   assert.equal(result.outcome, 'completed'); assert.equal(result.text, 'ready');
-  assert.equal(result.interventions[0].state, 'not_delivered');
+  assert.equal(result.interventions[0].state, 'unanswered');
   assert.deepEqual(steers(h), ['lost']); assert.deepEqual(prompts(h), ['sleep:60000']);
+});
+
+// Copilot measured 14.9 s behind a slow MCP server (1.0.129, 2026-12-23).
+for (const [late, state] of [['injected', 'answered'], ['promptRequired', 'not_delivered']]) test(`a Copilot steer answered ${late} after the deadline ends as ${state} and is never resent`, async t => {
+  const clock = new ManualClock();
+  const h = steerable(t, { ACP_FAKE_HOLD: '_session/steering' }, { clock });
+  const sent = await h.send({ text: 'sleep:60000' });
+  const refused = assert.rejects(input(h, sent, 'steer', 'late'), { code: 'DeliveryUnknown' });
+  await until(() => lines(h.trace).some(f => f.held === '_session/steering'), 'the held steer');
+  await clock.advance(10_000);
+  await refused;
+  const state$ = () => h.records.readJob(sent.jobId).interventions[0].state;
+  assert.equal(state$(), 'unanswered');
+  if (late === 'injected') {
+    h.adapters[0].connection._sendNotification('_fixture/release', {});
+    await until(() => state$() === 'joined', 'the late answer');
+    endWork(h);
+  } else {
+    // The answer says that no turn took it, and arrives while the job still runs.
+    h.adapters[0].connection._onLine(JSON.stringify({ jsonrpc: '2.0', id: h.adapters[0].connection.requestId, result: { outcome: 'promptRequired' } }));
+    await until(() => state$() === 'not_delivered', 'the late answer');
+    endWork(h);
+  }
+  const result = await h.finish(sent);
+  assert.equal(result.interventions[0].state, state);
+  assert.deepEqual(result.turns.map(turn => turn.messages.length), [late === 'injected' ? 2 : 1]);
+  assert.deepEqual(prompts(h), ['sleep:60000']);
 });
 
 for (const stop of ['cancel', 'interrupt']) test(`a Copilot steer followed by ${stop} is not reported as answered`, async t => {
@@ -721,7 +749,7 @@ for (const stop of ['cancel', 'interrupt']) test(`a Copilot steer followed by ${
   else await input(h, sent, 'interrupt', 'NOW');
   const result = await h.finish(sent);
   assert.equal(result.turns[0].outcome, 'interrupted');
-  assert.deepEqual(result.interventions.map(i => i.state), stop === 'cancel' ? ['not_delivered'] : ['not_delivered', 'answered']);
+  assert.deepEqual(result.interventions.map(i => i.state), stop === 'cancel' ? ['unanswered'] : ['unanswered', 'answered']);
   assert.deepEqual(prompts(h).slice(1), stop === 'cancel' ? [] : ['NOW']);
   assert.deepEqual(steers(h), ['never read']);
 });
@@ -1288,17 +1316,45 @@ test('an Antigravity steer without an answer is DeliveryUnknown after 10 s, and 
   const refused = assert.rejects(input(h, sent, 'steer', 'lost'), { code: 'DeliveryUnknown' });
   const interrupting = input(h, sent, 'interrupt', 'NOW');
   await heldReceipts(h, 2);
+  let settled = false; refused.then(() => { settled = true; });
   await clock.advance(9999);
-  assert.equal(state(), 'accepted');
+  assert.equal(settled, false);
   await clock.advance(1);
-  assert.equal(state(), 'not_delivered');
   await refused;
+  assert.equal(state(), 'unanswered');
   await until(() => h.frames('session/cancel').length === 1, 'the interrupt');
   h.adapters[0].connection._sendNotification('_fixture/next', {});
   await interrupting;
   const result = await h.finish(sent);
   assert.deepEqual(result.turns.map(turn => [turn.outcome, turn.text]), [['interrupted', 'interrupted before answering'], ['completed', 'done']]);
-  assert.deepEqual(result.interventions.map(i => i.state), ['not_delivered', 'answered']);
+  assert.deepEqual(result.interventions.map(i => i.state), ['unanswered', 'answered']);
+});
+
+// The steer stays the turn's prompt: agy may have read it, and then its answer is the job's.
+for (const late of ['receipt', 'answer']) test(`an Antigravity steer acknowledged late by its ${late} ends as answered`, async t => {
+  const clock = new ManualClock();
+  const h = setup(t, { descriptor: getCompanionById('antigravity'), clock, env: { ACP_FAKE_HOLD: RECEIPT, ACP_FAKE_BATCHES: JSON.stringify([
+    [message('A')], [], [firstAnswer], [message('B'), endTurn]]) } });
+  const sending = h.send();
+  await answerReceipt(h, 1);
+  const sent = await sending, state = () => h.records.readJob(sent.jobId).interventions[0].state;
+  const refused = assert.rejects(input(h, sent, 'steer', 'late'), { code: 'DeliveryUnknown' });
+  await heldReceipts(h, 2);
+  await clock.advance(10_000);
+  await refused;
+  assert.equal(state(), 'unanswered');
+  if (late === 'receipt') {
+    await answerReceipt(h, 2);
+    await until(() => state() === 'joined', 'the late receipt');
+  }
+  endWork(h);
+  await clock.flush();
+  assert.equal(h.records.readResult(sent.jobId), null, 'the first answer does not end the job');
+  endWork(h);
+  const result = await h.finish(sent);
+  assert.equal(result.interventions[0].state, 'answered');
+  assert.deepEqual(result.turns.map(turn => turn.messages), [[sent.jobId, result.interventions[0].id]]);
+  assert.equal(h.frames('session/prompt').length, 2);
 });
 
 test('Antigravity interrupt after steer waits for the newest cancelled response', async t => {
@@ -1319,9 +1375,9 @@ test('Antigravity interrupt after steer waits for the newest cancelled response'
 
 test('Antigravity refuses steer before and after a turn', async t => {
   const h = await scriptedAgy(t, [[endTurn]]);
-  await assert.rejects(h.adapter.steer({ text: 'early' }), { code: 'DeliveryUnknown' });
+  await assert.rejects(h.adapter.steer({ text: 'early' }), { code: 'TurnEnded', notTaken: true });
   await h.begin();
-  await assert.rejects(h.adapter.steer({ text: 'late' }), { code: 'DeliveryUnknown' });
+  await assert.rejects(h.adapter.steer({ text: 'late' }), { code: 'TurnEnded', notTaken: true });
   assert.equal(h.frames('session/prompt').length, 1);
 });
 

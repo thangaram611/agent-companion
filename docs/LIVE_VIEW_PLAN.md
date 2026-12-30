@@ -494,11 +494,9 @@ outcome (the follow ended in the stopping gap); OpenCode's cancel-killed command
 read as failed (now `unfinished`); messages from you or the lead are drawn whole.
 
 Open after the run:
-- A steer that joined a turn the job's stop then cut off is recorded
-  `not_delivered` (controller's turn end and `discardInterventions`), though the
-  companion read it. Plan: a terminal state for messages that reached the
-  companion's turn and got no answer, kept apart from `not_delivered`; both
-  roles relay it; README and Architecture updated.
+- Built 2026-12-30: a message that reached the companion's turn and got no answer is
+  `unanswered`, kept apart from `not_delivered`, in the result and both views. See
+  [Architecture](ARCHITECTURE.md#turn-loop-interventions-and-user-inbox).
 - `/companion` in the typeahead after viewing an agent and returning is still
   unverified live.
 - Engine look, not ours: a card under the mouse is highlighted as the focused

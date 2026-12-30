@@ -53,9 +53,15 @@ export function buildResult(job, { outcome, cause, detail, workSummary, stopEvid
 // first: whoever ended it is still writing the answer, and a new generation would fence it out.
 export const isClosed = (job, result) => Boolean(result && (result.stopEvidence?.gone || job?.cleanup?.gone));
 
+// A message's state is `accepted` until the bridge hands it over, and `unanswered` from then on, until
+// the companion acknowledges it. An ended job keeps `unanswered` for every message the companion had
+// or may have had. `not_delivered` says that its model never had it.
 export function discardInterventions(job) {
   for (const input of job.interventions ?? []) {
-    if (input.state !== 'answered') input.state = 'not_delivered';
+    if (['answered', 'not_delivered'].includes(input.state)) continue;
+    // Delivered means waiting in the companion's own queue there, and the start of a turn elsewhere.
+    const waiting = input.state === 'accepted' || (input.state === 'delivered' && job.interventionModes?.queue === 'native');
+    input.state = waiting ? 'not_delivered' : 'unanswered';
   }
 }
 

@@ -214,6 +214,7 @@ export class Controller {
   async _deliver(a, input) {
     a.nativeActive = true;
     a.turn = { nativeTurnId: null, messages: [input.id] };
+    if (input.state) input.state = 'unanswered';
     a.record.progress = {}; a.record.state = 'delivering'; this._persist(a);
     // Claude loads its servers and hooks only after the first message, so the first delivery is still the start.
     const ms = a.record.deliveredAt == null ? START_MS : PROTOCOL_MS;
@@ -225,7 +226,7 @@ export class Controller {
     a.record.effectiveModel = ack.effectiveModel ?? a.record.effectiveModel;
     a.record.effectiveEffort = ack.effectiveEffort ?? a.record.effectiveEffort;
     if (ack.nativeTurnId) this._turnIds(a, [ack.nativeTurnId]);
-    if (input.state === 'accepted') input.state = 'delivered';
+    if (input.state) input.state = 'delivered';
     this._persist(a);
     return ack;
   }
@@ -247,7 +248,7 @@ export class Controller {
     const turn = { nativeTurnId, messages, outcome: terminal.outcome, text, usage: terminal.usage };
     if (existing) Object.assign(existing, turn);
     else a.record.turns.push(turn);
-    for (const input of a.record.interventions) if (messages.includes(input.id)) input.state = terminal.outcome === 'completed' ? 'answered' : 'not_delivered';
+    for (const input of a.record.interventions) if (messages.includes(input.id)) input.state = terminal.outcome === 'completed' ? 'answered' : 'unanswered';
     a.turn = null;
     this._persist(a);
   }
@@ -460,14 +461,15 @@ export class Controller {
       const live = () => !a.stopping && !a.handedOff && !a.closed;
       try {
         let ack;
+        if (native || mode === 'steer') { input.state = 'unanswered'; this._persist(a); }
         if (native) {
           ack = await bounded(this.clock, () => a.adapter.intervene(input), PROTOCOL_MS, 'DeliveryUnknown');
-          if (live() && input.state === 'accepted') input.state = 'delivered';
+          if (live() && input.state === 'unanswered') input.state = 'delivered';
         } else if (mode === 'steer') {
           ack = await a.adapter.steer({ text, id: input.id });
           if (ack.nextPrompt) {
             if (!live()) return unavailable('state');
-            a.held.push(input);
+            input.state = 'accepted'; a.held.push(input);
           } else if (live()) { a.turn?.messages.push(input.id); input.state = 'joined'; }
         } else {
           a.held.push(input);
@@ -476,7 +478,8 @@ export class Controller {
         if (!a.closed && !a.handedOff) this._persist(a);
         return { ok: true, ...ack, id: input.id };
       } catch (err) {
-        input.state = 'not_delivered'; a.held = a.held.filter(held => held !== input);
+        if (err.notTaken || input.state === 'accepted') input.state = 'not_delivered';
+        a.held = a.held.filter(held => held !== input);
         if (!a.closed && !a.handedOff) this._persist(a);
         throw err;
       }

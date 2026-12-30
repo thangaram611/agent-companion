@@ -86,12 +86,13 @@ test('watcher preserves turn attribution and intervention delivery states after 
   const inbox = join(records.dir, 'inbox', job.jobId);
   mkdirSync(inbox, { recursive: true }); writeFileSync(join(inbox, 'pending.json'), '{}');
   job.nativeTurnIds = ['one'];
-  job.interventions = [{ id: 'queued', from: 'user', mode: 'queue', text: 'later', at: 2, state: 'accepted' }];
+  job.interventions = [{ id: 'queued', from: 'user', mode: 'queue', text: 'later', at: 2, state: 'accepted' },
+    { id: 'steered', from: 'user', mode: 'steer', text: 'now', at: 1, state: 'joined' }];
   job.turns = [{ nativeTurnId: 'one', messages: ['intervened'], outcome: 'completed', text: 'first answer' }];
   records.handoff(job);
   const result = await cleanupJob({ records, job, createSupervisor: () => ({ terminate: async () => ({ gone: true }) }) });
   assert.equal(result.text, 'first answer');
-  assert.equal(result.interventions[0].state, 'not_delivered');
+  assert.deepEqual(result.interventions.map(i => i.state), ['not_delivered', 'unanswered']);
   assert.deepEqual(result.nativeTurnIds, ['one']); assert.deepEqual(result.turns, job.turns);
   assert.equal(existsSync(inbox), false, 'watcher terminal result removes the abandoned inbox');
 });

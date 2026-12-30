@@ -10,7 +10,7 @@ import { fakeAdapter, setupController, deferred, waitForResult } from './helpers
 function setup(t, interventions = { default: 'steer', steer: true, queue: 'bridge', interrupt: true }) {
   const beforeSend = id => {
     if (id === records.readThread('child').jobId) return;
-    assert.equal(records.readJob(records.readThread('child').jobId).interventions.find(i => i.id === id)?.state, 'accepted');
+    assert.equal(records.readJob(records.readThread('child').jobId).interventions.find(i => i.id === id)?.state, 'unanswered', 'saved before the companion can have it');
   };
   const adapter = fakeAdapter({ capabilities: { interventions }, beforeSend, history: { historyId: 'same-session' },
     interruptResult: { outcome: 'interrupted', text: 'partial must disappear' } });
@@ -297,12 +297,12 @@ for (const stop of ['cancel', 'bridgeLost']) test(`${stop} marks held messages n
   assert.equal(h.calls.filter(c => c[0] === 'deliver').length, 1);
 });
 
-test('failed steered turn appears once and its unanswered steer is not_delivered', async t => {
+test('failed steered turn appears once and its steer is unanswered', async t => {
   const h = setup(t), { jobId } = await h.send();
   await h.input(jobId, 'steer'); await h.finish('failed', 'provider failed');
   const result = await h.result(jobId);
   assert.equal(result.turns.length, 1); assert.equal(result.turns[0].outcome, 'failed');
-  assert.equal(result.interventions[0].state, 'not_delivered');
+  assert.equal(result.interventions[0].state, 'unanswered');
 });
 
 test('interrupt takes priority over held queues without dropping or reversing them', async t => {
@@ -343,7 +343,7 @@ test('a steer the ended turn did not take is refused once the job stops', async 
   await h.controller.cancel({ thread: 'child', jobId });
   answer.resolve({ nextPrompt: true });
   assert.deepEqual(await steering, { ok: false, status: 'intervention_unavailable', reason: 'state' });
-  assert.equal((await h.result(jobId)).interventions[0].state, 'not_delivered');
+  assert.equal((await h.result(jobId)).interventions[0].state, 'unanswered', 'the adapter had it when the job stopped');
   assert.equal(h.calls.filter(c => c[0] === 'deliver').length, 1);
 });
 
@@ -360,13 +360,24 @@ test('a mode the started session lacks is refused and saved as unavailable', asy
   await h.controller.cancel({ thread: 'child', jobId });
 });
 
-test('a rejected steer never joins the answer and accepted input is persisted as not_delivered', async t => {
+// Only the companion's own refusal shows that it does not have the message.
+for (const notTaken of [true, false]) test(`a steer that fails ${notTaken ? 'because the companion refused it' : 'without a refusal'} never joins the answer and is ${notTaken ? 'not_delivered' : 'unanswered'}`, async t => {
   const h = setup(t), { jobId } = await h.send();
-  h.adapter.steer = async () => { throw new Error('native steer refused'); };
-  await assert.rejects(h.input(jobId, 'steer'), /native steer refused/);
+  h.adapter.steer = async () => { throw Object.assign(new Error('native steer failed'), { notTaken }); };
+  await assert.rejects(h.input(jobId, 'steer'), /native steer failed/);
   await h.finish(); const result = await h.result(jobId);
   assert.deepEqual(result.turns[0].messages, [jobId]);
-  assert.equal(result.interventions[0].state, 'not_delivered');
+  assert.equal(result.interventions[0].state, notTaken ? 'not_delivered' : 'unanswered');
+});
+
+for (const stop of ['cancel', 'bridgeLost', 'failure']) test(`${stop} during the turn of a queued message leaves it unanswered and the one behind it not_delivered`, async t => {
+  const h = setup(t), { jobId } = await h.send();
+  await h.input(jobId, 'queue', { text: 'running' }); await h.input(jobId, 'queue', { text: 'waiting' });
+  await h.finish('completed', 'first'); await h.clock.flush();
+  assert.deepEqual(h.records.readJob(jobId).interventions.map(i => i.state), ['delivered', 'accepted']);
+  if (stop === 'failure') await h.finish('failed', 'provider failed');
+  else await h.controller[stop]({ thread: 'child', jobId });
+  assert.deepEqual(h.records.readJob(jobId).interventions.map(i => i.state), ['unanswered', 'not_delivered']);
 });
 
 test('caller ownership and aborted requests are checked before accepting input', async t => {
@@ -381,6 +392,19 @@ test('caller ownership and aborted requests are checked before accepting input',
   assert.deepEqual(view.job.interventions, []);
 });
 
+test('a native message acknowledged after its deadline still joins the turn that answers it', async t => {
+  const h = setup(t, { queue: 'native', steer: true }), { jobId } = await h.send();
+  h.adapter.intervene = () => new Promise(() => {});
+  const refused = assert.rejects(h.input(jobId, 'steer'), { code: 'DeliveryUnknown' });
+  await h.clock.flush(); await h.clock.advance(10_000); await refused;
+  const [input] = h.records.readJob(jobId).interventions;
+  assert.equal(input.state, 'unanswered');
+  h.adapter.onInput({ id: input.id, state: 'joined', nativeTurnId: 'turn-1' });
+  assert.equal(h.records.readJob(jobId).interventions[0].state, 'joined');
+  await h.finish('completed', 'answer', [jobId, input.id]);
+  assert.equal((await h.result(jobId)).interventions[0].state, 'answered');
+});
+
 test('a failed native turn closes without waiting for an outstanding input acknowledgement', async t => {
   const h = setup(t, { queue: 'native' }), { jobId } = await h.send(), receipt = deferred();
   h.adapter.intervene = () => receipt.promise;
@@ -389,7 +413,7 @@ test('a failed native turn closes without waiting for an outstanding input ackno
   const result = h.records.readResult(jobId);
   receipt.resolve({ accepted: true }); await input;
   assert.equal(result?.outcome, 'failed');
-  assert.equal(result.interventions[0].state, 'not_delivered');
+  assert.equal(result.interventions[0].state, 'unanswered');
   assert.deepEqual(h.records.readResult(jobId), result, 'a late receipt cannot rewrite the terminal result');
 });
 
@@ -401,7 +425,7 @@ test('stop preserves a native joined message in the interrupted turn without par
   assert.equal(result.turns.length, 1);
   assert.deepEqual(result.turns[0].messages, [jobId, input.id]);
   assert.equal(result.turns[0].text, 'interrupted before answering');
-  assert.equal(result.interventions[0].state, 'not_delivered');
+  assert.equal(result.interventions[0].state, 'unanswered');
 });
 
 test('result projections: one turn stays unlabelled; several are labelled for the caller with a short first line, and usage sums the turns', () => {

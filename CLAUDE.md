@@ -115,7 +115,9 @@ job's inbox. An accepted user message wakes `companion_wait` with
 `user_intervened`, never an answer; durable notice receipts prevent repeats,
 including after a wait gap. User cancel produces a terminal result with cause
 `user_cancel`. The terminal response’s `meta.interventions` lists each message's
-sender, mode, state and first line, including `not_delivered` messages.
+sender, mode, state and first line. `unanswered` is a message the companion had or may have had
+without answering it: a turn cut off, or a steer it did not acknowledge in 10 s. A late acknowledgement
+can still make that steer `answered`. `not_delivered` is one its model never had.
 
 ## Single-source-of-truth modules
 
@@ -304,9 +306,9 @@ sender, mode, state and first line, including `not_delivered` messages.
 - **Grok Build runs `grok agent --always-approve stdio`.** After background work,
   the wait follows `_x.ai/task_backgrounded`, `_x.ai/task_completed`,
   `_x.ai/queue/changed` and `_x.ai/session_notification` on the parent
-  session. Any running parent prompt holds the job, and so does a command that ended with
-  `will_wake: true` while no prompt ran, until one starts. Wake ids have
-  no allowlist. Ignore child sessions. Grok skips project instructions, MCP
+  session. Any running parent prompt holds the job, and so does each command that ended with
+  `will_wake: true`, until a wake's text names it, the model awaited it or the bridge's next
+  prompt starts. Wake ids have no allowlist, and a wake's id can carry another command's. Ignore child sessions. Grok skips project instructions, MCP
   servers and hooks in untrusted folders. The user grants trust inside Grok.
   The bridge checks only for the presence of `auth.json` or `XAI_API_KEY`.
   It never reads the login file, calls xAI, uses Grok as a bare model endpoint

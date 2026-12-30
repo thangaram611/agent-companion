@@ -552,7 +552,7 @@ test('OpenCode does not claim a steer when native admission confirms another del
   const h = setup(t, { FAKE_OPENCODE_MODE: 'interventions', FAKE_OPENCODE_STEER_DELIVERY: 'queue' });
   const sent = await h.send();
   await assert.rejects(intervene(h, sent, 'steer', 'must be steer'), { code: 'DeliveryUnknown' });
-  assert.equal(h.records.readJob(sent.jobId).interventions[0].state, 'not_delivered');
+  assert.equal(h.records.readJob(sent.jobId).interventions[0].state, 'unanswered', 'OpenCode has it in its queue');
   assert.equal(prompts(h).length, 2, 'no fallback or resend');
 });
 
@@ -586,7 +586,8 @@ test('OpenCode refuses a late steer while the completed turn is still reading it
   h.adapters[0]._terminal = async () => { reading.resolve(); await release.promise; return terminal(); };
   await endTurn(h); await reading.promise;
   try {
-    await assert.rejects(intervene(h, sent, 'steer', 'too late'), { code: 'DeliveryUnknown' });
+    await assert.rejects(intervene(h, sent, 'steer', 'too late'), { code: 'TurnEnded' });
+    assert.equal(h.records.readJob(sent.jobId).interventions[0].state, 'not_delivered');
     assert.equal(prompts(h).length, 1);
   } finally { release.resolve(); }
   assert.equal((await h.finish(sent)).text, 'answer: hello');
@@ -647,7 +648,7 @@ for (const early of [false, true]) test(`OpenCode timeout holds through the synt
   assert.equal(status.activity, 'running ' + h.command);
   assert.equal(h.records.readResult(h.sent.jobId), null);
   assert.equal(h.supervisors[0].serialize().processes.length, 2);
-  await assert.rejects(intervene(h, h.sent, 'steer', 'late steer'), { code: 'DeliveryUnknown' });
+  await assert.rejects(intervene(h, h.sent, 'steer', 'late steer'), { code: 'TurnEnded' });
   assert.equal(prompts(h).length, 1);
   await h.replay(h.continuation, h.messages);
   const result = await h.finish(h.sent);

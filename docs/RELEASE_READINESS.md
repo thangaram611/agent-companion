@@ -269,8 +269,9 @@ and verify fresh CI on that exact commit before publication.
 ## 1.4.0 record (2026-12-24)
 
 - Candidate: main at `8cf9d87`, 40 commits after the 1.3.1 tag, plus the 1.4.0
-  version commit `d20bd28` and the test fix after it; CI on that last commit is
-  required before publication.
+  version commit `d20bd28` and the test fix after it. Published 2026-12-24 from that
+  last commit, `44ccf59`, with CI green on main (51546902322) and on the tag
+  (51549091172).
 - GitHub's run on `d20bd28` (51544517604) failed one of 1,421 tests on its Linux
   runner: the new test that makes a real zombie and reads it from `ps`. Its
   child had exited before the shell became `sleep`, and dash collects such a

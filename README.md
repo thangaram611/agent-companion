@@ -81,6 +81,7 @@ where supported. It keeps the model and effort unless you change them. A refused
 
 **Change running work.** Send new text (up to 8,000 characters) on the thread.
 Steer joins the current turn. Queue holds the message for the next turn. Interrupt stops the turn and sends the new text.
+The result lists each message with its state. `unanswered` means the companion had the message, or may have had it, and gave no answer to it. `not_delivered` means its model never had it.
 Omit the mode to use the companion's default. Status shows which modes work now.
 An unavailable mode returns `intervention_unavailable` with the current state and available modes.
 Changing model or effort

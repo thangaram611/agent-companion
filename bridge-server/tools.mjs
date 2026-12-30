@@ -473,6 +473,7 @@ export async function dispatch(params, { controller: active, host = detectHost()
       job_id_busy: 'Start a new thread to obtain another job ID.',
       MODEL_NOT_ALLOWED: 'Choose an accepted model or omit model to keep the current selection.',
       DeliveryUnknown: 'Inspect the job before retrying because the request may have reached the companion.',
+      TurnEnded: 'The turn had already ended, so the message was not sent. Send it as a follow-up once the job is done.',
     };
     return refuse(action, err.code, { error: err.message === err.code && recovery[err.code] ? recovery[err.code] : err.message,
       ...(args?.thread && { thread: args.thread }), ...(args?.job_id && { job_id: args.job_id }),

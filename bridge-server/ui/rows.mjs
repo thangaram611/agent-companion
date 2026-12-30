@@ -288,6 +288,7 @@ export function liveLines(job, { now, lastText = null, activeAt = null }) {
 function pendingState({ state, mode }) {
   if (state === 'joined') return ['joined', 'in the running turn'];
   if (state === 'not_delivered') return ['not delivered', ''];
+  if (state === 'unanswered') return ['unanswered', 'the companion may have it'];
   // Held by the bridge (accepted) or by the companion's own queue (delivered).
   if (mode === 'queue') return ['queued', 'runs after this turn'];
   if (state === 'accepted') return mode === 'steer' ? ['sending', ''] : ['interrupting', 'runs once this turn stops'];

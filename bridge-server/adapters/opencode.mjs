@@ -124,7 +124,7 @@ class OpenCodeAdapter {
       // A subscribed response may fail before observe starts consuming it.
       response.on('error', () => {});
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        response.resume(); throw failure(`HTTP_${response.statusCode}`);
+        response.resume(); throw Object.assign(failure(`HTTP_${response.statusCode}`), { notTaken: response.statusCode < 500 });
       }
       if (stream) return response;
       let text = '';
@@ -261,7 +261,7 @@ class OpenCodeAdapter {
   }
 
   async steer({ text, id }) {
-    if (!this.nativeTurnId || this.acc.terminal || this.terminal) throw failure('DeliveryUnknown');
+    if (!this.nativeTurnId || this.acc.terminal || this.terminal) throw Object.assign(failure('TurnEnded'), { notTaken: true });
     this.steering = this._request(this.sessionPath + '/prompt', { method: 'POST', body: { text } }).then(response => {
       const ack = response.data?.data;
       if (!ack?.id || ack.sessionID !== this.sessionId || ack.delivery !== 'steer') throw failure('DeliveryUnknown');
