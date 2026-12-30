@@ -278,12 +278,13 @@ export class AcpAdapter {
     const subagents = () => acp.subagents?.(this.sessionId, this.env) ?? conn.work?.uncounted ?? [], earlier = subagents(), denied = [];
     const turn = this.turn = { done: deferred(), events, wakes: [], sinceMs: Date.now(), finished: false, pending: 0, sawBackground: conn.work?.background };
     const hasOpenWork = () => conn.work?.open || acp.hasOpenWork?.({ toolCalls: events.toolCalls, sessionId: this.sessionId, env: this.env,
-      earlier, denied: denied.map(call => call.toolCallId), promptDenied: turn.promptDenied });
+      earlier, denied, promptDenied: turn.promptDenied });
     conn.sessionCollectors.set(this.sessionId, {
       events,
       onEvent: event => {
         if (event.decision !== 'reject') return;
-        denied.push(event);
+        this.denied.push(event);
+        denied.push({ toolCallId: event.toolCallId, children: subagents() });
         turn.promptDenied.push(event.toolCallId);
         // No answer follows a denied call, so nothing later would end a wait it leaves empty.
         if (!hasOpenWork()) turn.followOn?.resolve('completed');
@@ -293,7 +294,7 @@ export class AcpAdapter {
         if (id !== turn.promptId || result?.stopReason !== 'end_turn') return;
         if (hasOpenWork() || turn.sawBackground) {
           turn.extended = true;
-          const replyOver = () => acp.replyOver?.({ sessionId: this.sessionId, env: this.env, denied: turn.promptDenied });
+          const replyOver = () => acp.replyOver?.(turn.promptDenied);
           turn.followOn = waitForFollowOn(this.clock, hasOpenWork, replyOver, acp.settleMs);
           if (turn.cancelRequested) turn.followOn.resolve('interrupted');
         }
@@ -303,7 +304,6 @@ export class AcpAdapter {
       const { usage } = turn;
       // A prompt's counters leave out the tokens of these subagents.
       if (usage && (turn.extended && !turn.wakesCounted || subagents().some(id => !earlier.includes(id)))) usage.partial = true;
-      this.denied.push(...denied);
       return { outcome, text: answerText(events), usage, ...detail, denied: this.denied,
         nativeRefs: { sessionId: this.sessionId, promptRequestId: turn.promptId },
         cause: outcome === 'completed' ? 'native_complete' : 'companion_error' };

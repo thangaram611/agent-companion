@@ -1048,6 +1048,23 @@ for (const [who, id, waits] of [['its own call', 'call_9', true], ['a child', 'c
   });
 }
 
+// The denied call names a child's child, so nothing names the child that will not report. It was there already.
+for (const steered of [false, true]) test(`Antigravity waits for a child started after the denial of a child's child${steered ? ' and a steer' : ''}`, async t => {
+  const reply = [firstAnswer, message('\n\nMore.'), usageUpdate, endTurn], reported = [message('\n\nReported.'), usageUpdate];
+  const h = await scriptedAgy(t, [[...launching, ...denial('grandchild:call_9')], ...(steered ? [[], reply] : [[endTurn]]), reported], attended);
+  await h.begin(() => childFiles(h, 'SUBAGENT_STATE_ALIVE'));
+  const dir = childFiles(h, 'SUBAGENT_STATE_ALIVE', ['later']);
+  if (steered) await h.adapter.steer({ text: 'more' });
+  await h.next();
+  await h.clock.advance(3_600_000);
+  assert.equal(h.adapter.turn.finished, false, 'the later child is still working');
+  writeFileSync(join(dir, 'report.json'), '{"sender":"later"}');
+  await h.next();
+  await h.clock.advance(3000);
+  assert.equal(h.adapter.turn.finished, true);
+  assert.equal((await h.adapter.turn.terminal).text, steered ? 'Waiting.\n\nMore.\n\nReported.' : 'Waiting.\n\nReported.');
+});
+
 test('Antigravity ends the turn at a denied request that carries no call id', async t => {
   const h = await scriptedAgy(t, [[...launching, ...denial(undefined), endTurn]], attended);
   await h.begin(() => childFiles(h, 'SUBAGENT_STATE_ALIVE'));
