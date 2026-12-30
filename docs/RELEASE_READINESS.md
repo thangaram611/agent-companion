@@ -211,6 +211,14 @@ brew test agent-companion
 brew audit --strict --online thangaram611/tap/agent-companion
 ```
 
+Front-door gate, required for every release, before the version commit and again on
+the installed copy after the hosts are updated. It costs nothing and needs a signed-in `agy`:
+
+```bash
+node probes/smoke/front-door.mjs
+AGENT_COMPANION_REPO=~/.local/share/agent-companion node probes/smoke/front-door.mjs
+```
+
 Manual smoke gates before a public tag (real delegations spend model tokens):
 
 1. Claude Code source checkout install with `bash setup.sh --host claude --companion none`.

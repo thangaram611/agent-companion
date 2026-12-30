@@ -321,7 +321,8 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
    sharing or pooling entitlements. So the bridge never reads the token, never
    calls Google's backend and never drives `agy` as a bare model endpoint.
    Usage comes from ACP prompt responses. The sign-in probe checks that the
-   macOS keychain item exists and does not read it. t3code
+   macOS keychain item exists and does not read it. agy 1.6.5 saves a new sign-in
+   under another account name, and the probe accepts both (2026-12-30). t3code
    [removed](https://github.com/pingdotgg/t3code/issues/43730) its direct calls
    to Google's quota API by 2026-11-26 as an account risk; add none here.
 
