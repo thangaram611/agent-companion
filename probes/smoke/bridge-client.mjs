@@ -17,10 +17,10 @@ export async function eventually(read, label, ms = 15_000) {
   do { const result = await read(); if (result) return result; await pause(100); } while (Date.now() < end);
   throw new Error(`Did not observe ${label}`);
 }
-export async function startBridge(session, { env = process.env, repo: root = repo, signal, spawnProcess = spawn, stopGraceMs = 15_000 } = {}) {
+export async function startBridge(session, { env = process.env, repo: root = repo, signal, spawnProcess = spawn, stopGraceMs = 15_000, stderr = 'inherit' } = {}) {
   signal?.throwIfAborted();
   const child = spawnProcess(process.execPath, [join(root, 'bridge-server/server.mjs')], {
-    cwd: root, stdio: ['pipe', 'pipe', 'inherit'],
+    cwd: root, stdio: ['pipe', 'pipe', stderr],
     env: { ...env, CLAUDE_CODE_SESSION_ID: session },
   });
   let exited = false, stopping;
@@ -81,7 +81,7 @@ export async function startBridge(session, { env = process.env, repo: root = rep
     await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'phase3-smoke', version: '1' } });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
   } catch (err) { await stop(); throw err; }
-  return { rpc, tool, stop,
+  return { rpc, tool, stop, pid: child.pid,
     async readResource(uri) {
       const response = await rpc('resources/read', { uri });
       return response.contents.map(content => content.text).join('\n');

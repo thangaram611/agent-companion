@@ -3,12 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createConnection } from 'node:net';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PassThrough } from 'node:stream';
+import { HOSTS } from '../../lib/hosts/index.mjs';
 import { scriptedProvider, firstPrompt, followUp, finalText } from './provider.mjs';
-import { runScenarios } from './live.mjs';
+import { mask, processes, runLive, startBystander } from './live.mjs';
 
 async function fixture(t, observe) {
   const paths = [];
@@ -111,141 +112,6 @@ test('hold streams its first frame until aborted and error returns HTTP 500 on t
   assert.equal((await post('/v1/chat/completions', { messages: [] })).status, 200);
 });
 
-const saved = { format: { recognized: true }, items: [
-  { kind: 'command', command: ['/bin/zsh', '-lc', 'echo fixture-ok'], exitCode: 0, output: 'fixture-ok\n<shellId: 0 completed with exit code 0>' },
-] };
-
-async function simulate(tool, fault, transcript = () => saved) {
-  const lines = [], starts = [], stopped = [], wire = {};
-  let job = 0;
-  const create = () => {
-    const n = ++job, done = Promise.withResolvers();
-    return {
-      start({ historyId }) { starts.push(historyId); },
-      openHistory({ historyId }) { return { historyId: historyId || 'saved-' + n }; },
-      deliver({ text }) {
-        const mode = wire.observe({ call: 'shell', replayed: text === followUp && fault !== 'replay' });
-        if (tool === 'opencode') {
-          this.sessionId = 'session';
-          this.stream = new PassThrough();
-          const frame = 'data: {"type":"session.step.started","data":{"sessionID":"session"}}\r\n\r\n';
-          this.stream.write(frame.slice(0, 12));
-          this.stream.end(frame.slice(12) + (mode === 'error' ? 'data: {"type":"session.retry.scheduled","data":{"sessionID":"session"}}\n\n' : ''));
-        }
-        if (tool === 'grok' && n === 3) {
-          assert.equal(mode, 'cancel', 'Grok must issue the cancellable shell call');
-          this.activeCommand = 'sleep 15';
-        }
-        if (mode === 'background') {
-          wire.observe({ backgroundResult: fault !== 'background-call' });
-          done.resolve({ outcome: 'completed', text: fault === 'wake' ? finalText : 'interim-answer\n\n' + finalText,
-            usage: { total_tokens: fault === 'wake-usage' ? 36 : 54 } });
-          return;
-        }
-        if (mode) return;
-        wire.observe({ output: fault !== 'output' });
-        done.resolve({ outcome: 'completed', nativeRefs: { id: n }, text: fault === 'answer' ? '' : finalText, usage: { total_tokens: fault === 'usage' ? 0 : 18 } });
-      },
-      async observe({ onProgress }) {
-        if (this.activeCommand) onProgress({ activeCommand: this.activeCommand });
-        if (this.stream) for await (const chunk of this.stream) assert.ok(chunk);
-        return done.promise;
-      },
-      interrupt() { done.resolve({ outcome: fault === 'interrupt' ? 'completed' : 'interrupted' }); },
-      _request() { return { data: { data: { id: 'automation', status: 'active', runCount: fault === 'automations' ? 1 : 0 } } }; },
-      close() {},
-    };
-  };
-  const supervise = () => ({ terminate() {
-    stopped.push(job);
-    const cleanupFault = (fault === 'cleanup' && job === 3) || (fault === 'background-cleanup' && job === 4);
-    return { gone: !cleanupFault };
-  } });
-  const code = await runScenarios({ tool, env: { HOME: '/fixture' }, create, supervise, transcript, wire, overdueMs: 0, signal: new AbortController().signal, print: line => lines.push(line) });
-  return { lines, code, starts, stopped };
-}
-
-test('only command checks the saved transcript for every live companion and retries a late save', async () => {
-  for (const tool of ['claude', 'codex', 'copilot', 'opencode', 'grok']) {
-    const reads = [];
-    const result = await simulate(tool, null, request => {
-      reads.push(request);
-      return reads.length === 1 ? null : saved;
-    });
-    assert.equal(result.code, 0, result.lines.join('\n'));
-    const expected = { companion: tool, historyId: 'saved-1', nativeRefs: { id: 1 }, env: { HOME: '/fixture' } };
-    assert.deepEqual(reads, [expected, expected]);
-  }
-});
-
-for (const [reason, transcript] of [
-  ['missing saved transcript', null],
-  ['unrecognized transcript: unknown row', { format: { recognized: false, detail: 'unknown row' }, items: saved.items }],
-  ['missing successful fixture-ok command', { format: { recognized: true }, items: [
-    { kind: 'command', exitCode: 1, output: 'fixture-ok' }, { kind: 'command', exitCode: 0, output: 'wrong' },
-    { kind: 'tool', exitCode: 0, output: 'fixture-ok' },
-  ] }],
-]) test('command fails at the deadline for ' + reason, async t => {
-  const timeout = AbortSignal.timeout.bind(AbortSignal);
-  t.mock.method(AbortSignal, 'timeout', () => timeout(50));
-  const { code, lines } = await simulate('claude', null, () => transcript);
-  assert.equal(code, 1);
-  assert.match(lines[0], /^claude command fail /);
-  assert.ok(lines[0].includes(reason), lines[0]);
-  assert.ok(lines.slice(1).every(line => line.includes(' pass ')));
-});
-
-test('runner requires cold history on a fresh job and native interruption plus verified cleanup', async () => {
-  const { lines, code, starts, stopped } = await simulate('claude');
-  assert.equal(code, 0);
-  assert.deepEqual(starts, [undefined, 'saved-1', undefined]);
-  assert.deepEqual(stopped, [1, 2, 3]);
-  assert.deepEqual(lines.map(line => line.replace(/\d+ms$/, 'Nms')), [
-    'claude command pass Nms', 'claude cold-follow-up pass Nms', 'claude interrupt pass Nms',
-  ]);
-  for (const [fault, scenario] of [['answer', 'command'], ['output', 'command'], ['usage', 'command'], ['replay', 'cold-follow-up'], ['interrupt', 'interrupt'], ['cleanup', 'interrupt']]) {
-    const failed = await simulate('claude', fault);
-    assert.equal(failed.code, 1, fault);
-    assert.match(failed.lines.join('\n'), new RegExp('claude ' + scenario + ' fail \\d+ms '), fault);
-    assert.deepEqual(failed.stopped, [1, 2, 3]);
-  }
-});
-
-test('OpenCode lists observed event types only on a failed scenario', async () => {
-  const { lines, code } = await simulate('opencode');
-  assert.equal(code, 0);
-  assert.equal(lines.length, 5);
-  for (const line of lines) assert.match(line, /^opencode \S+ pass \d+ms$/);
-  assert.match((await simulate('opencode', 'automations')).lines[4], /^opencode automations fail \d+ms the job's server ran a saved automation/);
-  const failed = await simulate('opencode', 'interrupt');
-  assert.equal(failed.code, 1);
-  assert.match(failed.lines[3], /^opencode http-500 fail \d+ms .* events=session.retry.scheduled,session.step.started request=/);
-});
-
-test('live CLI reports each scenario and cleans its home when the selected executable is absent', t => {
-  const tmp = mkdtempSync(join(tmpdir(), 'upgrade-live-test-'));
-  t.after(() => rmSync(tmp, { recursive: true, force: true }));
-  const result = spawnSync(process.execPath, [join(import.meta.dirname, 'run.mjs'), '--live', 'claude'], {
-    env: { ...process.env, PATH: tmp, TMPDIR: tmp, CLAUDE_BIN: join(tmp, 'absent') },
-    encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL',
-  });
-  assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stdout, /^claude command fail \d+ms Executable unavailable\nclaude cold-follow-up fail \d+ms Executable unavailable\nclaude interrupt fail \d+ms Executable unavailable\n$/);
-  assert.deepEqual(readdirSync(tmp), []);
-});
-
-test('Grok background requires a correlated shell result, wake usage, wake paragraph and cleanup', async () => {
-  const ok = await simulate('grok');
-  assert.equal(ok.code, 0, ok.lines.join('\n'));
-  assert.deepEqual(ok.stopped, [1, 2, 3, 4]);
-  assert.match(ok.lines[3], /^grok background pass /);
-  for (const fault of ['background-call', 'wake', 'wake-usage', 'background-cleanup']) {
-    const bad = await simulate('grok', fault);
-    assert.equal(bad.code, 1, fault);
-    assert.match(bad.lines[3], /^grok background fail /);
-  }
-});
-
 test('Grok provider issues a background call even after an earlier foreground scenario', async t => {
   let mode;
   const seen = [];
@@ -260,4 +126,202 @@ test('Grok provider issues a background call even after an earlier foreground sc
   assert.equal(seen.at(-1).backgroundResult, true);
   assert.equal(interim[1].choices[0].delta.content, 'interim-answer');
   assert.equal((await send([user('wake')]))[1].choices[0].delta.content, finalText);
+});
+
+const row = (pid, ppid, pgid, command, born = 'then') => ({ pid, ppid, pgid, born, stat: 'S', command });
+const people = [row(10, 1, 10, 'bridge'), row(99, 1, 99, 'bystander')];
+const command = { tools: ['claude'], async play({ send, end }) { await end(await send({ task: firstPrompt }), { status: 'completed', text: finalText }); } };
+
+// The runner with a bridge that saves the records and sends the notices a real one does. `change` edits a
+// job's end, `rows` is what ps lists on its nth call, `told` how often the lead hears of a job.
+async function simulate(t, { scenarios = { command }, tools = ['claude'], change = () => {}, rows = () => people, told = 1, atStop, dir, ...options } = {}) {
+  const base = mkdtempSync(join(tmpdir(), 'live-test-')), lines = [], calls = [], stopped = [];
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  let looks = 0, bridges = 0;
+  async function inHome(tool, url, exercise) {
+    const root = mkdtempSync(join(base, 'r-')), cwd = join(root, 'work');
+    mkdirSync(cwd);
+    try { return await exercise({ tool, bin: '/bin/' + tool, env: { PATH: process.env.PATH, HOME: root, CODEX_HOME: join(root, 'codex') }, cwd, root }); }
+    finally { rmSync(root, { recursive: true }); }
+  }
+  async function start(session, { env }) {
+    const n = ++bridges, jobs = new Map();
+    let last = '';
+    const tell = (id, after) => HOSTS.claude.wake({ session, agent: null }, `finished, job ${id}. read({ after: "${after}" })`, env);
+    const save = id => {
+      mkdirSync(join(env.AGENT_COMPANION_HOME, 'jobs'), { recursive: true });
+      writeFileSync(join(env.AGENT_COMPANION_HOME, 'jobs', id + '.json'),
+        JSON.stringify({ jobId: id, processes: { pgid: 20, processes: [{ pid: 20, pgid: 20 }, { pid: 22, pgid: 22 }] }, cleanup: { gone: true } }));
+    };
+    return { pid: 10, async stop() { stopped.push('bridge'); await atStop?.({ env, tell: () => tell(last, '') }); }, async tool(name, { lead, ...args }) {
+      calls.push([name, args]);
+      assert.deepEqual(lead, { session });
+      if (name === 'companion_send') {
+        const id = `id-${n}-${jobs.size + 1}`, thread = args.thread ?? 'th-' + n;
+        const end = { ok: true, status: 'completed', thread, job_id: id, content: finalText, meta: { usage: { total_tokens: 36 },
+          stop_evidence: { gone: true, survivors: 0, signals: n, cleanup_ms: n }, work_summary: { transcript: { recognized: true, unrecognized: 0, path: env.HOME } } } };
+        change(end, n);
+        jobs.set(id, end);
+        save(id);
+        if (args.task !== 'open wait') for (let i = 0; i < told; i++) await tell(id, last);
+        last = id;
+        return { ok: true, status: 'still_running', thread, job_id: id };
+      }
+      const { status, thread, ...rest } = jobs.get(args.job_id);
+      return name === 'companion_status' ? { status, thread, job_id: args.job_id, started_at: n, transcript: { session_id: 'session-' + n } }
+        : { action: name.slice(10), status, thread, ...rest };
+    } };
+  }
+  const expected = dir ?? join(base, 'expected');
+  const code = await runLive(tools, inHome, new AbortController().signal, { scenarios, expected, start, settleMs: 0, print: line => lines.push(line),
+    census: async () => rows(++looks), bystand: async () => ({ pid: 99, async stop() { stopped.push('bystander'); } }), ...options });
+  assert.deepEqual(readdirSync(base).filter(name => name.startsWith('r-')), [], 'a root was left behind');
+  assert.equal(stopped.filter(name => name === 'bystander').length, stopped.filter(name => name === 'bridge').length);
+  return { code, lines, text: lines.join('\n'), calls, expected };
+}
+
+for (const [rule, reason, fault] of [
+  ['another status', /status failed \(failed in companion_status\), expected completed/, { change: end => { end.status = 'failed'; } }],
+  ['another text', /answer "Info: x\\nfixture-done", expected "fixture-done"/, { change: end => { end.content = 'Info: x\nfixture-done'; } }],
+  ['a reported survivor', /did not see the job stop: .*"survivors":1/, { change: end => { end.meta.stop_evidence.survivors = 1; } }],
+  ['a stop nobody verified', /did not see the job stop: .*"gone":false/, { change: end => { end.meta.stop_evidence.gone = false; } }],
+  ["a process in the job's group", /left in the job's process group: 21 stray/, { rows: () => [...people, row(21, 1, 20, 'stray')] }],
+  ['a process in a group the job opened', /left in the job's process group: 23 stray/, { rows: () => [...people, row(23, 1, 22, 'stray')] }],
+  ['a child under the bridge', /left under the bridge: 30 helper, 31 grandchild/, { rows: () => [...people, row(31, 30, 31, 'grandchild'), row(30, 10, 10, 'helper')] }],
+  ['a dead bystander', /the bystander process is gone/, { rows: look => look > 1 ? people.slice(0, 1) : people }],
+  ["another process with the bystander's number", /the bystander process is gone/, { rows: look => look > 1 ? [people[0], row(99, 1, 99, 'other', 'later')] : people }],
+  ['no notice', /not finished after 0.3 s and no notice of job id-1-1/, { told: 0, deadlineMs: 300 }],
+  ['two notices', /the lead got 2 notices of job id-1-1, expected 1/, { told: 2 }],
+  ['a second notice as the bridge stops', /the lead got 2 notices of job id-1-1, expected 1/, { atStop: ({ tell }) => tell() }],
+  ['a line Claude would not read', /no notice of a job: \["plain text"\]/, { async atStop({ env }) {
+    await once(createConnection(env.CLAUDE_CODE_MESSAGING_SOCKET).end('plain text'), 'close');
+  } }],
+  ['no usage', /no usage: .*"total_tokens":0/, { change: end => { end.meta.usage.total_tokens = 0; } }],
+  ['an unknown transcript', /transcript not recognized/, { change: end => { end.meta.work_summary.transcript.recognized = false; } }],
+  ['an unknown transcript row', /transcript not recognized/, { change: end => { end.meta.work_summary.transcript.unrecognized = 1; } }],
+  ['a job without the standard ending', /no standard ending for job id-1-1$/m, { scenarios: { command: { tools: ['claude'], play: ({ send }) => send({ task: firstPrompt }) } } }],
+  ['a caught failure', /no standard ending for job id-1-1$/m, { change: end => { end.status = 'failed'; },
+    scenarios: { command: { tools: ['claude'], play: lead => command.play(lead).catch(() => {}) } } }],
+  ['a refused send', /no job was started: .*RECURSION_REFUSED/, { scenarios: { command: { tools: ['claude'], play: ({ end }) => end({ ok: false, code: 'RECURSION_REFUSED' }, { status: 'completed' }) } } }],
+]) test('--accept cannot let through ' + rule, async t => {
+  const { code, lines, text, expected } = await simulate(t, { accept: true, ...fault });
+  assert.equal(code, 1);
+  assert.match(lines[0], /^claude command fail \d+ms /);
+  assert.match(text, reason);
+  assert.equal(existsSync(expected), false);
+});
+
+test('a result is recorded after three equal runs and compared from then on', async t => {
+  const first = await simulate(t);
+  assert.equal(first.code, 1);
+  assert.match(first.lines[0], /^claude command fail \d+ms no expected file: record it with --accept$/);
+  const recorded = await simulate(t, { accept: true });
+  assert.equal(recorded.code, 0, recorded.text);
+  assert.match(recorded.text, /^claude command pass \d+ms accepted$/);
+  assert.equal(recorded.calls.filter(([name]) => name === 'companion_send').length, 3);
+  const file = readFileSync(join(recorded.expected, 'claude/command.json'), 'utf8');
+  assert.match(file, /"job_id": "<job 1>"/);
+  assert.match(file, /\n$/);
+  const again = await simulate(t, { dir: recorded.expected });
+  assert.match(again.text, /^claude command pass \d+ms$/);
+  assert.equal(again.code, 0);
+  const edited = await simulate(t, { dir: recorded.expected, change: end => { end.meta.work_summary.edits = [{ path: 'a' }]; } });
+  assert.equal(edited.code, 1);
+  assert.match(edited.lines[0], /the result is not the expected one$/);
+  assert.match(edited.lines[1], /^  0\.result\.meta\.work_summary\.edits: expected undefined, got \[\{"path":"a"\}\]$/);
+});
+
+test('--accept writes nothing when the three runs differ', async t => {
+  const { code, text, expected } = await simulate(t, { accept: true, change: (end, n) => { end.meta.detail = n < 3 ? 'same' : 'other'; } });
+  assert.equal(code, 1);
+  assert.match(text, /the three runs differ, nothing written\n  0\.result\.meta\.detail: expected "same", got "other"$/);
+  assert.equal(existsSync(expected), false);
+});
+
+test('equal ids stay equal under the mask and nothing else is hidden', t => {
+  const root = mkdtempSync(join(tmpdir(), 'live-mask-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const job = (id, notice, exitCode) => ({ acknowledgement: { thread: 'th-1', job_id: id }, notice, status: { thread: 'th-1', job_id: id, started_at: 5, terminal_at: null,
+    cwd: root + '/work', detail: 'asked 127.0.0.1:4242', transcript: { session_id: 's-1', path: root.replace(/[^a-zA-Z0-9]/g, '-') + '/2026/12/31/rollout-2026-12-31T00-15-58-s-1.jsonl' } },
+  result: { job_id: id, meta: { stop_evidence: { signals: 3, cleanup_ms: 1.5, survivors: 0 }, work_summary: { commands: [{ exitCode }], transcript: { version: '2.1.358' } }, usage: { total_tokens: 36 } } } });
+  const [a, b] = mask([job('j-1', 'job j-1', 0), job('j-2', 'job j-2 after j-1', 127)], root, 'http://127.0.0.1:4242');
+  assert.deepEqual([a.acknowledgement, b.acknowledgement], [{ thread: '<thread 1>', job_id: '<job 1>' }, { thread: '<thread 1>', job_id: '<job 2>' }]);
+  assert.equal(b.notice, 'job <job 2> after <job 1>');
+  assert.deepEqual(b.status, { thread: '<thread 1>', job_id: '<job 2>', started_at: '<time>', terminal_at: null, cwd: '<root>/work', detail: 'asked <model>',
+    transcript: { session_id: '<session 1>', path: '<root>/<date>/rollout-<time>-<session 1>.jsonl' } });
+  assert.deepEqual(b.result.meta, { stop_evidence: { signals: '<count>', cleanup_ms: '<ms>', survivors: 0 }, work_summary: { commands: [{ exitCode: 127 }], transcript: { version: '<version>' } }, usage: { total_tokens: 36 } });
+});
+
+test('a follow-up, an open wait and a cancel each end with the notices the bridge sends', async t => {
+  const play = async ({ send, end, wait, cancel }) => {
+    const first = await send({ task: firstPrompt });
+    await end(first, { status: 'completed', text: finalText });
+    const next = await send({ task: followUp, thread: first.thread });
+    await end(next, { status: 'completed', text: finalText, answer: await cancel({ job_id: next.job_id }) });
+    const waited = await send({ task: 'open wait' });
+    assert.equal((await end(waited, { status: 'completed', text: finalText, answer: await wait({ job_id: waited.job_id }) })).notice, null);
+  };
+  const { code, text, calls } = await simulate(t, { accept: true, scenarios: { three: { tools: ['claude'], play } } });
+  assert.equal(code, 0, text);
+  const [first, next] = calls.filter(([name]) => name === 'companion_send').map(([, args]) => args);
+  assert.deepEqual(Object.keys(first), ['companion', 'cwd', 'task']);
+  assert.deepEqual(next, { task: followUp, thread: 'th-1' });
+});
+
+test("an unverified cleanup stops the CLI's other scenarios and no other CLI's", async t => {
+  const played = [];
+  const scenario = { tools: ['claude', 'codex'], play(lead) { played.push(lead.tool); return command.play(lead); } };
+  const { code, lines } = await simulate(t, { scenarios: { one: scenario, two: scenario }, tools: ['claude', 'codex'],
+    rows: () => played.at(-1) === 'claude' ? [...people, row(21, 1, 20, 'stray')] : people });
+  assert.equal(code, 1);
+  const results = lines.filter(line => /^c/.test(line)).map(line => line.replace(/ \d+ms/, ''));
+  assert.match(results[0], /^claude one fail .*process tree cleanup unverified: 21 stray$/);
+  assert.equal(results[1], 'claude two fail previous cleanup unverified');
+  assert.match(results[2], /^codex one fail no expected file/);
+  assert.deepEqual(played, ['claude', 'codex', 'codex']);
+});
+
+test('an interrupted pass stops what it started and runs nothing more', async t => {
+  const stop = new AbortController();
+  const hung = { tools: ['claude'], play() { stop.abort(); return new Promise(() => {}); } };
+  const base = mkdtempSync(join(tmpdir(), 'live-stop-')), lines = [], stopped = [];
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const inHome = (tool, url, exercise) => { mkdirSync(join(base, 'work')); return exercise({ env: { PATH: process.env.PATH, HOME: base }, cwd: join(base, 'work'), root: base }); };
+  const code = await runLive(['claude'], inHome, stop.signal, { scenarios: { one: hung, two: hung }, print: line => lines.push(line), census: async () => people,
+    start: async () => ({ async stop() { stopped.push('bridge'); } }), bystand: async () => ({ pid: 99, async stop() { stopped.push('bystander'); } }) });
+  assert.equal(code, 1);
+  assert.deepEqual(stopped, ['bridge', 'bystander']);
+  assert.match(lines[0], /^claude one fail \d+ms probe interrupted$/);
+  assert.match(lines.at(-1), /^claude two fail \d+ms probe interrupted$/);
+});
+
+test('the bystander is a process group of its own until it is stopped', async () => {
+  const bystander = await startBystander(tmpdir());
+  const find = async () => (await processes()).find(process => process.pid === bystander.pid);
+  const { pgid, ppid, born, command } = await find();
+  assert.deepEqual([pgid, ppid, command], [bystander.pid, process.pid, 'sleep 600']);
+  assert.match(born, /\d\d:\d\d:\d\d \d{4}$/);
+  await bystander.stop();
+  assert.equal(await find(), undefined);
+});
+
+test('--live reports a missing executable for each scenario and leaves no folder', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'upgrade-live-test-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, [join(import.meta.dirname, 'run.mjs'), '--live', 'claude'], {
+    env: { ...process.env, PATH: tmp, TMPDIR: tmp, CLAUDE_BIN: join(tmp, 'absent') }, encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL',
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /^(claude \S+ fail \d+ms Executable unavailable\n)+$/);
+  assert.deepEqual(readdirSync(tmp), []);
+});
+
+test('scenarios import only the shared texts and node modules', () => {
+  const dir = join(import.meta.dirname, 'scenarios');
+  for (const file of readdirSync(dir)) {
+    const source = readFileSync(join(dir, file), 'utf8');
+    for (const [, from] of source.matchAll(/\b(?:from|import)\s*\(?\s*['"`]([^'"`]+)/g)) {
+      assert.ok(from === '../provider.mjs' || from.startsWith('node:'), `${file} imports ${from}`);
+    }
+  }
 });

@@ -1,237 +1,358 @@
-// Hand-run only. Adapters are imported after moving the process into the probe home.
+// Hand-run only. Every scenario plays a lead against one real bridge and a scripted model.
+//
+// THE SCENARIO INTERFACE
+//
+// A scenario is one file, scenarios/<name>.mjs. It imports nothing from bridge-server/ or lib/; it may
+// import the texts in ../provider.mjs and node: modules. The runner finds the file by itself.
+//
+//   export default { tools: ['claude', 'grok'], async play(lead) { ... } };
+//
+// `tools` names the CLIs it applies to, out of claude, codex, copilot, opencode and grok. `play` runs once
+// per CLI (three times under --accept), each time with a new home, model, bridge and inbox. Throwing fails it.
+// `lead` has:
+//
+//   send({ task, ... })     companion_send. A new thread gets this CLI and the work folder. With `thread` it is a
+//                           follow-up or an intervention and gets neither. model, effort, mode and title pass
+//                           through. Resolves to the acknowledgement: { ok, status, thread, job_id, delivery, ... }.
+//                           An intervention's job_id is the running job's: it starts no job and needs no ending.
+//   wait({ job_id }), status({ job_id }), cancel({ job_id })
+//                           companion_wait, companion_status and companion_cancel with exactly these arguments.
+//                           Resolves to the answer's metadata. A finished job's wait or cancel also has the
+//                           text the lead reads in `content`, and the details in `meta`.
+//   read({ thread })        companion_read. Resolves to the page's text, or to the refusal's fields.
+//   notice(job_id)          Waits until the bridge has told the lead about this job. Resolves to the notice's text.
+//   script(respond)         Sets what the model does. `respond` is called with each request and returns a mode of
+//                           ../provider.mjs, or nothing for: run `echo fixture-ok`, then answer `fixture-done`.
+//   requests                The requests the model has received, oldest first: { path, model, tools, call, output,
+//                           replayed, backgroundResult }. `call` is the shell tool this answer may call, `output`
+//                           says that the request brought `fixture-ok` back, `replayed` that it holds the first
+//                           prompt, its answer and the follow-up.
+//   end(sent, { status, text, answer })
+//                           The standard ending. Every job the scenario starts must go through it once, before or
+//                           after the job ends. `sent` is the acknowledgement of the send that started the job,
+//                           `status` is completed, failed or cancelled, and `text` the exact answer (required for
+//                           a completed job, optional otherwise). It waits for the notice, fetches the result and
+//                           the status, applies the fixed rules and adds all four to the record. Resolves to
+//                           { acknowledgement, notice, result, status }.
+//                           Pass `answer` when a tool call already returned the job's end: what cancel() returned,
+//                           a send that came back finished (it has `meta`), or a wait() that was open when the job
+//                           ended. The bridge sends no notice for a job that an open wait covers, and still sends
+//                           one after a cancel or a finished send (measured 2026-12-31), so end() expects that.
+//                           A wait() called after the end is not covered: leave its answer out.
+//                           One job at a time: a second one still running counts as left under the bridge.
+//   tool, bin, env, repo, root, cwd, url, signal
+//                           The CLI's name, its executable, the environment the bridge runs with, the checkout
+//                           whose bridge runs, the throwaway root, the work folder (a Git repository with one
+//                           commit), the scripted model's address without /v1, and a signal that aborts at the
+//                           scenario's deadline (90 s) or on Ctrl-C.
+//
+// The fixed rules, for every job, whatever the expected file says: the named status and the exact answer; its
+// processes gone, by its own evidence and by an outside ps, and no child of the bridge left; the bystander
+// (a process that belongs to no job) alive; the lead told exactly once; and for a completed job usage above
+// zero and a saved transcript with nothing unrecognized. Then the record of all jobs, in the order they went
+// through end(), must equal expected/<tool>/<scenario>.json outside the fields in `masks`.
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { ProcessSupervisor, readProcessTable } from '../../bridge-server/controller/process-supervisor.mjs';
-import { bounded, systemClock } from '../../bridge-server/controller/clock.mjs';
-import { configureGrokFixture, finalText, firstPrompt, followUp, scriptedProvider } from './provider.mjs';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { HOSTS } from '../../lib/hosts/index.mjs';
+import { startBridge } from '../smoke/bridge-client.mjs';
+import { configureGrokFixture, scriptedProvider } from './provider.mjs';
+import { canonical } from './surface.mjs';
 
-const check = (ok, message) => { if (!ok) throw new Error(message); };
-const scenarios = tool => ['command', 'cold-follow-up', 'interrupt', ...(tool === 'opencode' ? ['http-500', 'automations'] : tool === 'grok' ? ['background'] : [])];
+const repo = resolve(process.env.AGENT_COMPANION_REPO || join(import.meta.dirname, '../..'));
+const session = 'live-lead';
 
-async function adapterFactory(tool, env, url) {
+function configure(tool, env, url) {
+  if (tool === 'grok') configureGrokFixture(env, url);
   if (tool === 'codex') {
     mkdirSync(env.CODEX_HOME, { recursive: true });
     writeFileSync(join(env.CODEX_HOME, 'config.toml'),
       `model = "fixture"\nmodel_provider = "fixture"\n[model_providers.fixture]\nname = "Fixture"\nbase_url = "${url}/v1"\nwire_api = "responses"\n`);
-    const { CodexAdapter } = await import('../../bridge-server/adapters/codex.mjs');
-    return () => new CodexAdapter({ env });
   }
-  if (tool === 'grok' || tool === 'copilot') {
-    if (tool === 'grok') configureGrokFixture(env, url);
-    const { acpProvider } = await import('../../bridge-server/adapters/acp.mjs');
-    return acpProvider(tool, { env }).create;
-  }
-  if (tool === 'claude') {
-    const { ClaudeAdapter } = await import('../../bridge-server/adapters/claude.mjs');
-    return () => new ClaudeAdapter({ env });
-  }
-  mkdirSync(dirname(env.OPENCODE_DB), { recursive: true });
-  const config = join(env.XDG_CONFIG_HOME, 'opencode');
-  mkdirSync(config, { recursive: true });
-  writeFileSync(join(config, 'opencode.json'), JSON.stringify({
-    enabled_providers: ['fixture'], model: 'fixture/fixture', small_model: 'fixture/fixture',
-    provider: { fixture: { npm: '@ai-sdk/openai-compatible', name: 'Fixture', options: { baseURL: url + '/v1', apiKey: 'fixture' },
-      models: { fixture: { name: 'Fixture' } } } },
-  }));
-  const { opencodeProvider } = await import('../../bridge-server/adapters/opencode.mjs');
-  return opencodeProvider({ env }).create;
-}
-
-// Tee the very stream consumed by observe(), before its session-id filter.
-// A second /event subscription would have different start and end boundaries.
-function tapEvents(adapter, seen, retry) {
-  const stream = adapter.stream;
-  stream.setEncoding('utf8');
-  const chunks = stream[Symbol.asyncIterator]();
-  stream[Symbol.asyncIterator] = async function* () {
-    let pending = '';
-    for await (const chunk of chunks) {
-      pending += chunk;
-      const frames = pending.split(/\r?\n\r?\n/);
-      pending = frames.pop();
-      for (const frame of frames) {
-        const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5)).join('\n');
-        if (!data.trim()) continue;
-        const event = JSON.parse(data);
-        seen.add(event.type);
-        if (event.type === 'session.retry.scheduled' && event.data?.sessionID === adapter.sessionId) retry.resolve();
-      }
-      yield chunk;
-    }
-  };
-}
-
-async function savedTranscript(request) {
-  const { locateTranscript, readTranscript } = await import('../../lib/transcripts.mjs');
-  const locator = locateTranscript(request);
-  return locator && readTranscript(locator);
-}
-
-function transcriptFailure(saved) {
-  if (!saved) return 'missing saved transcript';
-  if (!saved.format.recognized) return 'unrecognized transcript: ' + saved.format.detail;
-  if (!saved.items.some(i => i.kind === 'command' && i.exitCode === 0 && i.output.includes('fixture-ok'))) {
-    return 'missing successful fixture-ok command in saved transcript';
+  if (tool === 'opencode') {
+    mkdirSync(dirname(env.OPENCODE_DB), { recursive: true });
+    const config = join(env.XDG_CONFIG_HOME, 'opencode');
+    mkdirSync(config, { recursive: true });
+    writeFileSync(join(config, 'opencode.json'), JSON.stringify({
+      enabled_providers: ['fixture'], model: 'fixture/fixture', small_model: 'fixture/fixture',
+      provider: { fixture: { npm: '@ai-sdk/openai-compatible', name: 'Fixture', options: { baseURL: url + '/v1', apiKey: 'fixture' },
+        models: { fixture: { name: 'Fixture' } } } },
+    }));
   }
 }
 
-export async function runScenarios({ tool, env, cwd, create, supervise = () => new ProcessSupervisor(),
-  transcript = savedTranscript, overdueMs = 3000, signal, wire, print }) {
-  let historyId, failed = false, cleanupFailed = false;
-  for (const name of scenarios(tool)) {
-    const start = performance.now();
-    if (cleanupFailed || signal.aborted) {
-      print(`${tool} ${name} fail 0ms ${cleanupFailed ? 'previous cleanup unverified' : 'probe interrupted'}`);
-      failed = true;
-      continue;
-    }
-    const seen = new Set();
-    const adapter = create(), supervisor = supervise();
-    const shellInterrupt = tool === 'grok' && name === 'interrupt';
-    const held = Promise.withResolvers(), retry = Promise.withResolvers();
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
-    let backgroundResult = false, called = false, output = false, replayed = false, failure, lastRequest;
-    wire.observe = request => {
-      lastRequest = { path: request.path, model: request.model, tools: request.tools };
-      if (request.call && !called) replayed = request.replayed;
-      called ||= Boolean(request.call);
-      output ||= request.output;
-      if (name === 'background') {
-        backgroundResult ||= request.backgroundResult;
-        return 'background';
-      }
-      if (shellInterrupt) return 'cancel';
-      if (request.call && (name === 'interrupt' || name === 'http-500')) {
-        held.resolve();
-        return name === 'interrupt' ? 'hold' : 'error';
-      }
-    };
-    async function turn() {
-      deadline.throwIfAborted();
-      const resume = name === 'cold-follow-up';
-      check(!resume || historyId, 'no saved history');
-      // The static upgrade check owns schema generation. Run the native turn here.
-      const job = { env, cwd, supervisor, historyId: resume ? historyId : undefined, checkContract: false,
-        model: tool === 'opencode' ? 'fixture/fixture' : env?.COPILOT_MODEL };
-      await adapter.start(job);
-      deadline.throwIfAborted();
-      const history = await adapter.openHistory(job);
-      check(history.historyId && (!resume || history.historyId === historyId), 'history identity mismatch');
-      if (name === 'command') historyId = history.historyId;
-      deadline.throwIfAborted();
-      if (name === 'automations') {
-        // Saved like the owner's own, due in a second, with no other server to
-        // run it. An unguarded job's server runs it on time.
-        const path = '/experimental/automation';
-        const { id } = (await adapter._request(path, { method: 'POST', body: { sessionID: history.historyId, name: 'fixture',
-          trigger: { type: 'at', at: 'in 1 second' }, action: { type: 'prompt', prompt: firstPrompt } } })).data.data;
-        await delay(overdueMs, undefined, { signal: deadline });
-        const automation = (await adapter._request(path + '/' + id)).data.data;
-        check(automation.status === 'active' && automation.runCount === 0, "the job's server ran a saved automation");
-        return;
-      }
-      await adapter.deliver({ text: resume ? followUp : firstPrompt });
-      deadline.throwIfAborted();
-      if (tool === 'opencode') tapEvents(adapter, seen, retry);
-      const terminal = adapter.observe({ onProgress(progress) {
-        if (shellInterrupt && progress.activeCommand === 'sleep 15') held.resolve();
-      } });
-      if (name === 'interrupt' || name === 'http-500') {
-        const first = await Promise.race([held.promise.then(() => 'requested'), terminal]);
-        check(first === 'requested', 'turn ended before provider request');
-        if (name === 'http-500') {
-          // A retry schedule proves the client saw the 500. Stop at that event
-          // rather than waiting for an upgraded CLI's retry budget to expire.
-          const result = await Promise.race([terminal, retry.promise.then(() => null)]);
-          if (result) { check(result.outcome === 'failed', 'expected failed turn after HTTP 500'); return; }
-        }
-        deadline.throwIfAborted();
-        await adapter.interrupt(tool === 'opencode' ? { drain: true } : undefined);
-        check(['interrupted', 'cancelled'].includes((await terminal).outcome), 'missing interrupt outcome');
-        return;
-      }
-      const result = await terminal;
-      if (name === 'background') {
-        check(backgroundResult, 'missing background shell tool result');
-        check(result.outcome === 'completed' && result.text === 'interim-answer\n\n' + finalText, 'missing parent wake answer');
-        // Each scripted call reports 18 tokens. Two answer the prompt; more means the wake was counted.
-        check(result.usage?.total_tokens > 36, 'missing wake usage');
-        return;
-      }
-      check(result.outcome === 'completed' && result.text?.trim() === finalText, 'missing completed final answer');
-      check(called && output, 'missing shell call or fixture-ok in its tool result');
-      check(!resume || replayed, 'first resumed request lacks the earlier user turn and answer');
-      check(result.usage?.total_tokens > 0, 'missing turn usage');
-      if (name !== 'command') return;
-      // The native save can trail the answer. Keep the latest reason for the deadline.
-      const request = { companion: tool, historyId, nativeRefs: result.nativeRefs, env };
-      for (;;) {
-        failure = transcriptFailure(await transcript(request));
-        if (!failure) return;
-        await delay(100, undefined, { signal: deadline });
-      }
-    }
-    try {
-      await Promise.race([turn(), once(deadline, 'abort').then(() => deadline.throwIfAborted())]);
-    } catch (error) {
-      if (!deadline.aborted || !failure) failure = error.code && typeof error.code === 'string' ? error.code : error.message;
-    } finally {
-      wire.observe = undefined;
+// Asks ps itself: the bridge's own listing is what this checks. A zombie has already exited.
+export async function processes() {
+  const { stdout } = await promisify(execFile)('ps', ['-axo', 'pid=,ppid=,pgid=,lstart=,stat=,command='],
+    { env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 16 * 1024 * 1024 });
+  return stdout.split('\n').filter(Boolean).map(line => {
+    const [, pid, ppid, pgid, born, stat, command] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\w+\s+\w+\s+\d+\s+[\d:]+\s+\d+)\s+(\S+)\s*(.*)$/.exec(line);
+    return { pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), born, stat, command };
+  }).filter(row => !row.stat.startsWith('Z'));
+}
+const named = rows => rows.map(row => `${row.pid} ${row.command.slice(0, 120)}`).join(', ');
+
+export function below(pid, table) {
+  const children = table.filter(row => row.ppid === pid);
+  return children.flatMap(row => [row, ...below(row.pid, table)]);
+}
+
+function saved(state, kind) {
+  let files = [];
+  try { files = readdirSync(join(state, kind)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  return files.filter(file => file.endsWith('.json')).map(file => JSON.parse(readFileSync(join(state, kind, file), 'utf8')));
+}
+// The group each process of the job was in when the bridge last saw it.
+function inGroups(job, table) {
+  const groups = new Set([job.processes?.pgid, ...(job.processes?.processes ?? []).map(row => row.pgid)]);
+  return table.filter(row => groups.has(row.pgid));
+}
+
+// Stands in for the socket of the lead's Claude session. Claude starts a turn for these two lines only.
+export async function openInbox(path, token) {
+  const notices = [];
+  const server = createServer(socket => {
+    let raw = '';
+    socket.setEncoding('utf8').on('data', part => { raw += part; }).on('end', () => {
+      let text = null;
       try {
-        await bounded(systemClock, () => adapter.close(), 2000, 'adapter close timed out');
-        const child = supervisor.child;
-        // Give stdio CLIs time to flush the history the next job will open.
-        if (name === 'command' && tool !== 'opencode' && child?.exitCode === null && child.signalCode === null) {
-          await once(child, 'exit', { signal: AbortSignal.timeout(1500) }).catch(error => {
-            if (error.name !== 'AbortError') throw error;
-          });
+        const [auth, message, ...rest] = raw.split('\n').filter(Boolean).map(line => JSON.parse(line));
+        const { content } = message.message;
+        if (isDeepStrictEqual([auth, message, rest], [{ type: 'auth', token }, { type: 'user', message: { role: 'user', content } }, []])) text = content;
+      } catch { /* The count of notices at the end finds it. */ }
+      notices.push({ raw, text });
+    });
+  });
+  server.listen(path);
+  await once(server, 'listening');
+  // A follow-up's notice also quotes the job before it, as the place to read from.
+  return { notices, about: id => notices.filter(notice => notice.text?.includes('job ' + id)), close: () => new Promise(done => server.close(done)) };
+}
+
+export async function startBystander(cwd) {
+  const child = spawn('sleep', ['600'], { cwd, detached: true, stdio: 'ignore' });
+  await once(child, 'spawn');
+  return { pid: child.pid, async stop() {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill('SIGKILL');
+    await once(child, 'exit');
+  } };
+}
+
+const codexStart = /\d{4}\/\d\d\/\d\d\/rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-/;
+// Every field that differs between two runs of the same code, and what stands in for it. A path starts at the
+// list of jobs; * is any key. Nothing else is masked, and null stays null.
+const masks = [
+  // Ids get a number each, here and in every text that quotes them, so equal ids stay equal.
+  ['*.*.thread', { id: 'thread' }],
+  ['*.*.job_id', { id: 'job' }],
+  ['*.status.transcript.session_id', { id: 'session' }],
+  // The clock.
+  ['*.status.started_at', '<time>'],
+  ['*.status.terminal_at', '<time>'],
+  ['*.status.last_native_activity', '<time>'],
+  ['*.*.meta.stop_evidence.cleanup_ms', '<ms>'],
+  // None when the CLI exits by itself before the first signal. The fixed rules check `gone` and `survivors`.
+  ['*.*.meta.stop_evidence.signals', '<count>'],
+  // Codex names a session's file after the moment it began.
+  ['*.*.meta.work_summary.transcript.path', { cut: codexStart, as: '<date>/rollout-<time>-' }],
+  ['*.status.transcript.path', { cut: codexStart, as: '<date>/rollout-<time>-' }],
+  // The CLI's version, or OpenCode's last migration: an upgrade that changes nothing else stays green, as with the pins.
+  ['*.*.meta.work_summary.transcript.version', '<version>'],
+];
+function visit(value, [key, ...rest], change) {
+  if (!value || typeof value !== 'object') return;
+  for (const name of key === '*' ? Object.keys(value) : [key]) {
+    if (rest.length) visit(value[name], rest, change);
+    else if (value[name] != null) value[name] = change(value[name]);
+  }
+}
+export function mask(record, root, url) {
+  // macOS has the root under two names, and Claude spells a folder with dashes. Claude also quotes the
+  // model's address, with this run's port, in the text of a failed call.
+  const roots = [realpathSync(root), root], count = {};
+  const names = new Map([...roots, ...roots.map(path => path.replace(/[^a-zA-Z0-9]/g, '-'))].map(path => [path, '<root>']));
+  names.set(new URL(url).host, '<model>');
+  const each = (value, change) => {
+    for (const [path, how] of masks) visit(value, path.split('.'), field => change(field, how));
+    return value;
+  };
+  each(record, (field, { id }) => {
+    if (id && !names.has(field)) names.set(field, `<${id} ${count[id] = (count[id] ?? 0) + 1}>`);
+    return field;
+  });
+  const text = [...names].reduce((all, [value, name]) => all.replaceAll(value, name), JSON.stringify(record));
+  return each(JSON.parse(text), (field, how) => how.id ? field : how.cut ? field.replace(how.cut, how.as) : how);
+}
+
+export function differences(expected, got, path = '') {
+  if (isDeepStrictEqual(expected, got)) return [];
+  if (expected && got && typeof expected === 'object' && typeof got === 'object' && Array.isArray(expected) === Array.isArray(got)) {
+    return [...new Set([...Object.keys(expected), ...Object.keys(got)])].sort()
+      .flatMap(key => differences(expected[key], got[key], path ? path + '.' + key : key));
+  }
+  return [`${path}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(got)}`];
+}
+
+const tail = file => { try { return readFileSync(file, 'utf8').split('\n').filter(Boolean).slice(-15); } catch { return []; } };
+
+// A scenario that failed midway leaves its job to the bridge's cleanup watcher, so this waits for the end to be saved.
+async function leftBehind(state, census, settleMs) {
+  for (const end = performance.now() + settleMs; ; await delay(250)) {
+    const results = saved(state, 'results'), table = await census();
+    const left = saved(state, 'jobs').flatMap(job => {
+      const alive = inGroups(job, table);
+      if (alive.length) return named(alive);
+      return job.cleanup?.gone || results.some(result => result.jobId === job.jobId && result.stopEvidence?.gone) ? [] : 'no verified end of job ' + job.jobId;
+    });
+    if (!left.length || performance.now() > end) return left;
+  }
+}
+
+async function playOnce({ tool, scenario, inHome, signal, start = startBridge, census = processes, bystand = startBystander, deadlineMs = 90_000, settleMs = 15_000 }) {
+  const requests = [], outcome = { notes: [], unverified: false };
+  const fail = message => { outcome.failure = outcome.failure ? outcome.failure + '; ' + message : message; };
+  let respond;
+  const model = scriptedProvider([], request => { requests.push(request); return respond?.(request); });
+  model.listen(0, '127.0.0.1');
+  await once(model, 'listening');
+  const url = 'http://127.0.0.1:' + model.address().port;
+  try {
+    await inHome(tool, url, async home => {
+      const { root, cwd, bin } = home, state = join(root, 'state'), runtime = join(root, 'runtime'), stderr = join(root, 'bridge.stderr');
+      const socket = join(root, 'inbox'), token = 'fixture', log = openSync(stderr, 'a');
+      const env = { ...home.env, AGENT_COMPANION_HOST: 'claude', AGENT_COMPANION_HOME: state, AGENT_RUNTIME_DIR: runtime,
+        CLAUDE_CODE_MESSAGING_SOCKET: socket, CLAUDE_CODE_MESSAGING_TOKEN: token };
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
+      const ended = new Map(), record = [];
+      let inbox, bystander, bridge, missing = '';
+      try {
+        configure(tool, env, url);
+        for (const args of [['init', '-q'], ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'fixture']]) {
+          execFileSync('git', args, { cwd, env });
         }
+        // What the lead's SessionStart hook saves.
+        const registered = HOSTS.claude.sessionFile(env);
+        mkdirSync(dirname(registered), { recursive: true, mode: 0o700 });
+        writeFileSync(registered, JSON.stringify({ socket, session }));
+        inbox = await openInbox(socket, token);
+        bystander = await bystand(cwd);
+        const { born } = (await census()).find(row => row.pid === bystander.pid);
+        bridge = await start(session, { env, repo, signal: deadline, stderr: log });
+        const call = action => args => bridge.tool('companion_' + action, { ...args, lead: { session } });
+        const lead = { tool, bin, env, repo, root, cwd, url, signal: deadline, requests,
+          script(next) { respond = next; },
+          send: args => call('send')({ ...(!args.thread && { companion: tool, cwd }), ...args }),
+          wait: call('wait'), status: call('status'), cancel: call('cancel'), read: call('read'),
+          async notice(id) {
+            missing = ' and no notice of job ' + id;
+            while (!inbox.about(id).length) await delay(20, undefined, { signal: deadline });
+            missing = '';
+            return inbox.about(id)[0].text;
+          },
+          async end(sent, { status, text, answer }) {
+            const { job_id } = sent, told = answer?.action === 'wait' ? 0 : 1;
+            if (!job_id) throw new Error('no job was started: ' + JSON.stringify(sent));
+            const notice = told ? await lead.notice(job_id) : null;
+            const result = answer ?? await lead.wait({ job_id });
+            const job = { acknowledgement: sent, notice, result, status: await lead.status({ job_id }) };
+            const table = await census(), children = below(bridge.pid, table);
+            const alive = inGroups(saved(state, 'jobs').find(row => row.jobId === job_id), table);
+            const { stop_evidence: stopped, usage, work_summary: work } = result.meta ?? {};
+            const broken = [
+              [result.status === status && job.status.status === status, `status ${result.status} (${job.status.status} in companion_status), expected ${status}`],
+              [result.content === text || status !== 'completed' && text === undefined, `answer ${JSON.stringify(result.content)}, expected ${JSON.stringify(text)}`],
+              [stopped?.gone === true && stopped.survivors === 0, 'the bridge did not see the job stop: ' + JSON.stringify(stopped)],
+              [!alive.length, "left in the job's process group: " + named(alive)],
+              [!children.length, 'left under the bridge: ' + named(children)],
+              [table.some(row => row.pid === bystander.pid && row.born === born), 'the bystander process is gone'],
+              ...(status === 'completed' ? [
+                [usage?.total_tokens > 0, 'no usage: ' + JSON.stringify(usage)],
+                [work?.transcript?.recognized === true && work.transcript.unrecognized === 0, 'transcript not recognized: ' + JSON.stringify(work?.transcript)],
+              ] : []),
+            ].filter(([ok]) => !ok).map(([, message]) => message);
+            if (broken.length) throw new Error(broken.join('; '));
+            ended.set(job_id, told);
+            record.push(job);
+            return job;
+          } };
+        await Promise.race([once(deadline, 'abort').then(() => deadline.throwIfAborted()), scenario.play(lead)]);
+        const skipped = saved(state, 'jobs').filter(job => !ended.has(job.jobId));
+        if (skipped.length) throw new Error('no standard ending for job ' + skipped.map(job => job.jobId).join(', '));
+      } catch (error) { fail(signal.aborted ? 'probe interrupted' : deadline.aborted ? `not finished after ${deadlineMs / 1000} s${missing}` : error.message); }
+      finally {
+        try {
+          await bridge?.stop();
+          const left = await leftBehind(state, census, settleMs);
+          if (left.length) throw new Error('process tree cleanup unverified: ' + left.join('; '));
+        } catch (error) { outcome.unverified = true; fail(error.message); }
+        await bystander?.stop();
+        await delay(50); // The bridge has exited. What it sent last can still be waiting at the socket.
+        await inbox?.close();
+        closeSync(log);
       }
-      catch (error) { failure = error.code && typeof error.code === 'string' ? error.code : error.message; }
-      const stopped = await supervisor.terminate({ graceMs: 150 });
-      cleanupFailed = !stopped.gone;
-      if (cleanupFailed) failure = 'process tree cleanup unverified';
-    }
-    const ms = Math.round(performance.now() - start);
-    print(`${tool} ${name} ${failure ? 'fail' : 'pass'} ${ms}ms` + (failure ? ' ' + failure : '') +
-      (failure && tool === 'opencode' ? ' events=' + [...seen].sort().join(',') : '') +
-      (failure && lastRequest ? ' request=' + JSON.stringify(lastRequest) : ''));
+      // Only now is a second notice, or one that Claude could not read, sure to have arrived.
+      for (const [id, told] of ended) if (inbox.about(id).length !== told) fail(`the lead got ${inbox.about(id).length} notices of job ${id}, expected ${told}`);
+      const strange = inbox?.notices.filter(notice => ![...ended.keys()].some(id => inbox.about(id).includes(notice))) ?? [];
+      if (!outcome.failure && strange.length) fail('sent to the lead, and no notice of a job: ' + JSON.stringify(strange.map(notice => notice.raw)));
+      if (!outcome.failure) outcome.record = mask(record, root, url);
+      outcome.notes = [...requests.slice(-10).map(request => 'model request ' + JSON.stringify(request).slice(0, 400)),
+        ...tail(join(runtime, 'agent-bridge.log')), ...tail(stderr)];
+    });
+  } catch (error) { fail(error.message); }
+  finally {
+    model.closeAllConnections();
+    await new Promise(done => model.close(done));
+  }
+  return outcome;
+}
+
+async function judge(play, file, accept) {
+  const runs = [];
+  for (let left = accept ? 3 : 1; left; left--) {
+    const run = await play();
+    if (run.failure) return run;
+    runs.push(run);
+  }
+  const [{ record, notes }, ...others] = runs;
+  if (accept) {
+    const moved = [...new Set(others.flatMap(run => differences(record, run.record)))];
+    if (moved.length) return { failure: 'the three runs differ, nothing written', notes: moved };
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, canonical(record) + '\n');
+    return {};
+  }
+  if (!existsSync(file)) return { failure: 'no expected file: record it with --accept', notes };
+  const changed = differences(JSON.parse(readFileSync(file, 'utf8')), record);
+  return changed.length ? { failure: 'the result is not the expected one', notes: [...changed, ...notes] } : {};
+}
+
+async function load(only) {
+  const dir = join(import.meta.dirname, 'scenarios'), names = readdirSync(dir).map(file => basename(file, '.mjs')).sort();
+  return Object.fromEntries(await Promise.all(names.filter(name => !only || name === only)
+    .map(async name => [name, (await import(join(dir, name + '.mjs'))).default])));
+}
+
+// `seams` are for the runner's own tests: start, census, bystand, deadlineMs and settleMs of playOnce.
+export async function runLive(selected, inHome, signal, { only, accept = false, print = console.log, scenarios, expected = join(import.meta.dirname, 'expected'), ...seams } = {}) {
+  scenarios ??= await load(only);
+  const due = selected.flatMap(tool => Object.keys(scenarios).filter(name => scenarios[name].tools.includes(tool)).map(name => ({ tool, name })));
+  if (!due.length) throw new Error(`no scenario ${only ?? ''} for ${selected.join(', ')}`);
+  const unverified = new Set();
+  let failed = false;
+  for (const { tool, name } of due) {
+    const began = performance.now();
+    const { failure, notes = [], ...run } = signal.aborted ? { failure: 'probe interrupted' }
+      : unverified.has(tool) ? { failure: 'previous cleanup unverified' }
+      : await judge(() => playOnce({ tool, scenario: scenarios[name], inHome, signal, ...seams }), join(expected, tool, name + '.json'), accept);
+    if (run.unverified) unverified.add(tool);
+    print(`${tool} ${name} ${failure ? 'fail' : 'pass'} ${Math.round(performance.now() - began)}ms${failure ? ' ' + failure : accept ? ' accepted' : ''}`);
+    if (failure) for (const note of notes) print('  ' + note);
     failed ||= Boolean(failure);
   }
   return Number(failed);
-}
-
-export async function runLive(selected, inHome, signal, print = console.log) {
-  let failed = 0;
-  for (const tool of selected) {
-    if (signal.aborted) return 1;
-    const start = performance.now();
-    const wire = {};
-    const server = scriptedProvider([], request => wire.observe?.(request));
-    try {
-      server.listen(0, '127.0.0.1');
-      await once(server, 'listening');
-      const url = 'http://127.0.0.1:' + server.address().port;
-      await inHome(tool, url, async ({ env, cwd }) => {
-        const previous = process.env;
-        process.env = env;
-        try {
-          // If the supervisor cannot census, it cannot verify a tree it spawns.
-          try { await readProcessTable(); }
-          catch (error) { throw new Error('supervisor ps: ' + error.message); }
-          const create = await adapterFactory(tool, env, url);
-          if (await runScenarios({ tool, env, cwd, create, signal, wire, print })) failed = 1;
-        } finally { process.env = previous; }
-      });
-    } catch (error) {
-      failed = 1;
-      for (const name of scenarios(tool)) print(`${tool} ${name} fail ${Math.round(performance.now() - start)}ms ${error.message}`);
-    } finally {
-      server.closeAllConnections();
-      await new Promise(resolve => server.close(resolve));
-    }
-  }
-  return failed || Number(signal.aborted);
 }

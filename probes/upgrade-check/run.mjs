@@ -3,6 +3,7 @@ import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, renameSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import { COMPANIONS } from '../../lib/companion-registry.mjs';
 import { codexAppServerContract, compareContracts, REGENERATE_COMMAND } from '../../lib/codex-app-server-contract.mjs';
 import { companionEnv, isolatedEnv } from '../free-backends/run.mjs';
@@ -28,7 +29,7 @@ async function inHome(tool, proxyUrl, exercise) {
     const bin = candidates.find(file => { try { accessSync(file, constants.X_OK); return true; } catch { return false; } });
     if (!bin) throw new Error('Executable unavailable');
     env[binaryEnv] = bin;
-    return await exercise({ tool, bin, env, cwd });
+    return await exercise({ tool, bin, env, cwd, root });
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -94,17 +95,20 @@ export async function run(selected, accept, live = probe, pins = join(import.met
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const args = process.argv.slice(2);
-  const live = args.includes('--live');
-  const available = live ? ['claude', 'codex', 'copilot', 'opencode', 'grok'] : tools;
-  const selected = [...new Set(args.filter(x => x !== (live ? '--live' : '--accept')))];
-  if (selected.some(x => !available.includes(x))) throw new Error('Expected ' + available.join('|') + (live ? ' after --live' : ' [--accept]'));
+  const { values: { live, 'live-adapter': adapter, only, accept }, positionals } = parseArgs({ allowPositionals: true, options: {
+    live: { type: 'boolean' }, 'live-adapter': { type: 'boolean' }, only: { type: 'string' }, accept: { type: 'boolean', default: false } } });
+  const available = live || adapter ? ['claude', 'codex', 'copilot', 'opencode', 'grok'] : tools;
+  const selected = [...new Set(positionals)];
+  if (selected.some(x => !available.includes(x)) || (only !== undefined && !live) || (adapter && (live || accept))) {
+    throw new Error('Usage: run.mjs [' + tools.join('|') + ' ...] [--accept], or --live [tool ...] [--only <scenario>] [--accept], or --live-adapter [tool ...]. No live pass for antigravity.');
+  }
   const stop = new AbortController();
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
     stop.abort();
     for (const pid of groups) kill(pid);
   });
   const names = selected.length ? selected : available;
-  process.exitCode = live ? await (await import('./live.mjs')).runLive(names, inHome, stop.signal)
-    : await run(names, args.includes('--accept')) || Number(stop.signal.aborted);
+  process.exitCode = live ? await (await import('./live.mjs')).runLive(names, inHome, stop.signal, { only, accept })
+    : adapter ? await (await import('./live-adapter.mjs')).runLive(names, inHome, stop.signal)
+    : await run(names, accept) || Number(stop.signal.aborted);
 }
