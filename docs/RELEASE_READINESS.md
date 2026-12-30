@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-30
 
-Release metadata is `1.4.1` in the plugin manifests and the private bridge
+Release metadata is `1.4.2` in the plugin manifests and the private bridge
 package. Readiness requires the gates below on the reviewed candidate commit;
 installed versions and a matching wire fixture do not establish live transport
 qualification. Product vocabulary and supported capabilities belong in
@@ -274,11 +274,31 @@ Record the candidate commit, binary versions and results with the release.
 Use isolated state/runtime directories for smokes, stop probe-owned processes,
 and verify fresh CI on that exact commit before publication.
 
+## 1.4.2 record (2026-12-30)
+
+- Candidate: `4dd7daa` (1.4.1) plus the sign-in fix and this version commit. CI must
+  be green on that exact commit before main moves and again on the tag.
+- The defect: a new sign-in on agy 1.6.5 removes the keychain item `antigravity`
+  and saves `antigravity-unified`. The sign-in check knew only the first name, so
+  the doctor saved "not ready" and the bridge refused each new Antigravity job with
+  `CAPABILITY_UNAVAILABLE`, while `agy` itself worked. 1.4.0 and 1.4.1 have it too.
+- Why the 1.4.1 checks missed it: the signed-in run built its adapter with
+  `ready: true`, the live upgrade pass does not cover a signed-in Antigravity, and the
+  manual gates that send a real job were not rerun. The new front-door gate runs the
+  doctor, the bridge and `companion_send`. It fails on 1.4.1 with that refusal and
+  passes on the fix.
+- After updating, run `agent-companion doctor` once. The bridge reads the saved check
+  and does not repeat it.
+- CI's steps locally: the affected files only, 108 tests. The whole suite ran on
+  GitHub for the fix and for this commit.
+- Not rerun for this release: the scripted live pass, which ran on 1.4.1's code the
+  same day, and the manual smoke gates that spend model tokens.
+
 ## 1.4.1 record (2026-12-30)
 
-- Candidate: `44ccf59` (1.4.0) plus the commits of `fix/shipped-limits` and this
-  version commit. CI must be green on that exact commit, on GitHub's Linux
-  runner, before main moves and again on the tag.
+- Published 2026-12-30 from `4dd7daa`, with CI green on the branch, on main
+  (52714211114) and on the tag (52714972506). It has the Antigravity sign-in
+  defect that 1.4.2 fixes.
 - What it carries: fixes for the three limits written down for 1.4.0. A Grok job
   waits for every wake Grok promised. After a subagent's own subagent is denied,
   an Antigravity job still waits for a subagent started later. A message the
