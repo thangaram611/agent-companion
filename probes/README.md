@@ -66,7 +66,7 @@ subset and `--only` selects one scenario. For each scenario of each CLI,
 - a stand-in for the inbox socket of a Claude session, which records every notice;
 - a bystander, a process that belongs to no job;
 - one real bridge with Claude as its host. `AGENT_COMPANION_REPO` selects the bridge of
-  another checkout.
+  another checkout. A scenario can end that bridge and start another on the same state.
 
 The scenario plays the lead: `companion_send`, the notice on the socket, then
 `companion_wait` and `companion_status`. A result must pass three checks: what the
@@ -83,6 +83,8 @@ scenario requires, the fixed rules and the expected file.
 | `interventions` | all five | The lead sends new text to a running job, whose command runs until the lead removes its marker file. A steer reaches the model in the call after the command and reads `answered`; Grok refuses it and names what it offers. A queued message gets a turn of its own after the first answer, and the usage equals the calls the model answered. On Copilot and Grok the model's first word takes 12 seconds, and the send returns before it. A message the model read before a cancel reads `unanswered`, and the one waiting behind it `not_delivered`. |
 | `subagent` | Claude, Copilot, Grok | The model starts a subagent, which runs a command and answers. The lead hears the parent alone: its answer, its refusal after the subagent's answer, and on Copilot and Grok the answer it gives once a background subagent has reported. The usage equals the calls answered or says that it is incomplete. |
 | `edits` | all five | An edit whose text is not in the file fails, then the model creates one file and changes another. The summary lists exactly the files that changed, its worktree equals what Git sees, and each failed call shows once with the CLI's reason in the job's transcript. On Codex and Copilot a patch also stops partway, and only the file it wrote is listed. |
+| `bridge-lost` | all five | The lead's session ends while two jobs run, and a new bridge starts on the same state. It returns both as `cancelled` by `bridge_loss`, and the lead's next prompt names each once, through the bridge's own hook. The thread that had a finished job goes on with its first prompt in history. The thread that lost its first job runs its follow-up with that task, or, on Copilot and Grok, where a hanging prompt hook kept the task from being saved, is refused with the advice to start a new thread. |
+| `bridge-killed` | all five | The bridge is killed, so nobody stops the CLI. While Claude and OpenCode live on, a new bridge refuses status, wait, cancel and a follow-up. Once they are gone, the next send settles the old job, tells the lead once and runs. Codex, Copilot and Grok leave by themselves, and the new bridge saves the end at its start. |
 | `background` | Grok | A command outlives its turn, and the job lasts until Grok has woken the model with the command's result. The answer is `interim-answer` and `fixture-done` with a blank line between them, and the usage includes the wake. |
 | `http-500` | OpenCode | The model answers HTTP 500 and says not to retry. The job ends as `failed` by itself, its text is the model's message, and OpenCode asked once. |
 | `automations` | OpenCode | A saved automation is overdue and no other OpenCode runs. First the doctor and then a job leave it active with run count 0, and the model gets no request for it. An unguarded server then runs it within 30 seconds, which shows that both could have. |
