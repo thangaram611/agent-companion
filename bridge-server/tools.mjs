@@ -88,7 +88,7 @@ function runningEnvelope(view, action, now, host) {
 
 function notControlled(action, job, host) {
   return refuse(action, 'job_not_controlled', { thread: job.thread, job_id: job.jobId,
-    hint: `Use the owning session, or check ${toolName(host, 'status')}({ job_id: ${JSON.stringify(job.jobId)} }) later.` });
+    hint: `Another bridge runs this job, or did until that bridge was lost. ${toolName(host, 'status')}({ job_id: ${JSON.stringify(job.jobId)} }) shows the end once it is saved. If that does not change, ${toolName(host, 'send')}({ thread: ${JSON.stringify(job.thread)}, task }) checks the job again before it starts yours.` });
 }
 
 // The open waits, cancels and sends on this bridge. onResult starts no wake for a job whose
@@ -192,7 +192,8 @@ function handleStatus({ job_id, diagnostics, lead }, active) {
     const { job: e, result: r, state } = view;
     const doing = r || e.terminal ? null : e.progress; // The record keeps the last progress of an ended job.
     return { ok: true, action: 'status', job_id: e.jobId, thread: e.thread, companion: e.companion, cwd: e.cwd,
-      status: r ? jobStatus(r) : state, native_turn_state: e.terminal?.outcome ?? e.state,
+      // Not the record's own state, which stays cleanup_pending when the cleanup watcher ended the job.
+      status: r ? jobStatus(r) : state, native_turn_state: e.terminal?.outcome ?? state,
       started_at: iso(e.startedAt), terminal_at: iso(r?.finishedAt),
       last_native_activity: e.progress?.lastActivityAt ?? null, active_command: doing?.activeCommand ?? null,
       activity: doing?.activity !== undefined ? doing.activity

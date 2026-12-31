@@ -685,7 +685,7 @@ Record writes are atomic and private, with thread-generation and writer
 fences. A native terminal outcome is persisted before cleanup; the final immutable
 result includes cleanup evidence. Startup reconciliation reads watcher results
 or verifies process absence. It never adopts old live work; until absence is
-proven, an observing bridge reports `job_not_controlled` and directs the caller to the owning session. Status does not
+proven, an observing bridge reports `job_not_controlled` and names both ways on: status, which shows the end once it is saved, and a send, which checks the job again. Status does not
 reconcile or publish a completion. The bridge log records `job.start`, `job.end` and wake decisions. Each entry carries
 `event`, `job`, `thread`, `host`, `transport` and `reason`. An open `companion_wait`,
 `companion_cancel` or `companion_send` whose answer will carry that job's result suppresses its completion wake

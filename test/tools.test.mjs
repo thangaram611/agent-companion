@@ -684,6 +684,13 @@ for (const [name, writer, act, cause] of [
   assert.equal(left.clock.timers.size, 0);
 });
 
+for (const [gone, state] of [[true, 'closed'], [false, 'unknown']]) test(`status of a job that the watcher ended, whose record still says cleanup_pending, reads ${state}`, async t => {
+  const left = leftJob(t), { lead } = left.records.readThread('child');
+  left.records.writeResult({ ...left.records.readJob('left'), outcome: gone ? 'stopped' : 'failed', cause: 'bridge_loss', stopEvidence: { gone } }, 'watcher');
+  assert.equal(left.records.readJob('left').state, 'cleanup_pending');
+  assert.equal((await left.call('status', { job_id: 'left' }, lead)).native_turn_state, state);
+});
+
 test('a send that finds the watcher’s result first announces it, and the starting bridge adds nothing', async t => {
   const left = leftJob(t);
   await recoverController(left.controller);
@@ -757,12 +764,15 @@ test('a refused native model leaves the last accepted model on a follow-up', asy
 });
 
 test('a second bridge distinguishes a recorded job from an absent job', async () => {
-  const h = fixture(), { job_id } = await h.send();
+  const h = fixture(), { thread, job_id } = await h.send();
   const controller = createBridgeController({ records: h.records, env: h.controller.env });
   for (const action of ['status', 'wait', 'cancel']) {
     const foreign = await h.call(action, { job_id }, main, { controller });
     assert.equal(foreign.code, 'job_not_controlled');
-    assert.match(foreign.hint, /owning session/);
+    // The end shows in status once it is saved. If the job's bridge is gone, only a send checks the job again.
+    for (const call of [`${toolName('claude', 'status')}({ job_id: "${job_id}"`, `${toolName('claude', 'send')}({ thread: "${thread}"`]) {
+      assert.ok(foreign.hint.includes(call), `${action}: no ${call} in ${foreign.hint}`);
+    }
     assert.equal((await h.call(action, { job_id: 'absent' }, main, { controller })).code, 'job_unknown');
   }
 });
