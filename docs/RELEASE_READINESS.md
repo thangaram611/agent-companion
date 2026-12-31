@@ -1,6 +1,6 @@
 # Release Readiness
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31
 
 Release metadata is `1.4.2` in the plugin manifests and the private bridge
 package. Readiness requires the gates below on the reviewed candidate commit;
@@ -14,9 +14,8 @@ There is no subagent role. In-flight bridge survival stays retired; cold history
 resume, verified cleanup and host-identified leads are the acceptance contract. The
 [Claude report](../probes/host-qualification/claude/REPORT-2026-11-05.md) (2.1.318)
 and [Codex report](../probes/host-qualification/codex/REPORT-2026-11-05.md) (0.166.0)
-are measured host inputs, not installed-form cleanup qualification. Codex desktop,
-operator-only TUI rows and Claude companion smoke on both
-hosts remain open release gates. Those older reports establish Claude as a host,
+are measured host inputs, not installed-form cleanup qualification. Codex desktop
+and operator-only TUI rows remain open. Those older reports establish Claude as a host,
 not Claude as a companion.
 
 ## Source-Backed Compatibility Notes
@@ -147,7 +146,133 @@ signed out on the operator host.
 
 ## Release Gates
 
-Claude companion implementation and qualification are tracked separately:
+One command releases, and only it creates the tag:
+
+```bash
+node scripts/release.mjs
+```
+
+It refuses to start when the work tree has a changed or unknown file, when the versions in the
+three manifests, `bridge-server/package.json` and its lockfile disagree, or when the tag exists
+here or on `origin`. Then it runs the required gates below, in order, on that commit. The first
+failure stops it: it names the gate and the file with its output, and there is no tag. When all
+pass, it creates the annotated tag `v<version>`. The tag's message is the record: the commit, the
+versions of macOS, Node and the six CLIs, and each gate with its result, time and counts. The
+command pushes nothing. Read a record with `git show --no-patch v<version>`.
+
+`--dry-run` runs the same gates and prints the record without a tag. It also runs with uncommitted
+changes. The live pass takes about 17 minutes and the undo proofs about 13, so leave the Mac alone.
+
+CI runs `node scripts/release.mjs --verify <tag>` on a pushed tag. It fails for a tag without a
+record and for a record of another commit, of another version, of a dry run, or with a required
+gate that did not pass. The tags up to 1.4.2 have no record. **Unproven:** no tag has been pushed
+since this check exists, so its step in `ci.yml` has not run on GitHub.
+
+### Required gates
+
+They cost nothing. They need the network and all six CLIs ready in the doctor's eyes, `agy` signed in among them.
+
+| Gate | Command | What it proves |
+| --- | --- | --- |
+| **Shell syntax** | step of `ci.yml` | Every `.sh` file parses. |
+| **JavaScript syntax** | step of `ci.yml` | Every `.mjs` file parses. |
+| **Tests** | step of `ci.yml` | All tests, found from the repository root so that the guards in `test/` are among them. With Codex installed, its live schema is compared with the pinned contract, which GitHub's runner skips. |
+| **Production dependency audit** | step of `ci.yml` | No shipped package has a known advisory of moderate level or above. |
+| **Codex package** | `node scripts/validate-codex-release.mjs` | The Codex package builds and installs into an isolated `CODEX_HOME`, with the right contents and MCP registration. It checks that the README images exist, not what they show. |
+| **Claude plugin** | `claude plugin validate .` | Claude accepts the plugin and marketplace manifests. |
+| **Pane tests** | `claude plugin test .` | The `/companion` pane and the band, which `node --test` cannot load. |
+| **Front door** | `node probes/smoke/front-door.mjs` | The doctor calls all six CLIs ready on the real profile, and one job goes through the real bridge to a signed-in Antigravity. `agy` answers it without a model. |
+| **Static pins** | `node probes/upgrade-check/run.mjs` | Each installed CLI still has the accepted wire surface. A `changed` pin fails. Antigravity is always `partial`, because a signed-out `agy` shows only its initialization. |
+| **Live pass** | `node probes/upgrade-check/run.mjs --live` | [Every scenario](../probes/README.md#live-pass) on the five scriptable CLIs, through the bridge, as a lead plays it. |
+| **Undo proofs** | `node probes/upgrade-check/run.mjs --undo` | Each scenario can fail: with a fix undone it goes red for the stated reason. |
+| **Real model job** | `front-door.mjs` with OpenCode's free model | One real model turn through the bridge. It saves one session in your OpenCode profile. |
+
+The script reads the first four from `ci.yml`, so a step added there becomes a gate here. They read
+the files that Git tracks and new ones that it does not ignore: a draft in an ignored folder of the
+checkout is not checked, and a draft test does not run.
+
+Any red row fails its gate, also one whose reason is a slow machine, such as a worktree snapshot
+that timed out. In that case run the command again when the Mac is quieter. For any other reason
+find the cause first: [a red row](../probes/README.md#a-red-row).
+
+### Optional gates
+
+They need a sign-in, model tokens, a person at a terminal or another machine. The record lists each
+as `not run`. If you did one on this commit, say so with a note:
+
+```bash
+node scripts/release.mjs --manual "Grok smoke=grok 2.0.31, five jobs" --manual "Claude smoke=2.1.358, four turns"
+```
+
+| Gate | How | What it would prove |
+| --- | --- | --- |
+| **Setup** | `bash setup.sh --host all --companion none` from a source checkout, twice | The install on each real host. Shared defaults survive a rerun, and a partial install reports its completed stages and recovers. The tests cover this with fake CLIs. |
+| **Claude install** | Marketplace install or `claude --plugin-dir`, then one job | The installed hooks identify the lead for Claude's plugin-qualified tool names. |
+| **Codex send** | Onboarding with Codex as the default, then a job with a network step, such as a small `npm install` | `AGENT_COMPANION_CODEX_NETWORK` reaches the sandbox. |
+| **OpenCode send** | Onboarding with OpenCode as the default, then one job from a host | The first job of a new OpenCode user. |
+| **Copilot send** | Onboarding with Copilot as the default, then a job, a cold follow-up that recalls a value and a steer during a command | Usage on the first send, saved history, and one answer to both messages. |
+| **Codex smokes** | `node probes/smoke/smoke.mjs`, `node probes/smoke/orphan.mjs` | Signed-in work with history, usage, digest and runtime exit; cleanup by the watcher after the bridge's stdin closes. |
+| **Claude smoke** | `node probes/smoke/claude.mjs` | Signed-in work with usage, cost and a cold follow-up. |
+| **Antigravity smoke** | `node probes/smoke/acp-antigravity.mjs <model>` | Seven signed-in jobs: usage and digest, cold history, steer, cancel, a background command, model selection and bridge loss. |
+| **Grok smoke** | `node probes/smoke/acp-grok.mjs <model> [effort]` | Five signed-in jobs: digest, cold memory, a background wake, cancel, model and effort. |
+| **OpenCode threads** | By hand | Canonical folder and worktree through a symlink, a model changed or inherited on a follow-up, and two jobs at once: each has its own processes, and one goes on when the other stops. |
+| **Host wakes** | `node probes/direct-lead/live.mjs <claude\|codex> <scenario>`, [`opencode-host/`](../probes/README.md#opencode-host), [`copilot-host/`](../probes/copilot-host/README.md) | On each of the four hosts a real lead calls the bridge and is woken with the result. |
+| **Host matrix** | By hand, in the terminals and in Codex desktop | Two parents, siblings, repeated status calls, races at start, during a turn and at a bridge replacement, every way to stop or lose a job, and sleep. Record when the stop was noticed apart from the cleanup time. Headless rows say nothing about these. |
+| **Linux** | By hand | Jobs with the real CLIs on Linux. |
+
+Use isolated state and runtime folders for these, and stop every process a probe started. After a
+Codex upgrade, record the executable and helper pair, and `contractStatus` from the status
+diagnostics of a Codex job:
+
+```bash
+node --input-type=module -e "import {inspectCodexAppServerInstallation as inspect} from './lib/codex-install.mjs'; console.log(inspect())"
+```
+
+### The order of a release
+
+1. **The version commit**, on a branch: the four version files, the lockfile's two version lines, the
+   version named at the top of this file and in [tracker item 10](MVP_TRACKER.md). Push the branch and
+   wait for CI. CI runs on Ubuntu with Node 26, where a test that passes on macOS can fail, as in 1.4.0.
+2. **The command**, on that commit. A gate that needs a fix needs a new commit, so go back to step 1.
+3. **main.** Move it to the same commit by fast-forward, push it and wait for CI. A push to main also
+   reaches installed copies: Codex refreshes a Git marketplace by itself, and its hooks then wait to
+   be trusted again.
+4. **The tag.** `git push origin v<version>`, then wait for CI on the tag. If that run is red, stop here.
+5. **The Homebrew formula.** In a checkout of `thangaram611/homebrew-tap`, set `url` and `sha256` in
+   `Formula/agent-companion.rb` and push. The hash, then the checks of the published formula:
+
+   ```bash
+   curl -fsSL https://github.com/thangaram611/agent-companion/archive/refs/tags/v<version>.tar.gz | shasum -a 256
+   brew update && brew upgrade agent-companion
+   brew test agent-companion
+   brew audit --strict --online thangaram611/tap/agent-companion
+   ```
+
+6. **The GitHub release**, with notes: the changes, the tested versions and the open limits.
+7. **The installed copy.** Update the hosts, then send both front-door jobs through it:
+
+   ```bash
+   AGENT_COMPANION_REPO=~/.local/share/agent-companion node probes/smoke/front-door.mjs
+   AGENT_COMPANION_REPO=~/.local/share/agent-companion node probes/smoke/front-door.mjs opencode 'Reply with exactly this one word and nothing else: quillofern' quillofern opencode/deepseek-v4.1-flash-free
+   ```
+
+If the commit has to change after step 2, delete the tag with `git tag --delete v<version>` and start
+again. Never create or move a release tag by hand.
+
+### What stays by hand
+
+- Everything in the order above except step 2. The command never pushes.
+- The optional gates.
+- The README images: regenerate them from `assets/readme/PROMPTS.md` and read every label.
+- The release's own section in this file, for what the tag cannot say: the defects behind the
+  release, how they were measured and the limits that stay. The gates and versions are in the tag.
+
+Require the green Node 26 baseline and every required gate on the exact commit. Claim nothing for a
+capability that no gate and no measurement covers.
+
+## Past Qualification
+
+Records of what was qualified once, on the versions they name. The command does not run them again.
 
 | Gate | Status | Evidence / next check |
 | --- | --- | --- |
@@ -164,122 +289,6 @@ Claude companion implementation and qualification are tracked separately:
 | Live Claude companion smoke from Codex CLI | Done 2026-11-09 | [Report](../probes/host-qualification/claude-companion/REPORT-2026-11-09.md): installed branch plugin on codex-cli 0.167.0; send, relayed follow-up on the same history, refusal, interrupt verified gone. Codex does not forward the shell environment to the bridge, so model env knobs are inert there. |
 | Live Claude companion smoke from Claude Code | Done 2026-11-09 | Same report: nested Claude parent → Claude child, configured default model applied, follow-up relayed, TaskStop interrupt verified gone. |
 | Older Claude Code versions | UNVERIFIED | 2.1.319 measured; the 2.1.259 flag minimum is not full compatibility proof. |
-
-CI runs on Ubuntu with Node 26. Install dependencies first, as
-`.github/workflows/ci.yml` does:
-
-```bash
-(cd bridge-server && npm ci --silent --no-audit --no-fund)
-```
-
-Automated CI gates:
-
-```bash
-bash -n setup.sh hooks/*.sh
-find . -name '*.mjs' -not -path './bridge-server/node_modules/*' -not -path './.worktrees/*' -print0 | xargs -0 -n1 node --check
-find . -name '*.test.mjs' -not -path './bridge-server/node_modules/*' -not -path './.worktrees/*' -print0 | xargs -0 node --test --experimental-test-coverage
-(cd bridge-server && npm audit --omit=dev --audit-level=moderate)
-```
-
-Discover tests from the repo root so `test/` guard suites are included.
-The contract drift test skips when Codex is absent; a green CI run without
-Codex does not qualify the installed app-server wire contract.
-
-Release-only packaging gates:
-
-```bash
-node scripts/validate-codex-release.mjs
-claude plugin validate .
-```
-
-The Codex validator builds and installs into an isolated `CODEX_HOME`, checks
-package contents and the effective MCP registration, and starts no model turn.
-It checks README asset presence, not content; regenerate images from
-`assets/readme/PROMPTS.md` and inspect every label.
-
-After the tag is public, point the Homebrew formula at it. In a checkout of
-`thangaram611/homebrew-tap`, set `url` and `sha256` in `Formula/agent-companion.rb`
-and push. The hash:
-
-```bash
-curl -fsSL https://github.com/thangaram611/agent-companion/archive/refs/tags/v<version>.tar.gz | shasum -a 256
-```
-
-Then check the published formula:
-
-```bash
-brew update && brew upgrade agent-companion
-brew test agent-companion
-brew audit --strict --online thangaram611/tap/agent-companion
-```
-
-Front-door gate, required for every release, before the version commit and again on
-the installed copy after the hosts are updated. It costs nothing. The doctor must call all
-six CLIs ready, `agy` signed in among them; if one is not, the gate names it and sends no job:
-
-```bash
-node probes/smoke/front-door.mjs
-node probes/smoke/front-door.mjs opencode 'Reply with exactly this one word and nothing else: quillofern' quillofern opencode/deepseek-v4.1-flash-free
-```
-
-For the installed copy, put `AGENT_COMPANION_REPO=~/.local/share/agent-companion` before each.
-The second line is a real model turn on OpenCode's free model. It uses your real OpenCode
-profile, and each run saves one session there.
-
-Manual smoke gates before a public tag (real delegations spend model tokens):
-
-1. Claude Code source checkout install with `bash setup.sh --host claude --companion none`.
-2. Codex CLI source checkout install with `bash setup.sh --host codex --companion none`.
-3. OpenCode default companion onboarding and one real delegated send.
-4. Copilot default companion onboarding and one real delegated send.
-5. Codex marketplace build/install: the release-only Codex validator above is
-   this gate.
-6. Claude marketplace install or `claude --plugin-dir` smoke.
-7. Codex CLI default companion onboarding and one
-   real delegated send, including a network-using step (e.g. a trivial
-   `npm install`/fetch inside the sandbox) to prove the
-   `AGENT_COMPANION_CODEX_NETWORK` override actually reaches the sandbox — not
-   just that a send completes.
-8. Codex controller smokes: `node probes/smoke/smoke.mjs` verifies native work,
-   history/turn ids, usage, digest and runtime exit; `node probes/smoke/orphan.mjs`
-   verifies EOF-triggered watcher cleanup and immutable recovery. The latter is
-   not uncatchable SIGKILL coverage. Before and after an upgrade, inspect the executable/helper pair with
-   `node --input-type=module -e "import {inspectCodexAppServerInstallation as inspect} from './lib/codex-install.mjs'; console.log(inspect())"`.
-   Record `contractStatus` from status diagnostics for a Codex job.
-9. `node probes/smoke/acp-antigravity.mjs <available-model-id>` starts seven
-   jobs on a signed-in CLI. Check completion with usage and digest, cold history
-   reuse in a new process, default steer, cancel, a background command's file
-   and final reply, model selection and bridge-loss cleanup. The probe logs
-   whether the model waited in the prompt or the bridge kept the turn open.
-   For Copilot, qualify first-send usage on the installed CLI, verify cold
-   follow-up by recalling a value from the first job, and steer a job during a
-   command: one answer to both messages.
-10. OpenCode 2.x: verify new pid plus same native history on follow-up, canonical
-    cwd/worktree and symlink cases, model changes and inherited/resolved model,
-    transcript boundaries, cancellation and no surviving descendants. Two
-    same-provider children must have independent processes and remain isolated
-    when one stops. Verify that an in-flight steer reaches the running session.
-11. Across Claude Code, Codex CLI and Codex desktop, qualify two parents, siblings,
-    repeated status observers, startup/active-turn/bridge-replacement races,
-    every stop/loss trigger, and suspend/wake. Record instruction/result accounting,
-    stop detection separately from cleanup time, and process absence.
-    Operator-only TUI actions and desktop cannot be inferred from headless CLI rows.
-12. Verify that installed hooks identify the lead for Claude’s plugin-qualified bridge tools.
-
-For source installs, also verify that prerequisite failures precede installation,
-shared defaults survive reruns, and a partial install reports
-completed stages and recovers on rerun. `scripts/setup-codex-install.test.mjs`
-and `scripts/onboard.test.mjs` cover these with fake CLIs. Setup itself spends
-no quota; its readiness report does not qualify a live companion response.
-
-Require the green Node 26 baseline, the full root-discovered regression suite
-on supported local runtimes (Node 26 or newer), required compatibility/CI checks,
-qualified cold providers and installed-form smoke. No release/completion claim
-while a required capability remains unqualified.
-
-Record the candidate commit, binary versions and results with the release.
-Use isolated state/runtime directories for smokes, stop probe-owned processes,
-and verify fresh CI on that exact commit before publication.
 
 ## 1.4.2 record (2026-12-30)
 

@@ -410,13 +410,14 @@ Run the CI checks from the repository root. [CI workflow](.github/workflows/ci.y
 
 ```bash
 (cd bridge-server && npm ci --silent --no-audit --no-fund)
-bash -n setup.sh hooks/*.sh
-find . -name '*.mjs' -not -path './bridge-server/node_modules/*' -not -path './.worktrees/*' -print0 | xargs -0 -n1 node --check
-find . -name '*.test.mjs' -not -path './bridge-server/node_modules/*' -not -path './.worktrees/*' -print0 | xargs -0 node --test
+git ls-files -co --exclude-standard -z -- '*.sh' | xargs -0 -n1 bash -n
+git ls-files -co --exclude-standard -z -- '*.mjs' | xargs -0 -n1 node --check
+git ls-files -co --exclude-standard -z -- '*.test.mjs' | xargs -0 node --test
 (cd bridge-server && npm audit --omit=dev --audit-level=moderate)
 ```
 
-Keep extra Git worktrees in `.worktrees/`. Git ignores that folder and the checks above skip it.
+Keep extra Git worktrees in `.worktrees/`. Git ignores that folder, and the checks above read only files that
+Git does not ignore.
 
 Validate the Claude plugin with `claude plugin validate .` and its pane with
 `claude plugin test .`. To build and install the generated Codex package in your selected Codex home, run the first
@@ -432,9 +433,10 @@ node scripts/validate-codex-release.mjs
 Live probes can spend quota. Recheck lead identity, delivery and wakes after host
 upgrades. [Probe index](probes/README.md) · [Direct-lead probes](probes/direct-lead/README.md)
 
-Choose the semantic version for the change. Complete the release gates, make a version
-commit and tag it. Wait for CI on the tag, then publish notes with the changes, tested
-versions and open limits. [Release readiness](docs/RELEASE_READINESS.md)
+Choose the semantic version for the change and make a version commit. On that commit run
+`node scripts/release.mjs`. It runs every required release gate and only then creates the tag, with
+the record of the gates as its message. Push the tag, wait for CI on it, then publish notes with the
+changes, tested versions and open limits. [The order of a release](docs/RELEASE_READINESS.md#the-order-of-a-release)
 
 Use the image specifications when regenerating README bitmaps. Review the labels
 visually. CI checks that the files exist. [Image prompts](assets/readme/PROMPTS.md)

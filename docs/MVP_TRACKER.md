@@ -280,6 +280,7 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
 
 1. Release validation belongs in [RELEASE_READINESS.md](RELEASE_READINESS.md):
    readiness must be established on the candidate commit and installed versions.
+   Since 2026-12-31 `scripts/release.mjs` does this and alone creates the tag.
 
 2. **Historical, superseded 2026-11-05:** strength-routed profiles selected a
    configured route. Phase 1 replaces them with companion/model preferences and
@@ -514,5 +515,5 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
 
 ## Validation Commands
 
-Use [Release Gates](RELEASE_READINESS.md#release-gates), including the
-root-discovered test command. The gates are maintained there once.
+`node scripts/release.mjs` runs the [release gates](RELEASE_READINESS.md#release-gates) and creates the
+tag. The gates are listed in that script, which reads CI's own steps from `ci.yml`.

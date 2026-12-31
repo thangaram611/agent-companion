@@ -41,6 +41,10 @@ see `probes/README.md`) and read the `test/fixtures/acp/copilot/` diff.
 For Grok use `node probes/acp-record/record.mjs grok` and review
 `test/fixtures/acp/grok/`. It uses a scripted loopback provider.
 
+Release with `node scripts/release.mjs` on the version commit. It runs every required gate, among them
+the steps of `ci.yml`, and is the only thing that creates a release tag: never tag by hand. It pushes nothing.
+See [the order of a release](docs/RELEASE_READINESS.md#the-order-of-a-release).
+
 `probes/` are hand-run harnesses that can spend host or companion tokens and
 write live runtime state. They are outside `node --test`; see `probes/README.md`.
 
