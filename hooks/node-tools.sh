@@ -72,21 +72,19 @@ resolve_node() {
   return 1
 }
 
+# Takes the node that resolve_node gave: its folder holds its npm.
 resolve_npm() {
-  local node_bin="" node_dir="" candidate=""
+  local node_dir="" candidate=""
 
   if [ -n "${AGENT_COMPANION_NPM:-}" ] && [ -x "$AGENT_COMPANION_NPM" ]; then
     printf '%s\n' "$AGENT_COMPANION_NPM"
     return 0
   fi
 
-  node_bin="$(resolve_node 2>/dev/null || true)"
-  if [ -n "$node_bin" ]; then
-    node_dir="$(dirname "$node_bin")"
-    for candidate in "$node_dir/npm" "$node_dir/npm-cli.js"; do
-      [ -x "$candidate" ] && printf '%s\n' "$candidate" && return 0
-    done
-  fi
+  node_dir="$(dirname "$1")"
+  for candidate in "$node_dir/npm" "$node_dir/npm-cli.js"; do
+    [ -x "$candidate" ] && printf '%s\n' "$candidate" && return 0
+  done
 
   candidate="$(type -P npm 2>/dev/null)"
   [ -n "$candidate" ] && [ -x "$candidate" ] && printf '%s\n' "$candidate" && return 0

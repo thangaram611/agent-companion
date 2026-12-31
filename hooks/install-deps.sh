@@ -23,13 +23,14 @@ if [ -r "$TOOLS" ]; then
   # shellcheck source=/dev/null
   . "$TOOLS"
 fi
-NODE_BIN="$(resolve_node 2>/dev/null || true)"
+# The MCP launcher has just checked Node, which takes a full Node start, and passes it on.
+NODE_BIN="${1:-$(resolve_node 2>/dev/null || true)}"
 if [ -z "$NODE_BIN" ]; then
   node_requirement_error
   exit 1
 fi
 export PATH="$(dirname "$NODE_BIN"):${PATH:-}"
-NPM_BIN="$(resolve_npm 2>/dev/null || true)"
+NPM_BIN="$(resolve_npm "$NODE_BIN" 2>/dev/null || true)"
 if [ -z "$NPM_BIN" ]; then
   echo "agent-companion: npm not found; cannot install bridge dependencies" >&2
   exit 1
@@ -50,6 +51,80 @@ SYMLINK="$HOST_DEPS_LINK"
 LOG="$PERSIST_DIR/install.log"
 
 [ -f "$BUNDLED_PKG" ] || exit 0
+
+hash_files() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    cat "$@" 2>/dev/null | sha256sum | cut -d' ' -f1
+  else
+    cat "$@" 2>/dev/null | shasum -a 256 | cut -d' ' -f1
+  fi
+}
+
+# Hash covers both package.json and package-lock.json so transitive-only
+# lockfile changes (npm audit fix, peer bumps) trigger reinstall.
+if [ -f "$BUNDLED_LOCK" ]; then
+  EXPECT_HASH=$(hash_files "$BUNDLED_PKG" "$BUNDLED_LOCK")
+else
+  EXPECT_HASH=$(hash_files "$BUNDLED_PKG")
+fi
+
+# Does ROOT's bridge-server/node_modules actually reach the managed install?
+#
+# `-ef` is a bash test builtin that compares device+inode AFTER following
+# symlinks. The old check was `[ -L "$SYMLINK" ]`, which only asked "is
+# something symlink-shaped here". A dangling link, a link aimed at an unrelated
+# node_modules, a link to an empty directory, a broken chain, a self-referential
+# loop, and a link to a regular file all passed it while ESM's bare-import
+# resolution was dead — and because the fast path then exited 0, every later
+# session skipped over the wreckage too. Silent, permanent breakage with no
+# repair path. `-ef` is false for every one of those and true for the three
+# shapes that genuinely work (direct link, link chain, relative link). It is
+# also right across macOS's /tmp -> /private/tmp aliasing, where comparing
+# `readlink` output as a string is wrong in the other direction, and it needs no
+# `readlink -f` / `realpath` (absent on older BSD userland).
+link_ok() {
+  [ -d "$PERSIST_DIR/node_modules" ] && [ "$SYMLINK" -ef "$PERSIST_DIR/node_modules" ]
+}
+
+# Is the managed install REAL? The same file the launcher refuses to start the
+# bridge without (hooks/launch-agent-bridge.sh, SDK_PACKAGE): the one dependency
+# server.mjs cannot import its way around. `-d node_modules` used to stand in
+# for this, and measured 2026-09-10 it was a directory with 0 entries beside a
+# manifest hash that matched — a killed or hollow install that had been written
+# down as current — so every SessionStart took the silent fast path below,
+# re-pointed the plugin root's link at the empty tree and exited 0. Three hand
+# repairs in one day, each undone by the next session start.
+SDK_PACKAGE="$PERSIST_DIR/node_modules/@modelcontextprotocol/sdk/package.json"
+installed_ok() {
+  [ -r "$SDK_PACKAGE" ]
+}
+
+# Two independent questions, asked separately.
+#   "are the managed deps installed and manifest-current?"  → repaired by npm
+#   "does the plugin root's node_modules reach them?"       → repaired by one ln
+# Conjoining them meant a purely cosmetic link fault cost a full reinstall, and
+# the commonest cause of one is entirely routine: a plugin upgrade moves ROOT,
+# or the host relocates plugin data, while PERSIST_DIR's install stays perfectly
+# valid.
+#
+# The hash comes after the SDK's file: an install that ends between the two reads
+# has recorded its hash only once the whole tree was there.
+deps_current() {
+  local stored=""
+  installed_ok || return 1
+  { read -r stored < "$MANIFEST_HASH"; } 2>/dev/null
+  [ "$stored" = "$EXPECT_HASH" ]
+}
+
+# Fast path: deps current, and on Claude the link genuinely resolves to them.
+# Codex imports directly from plugin data. No npm or bundle writes.
+nothing_to_do() {
+  deps_current && { [ -z "$SYMLINK" ] || link_ok; }
+}
+
+# Asked first without the lock: the SessionStart hook and the MCP launcher start
+# together, and the one that found the lock taken slept a second for nothing.
+nothing_to_do && exit 0
 
 mkdir -p "$PERSIST_DIR"
 
@@ -156,73 +231,10 @@ if [ ! -d "$LOCK_DIR" ] || [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" != "$$" ]; the
   exit 0
 fi
 
-hash_files() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    cat "$@" 2>/dev/null | sha256sum | cut -d' ' -f1
-  else
-    cat "$@" 2>/dev/null | shasum -a 256 | cut -d' ' -f1
-  fi
-}
-
-# Hash covers both package.json and package-lock.json so transitive-only
-# lockfile changes (npm audit fix, peer bumps) trigger reinstall.
-if [ -f "$BUNDLED_LOCK" ]; then
-  EXPECT_HASH=$(hash_files "$BUNDLED_PKG" "$BUNDLED_LOCK")
-else
-  EXPECT_HASH=$(hash_files "$BUNDLED_PKG")
-fi
-
-STORED_HASH=""
-[ -f "$MANIFEST_HASH" ] && STORED_HASH=$(tr -d '[:space:]' < "$MANIFEST_HASH")
-
-# Does ROOT's bridge-server/node_modules actually reach the managed install?
-#
-# `-ef` is a bash test builtin that compares device+inode AFTER following
-# symlinks. The old check was `[ -L "$SYMLINK" ]`, which only asked "is
-# something symlink-shaped here". A dangling link, a link aimed at an unrelated
-# node_modules, a link to an empty directory, a broken chain, a self-referential
-# loop, and a link to a regular file all passed it while ESM's bare-import
-# resolution was dead — and because the fast path then exited 0, every later
-# session skipped over the wreckage too. Silent, permanent breakage with no
-# repair path. `-ef` is false for every one of those and true for the three
-# shapes that genuinely work (direct link, link chain, relative link). It is
-# also right across macOS's /tmp -> /private/tmp aliasing, where comparing
-# `readlink` output as a string is wrong in the other direction, and it needs no
-# `readlink -f` / `realpath` (absent on older BSD userland).
-link_ok() {
-  [ -d "$PERSIST_DIR/node_modules" ] && [ "$SYMLINK" -ef "$PERSIST_DIR/node_modules" ]
-}
-
-# Is the managed install REAL? The same file the launcher refuses to start the
-# bridge without (hooks/launch-agent-bridge.sh, SDK_PACKAGE): the one dependency
-# server.mjs cannot import its way around. `-d node_modules` used to stand in
-# for this, and measured 2026-09-10 it was a directory with 0 entries beside a
-# manifest hash that matched — a killed or hollow install that had been written
-# down as current — so every SessionStart took the silent fast path below,
-# re-pointed the plugin root's link at the empty tree and exited 0. Three hand
-# repairs in one day, each undone by the next session start.
-SDK_PACKAGE="$PERSIST_DIR/node_modules/@modelcontextprotocol/sdk/package.json"
-installed_ok() {
-  [ -r "$SDK_PACKAGE" ]
-}
-
-# Two independent questions, asked separately.
-#   "are the managed deps installed and manifest-current?"  → repaired by npm
-#   "does the plugin root's node_modules reach them?"       → repaired by one ln
-# Conjoining them meant a purely cosmetic link fault cost a full reinstall, and
-# the commonest cause of one is entirely routine: a plugin upgrade moves ROOT,
-# or the host relocates plugin data, while PERSIST_DIR's install stays perfectly
-# valid.
+# Asked again: the holder we waited for may have done all of it.
+nothing_to_do && exit 0
 DEPS_OK=0
-if installed_ok && [ "$EXPECT_HASH" = "$STORED_HASH" ]; then
-  DEPS_OK=1
-fi
-
-# Fast path: deps current, and on Claude the link genuinely resolves to them.
-# Codex imports directly from plugin data. No npm or bundle writes.
-if [ "$DEPS_OK" = 1 ] && { [ -z "$SYMLINK" ] || link_ok; }; then
-  exit 0
-fi
+deps_current && DEPS_OK=1
 
 if [ "$DEPS_OK" = 0 ]; then
   # Copy the manifest into DATA so `npm ci` / `npm install` can run there. The
@@ -244,6 +256,11 @@ if [ "$DEPS_OK" = 0 ]; then
   fi
 
   cd "$PERSIST_DIR" || { echo "agent-companion: cd $PERSIST_DIR failed" >&2; exit 1; }
+
+  # npm writes the SDK's file before the rest of the tree, and callers ask without
+  # the lock. A recorded hash therefore says that no install has begun since the
+  # last good one.
+  rm -f "$MANIFEST_HASH"
 
   # Run npm in the background and hand the lock to IT, not to this shell. The
   # process that owns node_modules is npm, and it outlives us: this hook has a
@@ -268,7 +285,6 @@ if [ "$DEPS_OK" = 0 ]; then
   fi
 
   if [ "$NPM_STATUS" -ne 0 ]; then
-    rm -f "$MANIFEST_HASH"
     echo "agent-companion: npm ${INSTALL_ARGS[*]} failed (see $LOG)" >&2
     exit 1
   fi

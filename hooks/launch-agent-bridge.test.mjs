@@ -111,6 +111,27 @@ test('Claude session startup waits for dependencies and launches with the shared
   }
 });
 
+// Each version check is a full Node start, about 85 ms (2026-12-31). The launcher made three.
+for (const [name, installed] of [['current', true], ['still to install', false]]) test(`checks Node once when the dependencies are ${name}`, () => {
+  const fixture = makeFixture();
+  try {
+    for (const file of ['node-tools.sh', 'install-deps.sh']) copyFileSync(path.join(HERE, file), path.join(fixture.root, 'hooks', file));
+    writeFileSync(path.join(fixture.root, 'bridge-server/package.json'), '{}');
+    const starts = path.join(fixture.dir, 'node-starts'), npm = path.join(fixture.dir, 'npm');
+    const sdk = 'node_modules/@modelcontextprotocol/sdk';
+    writeFileSync(fixture.fakeNode, `#!/bin/bash\nif [ "$1" = -e ]; then echo check >> '${starts}'; echo "$0"; else echo bridge >> '${starts}'; fi\n`);
+    writeFileSync(npm, `#!/bin/bash\nmkdir -p ${sdk} && echo '{}' > ${sdk}/package.json\n`, { mode: 0o755 });
+    const env = { HOME: fixture.dir, PATH: `${fixture.dir}:/usr/bin:/bin:/usr/sbin:/sbin`, AGENT_COMPANION_HOST: 'claude', CLAUDE_PLUGIN_DATA: path.join(fixture.dir, 'data') };
+    const launch = () => spawnSync('/bin/bash', [fixture.launcher], { env, encoding: 'utf8' });
+    if (installed) { launch(); rmSync(starts); }
+    const result = launch();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(starts, 'utf8'), 'check\nbridge\n');
+  } finally {
+    rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
 test('loads static and dynamic SDK imports from plugin data with ESM conditions and source-relative imports intact', () => {
   const fixture = makeFixture();
   try {

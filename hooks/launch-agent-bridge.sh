@@ -22,6 +22,19 @@ if [ -n "$HOST_BRIDGE_IMPORT" ]; then
 fi
 SDK_PACKAGE="${HOST_DEPS_LINK:-$HOST_PLUGIN_DATA/bridge-server/node_modules}/@modelcontextprotocol/sdk/package.json"
 
+TOOLS="$PLUGIN_PACKAGE_ROOT/hooks/node-tools.sh"
+[ -r "$TOOLS" ] || {
+  echo "agent-companion: missing Node resolver: $TOOLS" >&2
+  exit 1
+}
+# shellcheck source=/dev/null
+. "$TOOLS"
+NODE_BIN="$(resolve_node 2>/dev/null || true)"
+[ -n "$NODE_BIN" ] || {
+  node_requirement_error
+  exit 1
+}
+
 # stdout belongs exclusively to MCP framing. Dependency notices and failures
 # must go to stderr or they corrupt the protocol before initialize.
 # A SessionStart hook may already hold the dependency-install lock. That hook's
@@ -40,7 +53,7 @@ for _attempt in 1 2; do
   fi
   CLAUDE_PLUGIN_ROOT="$PLUGIN_PACKAGE_ROOT" \
     AGENT_COMPANION_REQUIRE_DEPS=1 \
-    /bin/bash "$PLUGIN_PACKAGE_ROOT/hooks/install-deps.sh" >&2
+    /bin/bash "$PLUGIN_PACKAGE_ROOT/hooks/install-deps.sh" "$NODE_BIN" >&2
   INSTALL_STATUS=$?
   if [ "$INSTALL_STATUS" -eq 75 ]; then
     continue
@@ -58,18 +71,5 @@ if [ "$DEPS_READY" -ne 1 ]; then
   echo "agent-companion: bridge dependencies are not ready after two bounded install attempts" >&2
   exit 1
 fi
-
-TOOLS="$PLUGIN_PACKAGE_ROOT/hooks/node-tools.sh"
-[ -r "$TOOLS" ] || {
-  echo "agent-companion: missing Node resolver: $TOOLS" >&2
-  exit 1
-}
-# shellcheck source=/dev/null
-. "$TOOLS"
-NODE_BIN="$(resolve_node 2>/dev/null || true)"
-[ -n "$NODE_BIN" ] || {
-  node_requirement_error
-  exit 1
-}
 
 exec "$NODE_BIN" "${NODE_ARGS[@]}" "$PLUGIN_PACKAGE_ROOT/bridge-server/server.mjs"

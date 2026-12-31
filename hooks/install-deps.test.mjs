@@ -17,7 +17,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, chmodSync, lstatSync, readdirSync, symlinkSync, realpathSync, statSync } from 'node:fs';
+import { cpSync, mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, chmodSync, lstatSync, readdirSync, symlinkSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -281,6 +281,90 @@ test('a lock whose holder died is reclaimed', async () => {
     assert.match(r.stdout, /deps ready/, 'a stale lock must not block the install');
     assert.equal(existsSync(ctx.lock), false, 'the lock must be released on success');
   } finally {
+    rmSync(ctx.dir, { recursive: true, force: true });
+  }
+});
+
+// --- who waits ----------------------------------------------------------------
+//
+// Claude Code runs the SessionStart hook and the MCP launcher at the same moment.
+// Both asked their question under the lock, so one of the two slept 1 s in 24
+// starts of 24 (measured 2026-12-31 on 2.1.358), with nothing to install.
+
+// Stand-ins on PATH: `sleep` leaves a line for each wait, and no real second passes.
+function countWaits(ctx) {
+  const bin = join(ctx.dir, 'bin'), waits = join(ctx.dir, 'waits');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'sleep'), `#!/bin/bash\necho "$1" >> '${waits}'\nexec /bin/sleep 0.05\n`, { mode: 0o755 });
+  return { env: { PATH: `${bin}:${process.env.PATH}` }, waits: () => existsSync(waits) ? readFileSync(waits, 'utf8').trim().split('\n').length : 0 };
+}
+
+test('a caller that finds the dependencies current waits for nobody and leaves the lock alone', () => {
+  const ctx = makeRoot({ npmBody: '#!/bin/bash\nexit 1\n' });
+  try {
+    symlinkSync(seedInstalled(ctx), slotOf(ctx));
+    mkdirSync(ctx.lock);
+    writeFileSync(join(ctx.lock, 'pid'), String(process.pid));
+    const { env, waits } = countWaits(ctx);
+    const r = runSync(ctx, { ...env, AGENT_COMPANION_REQUIRE_DEPS: '1', AGENT_COMPANION_LOCK_WAIT_SEC: '3' });
+    assert.deepEqual([r.code, r.stdout, waits()], [0, '', 0]);
+    assert.equal(readFileSync(join(ctx.lock, 'pid'), 'utf8'), String(process.pid));
+  } finally {
+    rmSync(ctx.dir, { recursive: true, force: true });
+  }
+});
+
+test('two callers that both find the dependencies missing install once, one after the other', async () => {
+  const ctx = makeRoot({ npmBody: '#!/bin/bash\necho start >> "$NPM_RUNS"\n/bin/sleep 1\nmkdir -p node_modules/@modelcontextprotocol/sdk && : > node_modules/@modelcontextprotocol/sdk/package.json\necho end >> "$NPM_RUNS"\n' });
+  const runs = join(ctx.dir, 'runs');
+  try {
+    const codes = await Promise.all([0, 1].map(() => new Promise(done =>
+      spawn('bash', [SCRIPT], { env: envFor(ctx, { NPM_RUNS: runs, AGENT_COMPANION_REQUIRE_DEPS: '1' }), stdio: 'ignore' }).on('close', done))));
+    assert.deepEqual(codes, [0, 0]);
+    assert.equal(readFileSync(runs, 'utf8'), 'start\nend\n');
+    assert.ok(slotReachesManaged(ctx));
+    assert.equal(existsSync(ctx.lock), false);
+  } finally {
+    rmSync(ctx.dir, { recursive: true, force: true });
+  }
+});
+
+// While npm writes, the SDK's file can be there and the rest of the tree not. The stamp of the last
+// good install must be gone by then, or a caller of that manifest would start on the half-written tree.
+for (const [name, prepare] of [
+  ['the stamp matched an empty tree', ctx => { rmSync(join(ctx.persist, 'node_modules'), { recursive: true }); return ctx; }],
+  ['a newer plugin version installs into the same data folder', ctx => {
+    const root = join(ctx.dir, 'newer');
+    cpSync(ctx.root, root, { recursive: true, verbatimSymlinks: true });
+    writeFileSync(join(root, 'bridge-server/package.json'), JSON.stringify({ name: 'fake', version: '1.0.1' }));
+    return { ...ctx, root };
+  }],
+]) test(`a caller never takes a half-written install for a current one: ${name}`, async () => {
+  const ctx = makeRoot({ npmBody: `#!/bin/bash
+echo ran >> "$NPM_RUNS"
+rm -rf node_modules
+mkdir -p node_modules/@modelcontextprotocol/sdk && : > node_modules/@modelcontextprotocol/sdk/package.json
+until [ -e "$NPM_MAY_END" ]; do /bin/sleep 0.05; done
+mkdir node_modules/zod
+` });
+  const runs = join(ctx.dir, 'runs'), mayEnd = join(ctx.dir, 'may-end');
+  symlinkSync(seedInstalled(ctx), slotOf(ctx));
+  const installer = prepare(ctx);
+  const first = spawn('bash', [SCRIPT], { env: envFor(installer, { NPM_RUNS: runs, NPM_MAY_END: mayEnd }), stdio: 'ignore' });
+  const ended = new Promise(done => first.on('close', done));
+  try {
+    assert.ok(await waitFor(() => existsSync(runs) && existsSync(join(ctx.persist, SDK_MARKER))), 'npm should be writing');
+    const { env, waits } = countWaits(ctx);
+    const second = runSync(ctx, { ...env, NPM_RUNS: runs, AGENT_COMPANION_REQUIRE_DEPS: '1', AGENT_COMPANION_LOCK_WAIT_SEC: '2' });
+    assert.deepEqual([second.code, waits()], [75, 2], 'it waits for the installer and then tells the launcher to try again');
+    assert.equal(readFileSync(runs, 'utf8'), 'ran\n', 'and it starts no npm of its own');
+    writeFileSync(mayEnd, '');
+    assert.equal(await ended, 0);
+    assert.equal(runSync(installer, { NPM_RUNS: runs }).code, 0);
+    assert.equal(readFileSync(runs, 'utf8'), 'ran\n', 'the finished install is current again');
+  } finally {
+    writeFileSync(mayEnd, '');
+    await ended;
     rmSync(ctx.dir, { recursive: true, force: true });
   }
 });
