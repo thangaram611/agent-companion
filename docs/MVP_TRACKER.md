@@ -461,7 +461,7 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
   - OpenCode also publishes a Node build, `@opencode/cli-node`. Node ignores the
     variable, so the guard cannot work there. Not measured. A `bun` command of such a
     job inherits the variable, and the guard does nothing in a program whose arguments are
-    not exactly the server's five (2026-12-24).
+    not exactly those of a server we start (2026-12-24).
   - Ask OpenCode for a `serve` switch that leaves automations to other servers, then
     drop the guard.
 - Phase 5: include a workspace-diff summary on failure, with explicit observation

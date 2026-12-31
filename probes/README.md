@@ -29,45 +29,6 @@ all writes. Acceptance reports the comparison against the previous pins, so
 rerun without `--accept` to verify exit 0. Codex keeps its existing pin and
 prints the generator command. For Copilot and Grok follow the ACP re-record procedure below.
 
-When the static surface changes, run a live pass for the changed CLI. Before a
-release, run all five. From the repository root:
-
-```sh
-node probes/upgrade-check/run.mjs --live
-node probes/upgrade-check/run.mjs --live codex
-```
-
-The default order is Claude, Codex, Copilot, OpenCode and Grok. Positional names select
-a subset. Each row gives the tool, scenario, pass/fail and elapsed milliseconds,
-including cleanup. A scenario has 30 seconds. Any failure exits nonzero.
-
-| Scenario | Required evidence |
-|---|---|
-| `command` | The real adapter drives the installed CLI. The loopback provider issues an advertised shell tool call for `echo fixture-ok`, receives its output on the matching tool result, and streams `fixture-done`. The adapter must complete with that answer and report token usage. The saved transcript must be recognized and contain a command with exit code 0 and `fixture-ok` in its output. |
-| `cold-follow-up` | After the first process is closed, a fresh adapter and process open the saved history ID. The first tool request must include the prior user prompt and assistant answer before the new prompt. The second command and answer must also complete. |
-| `interrupt` | Grok starts the recorder’s cancellable shell command and waits for it to appear in progress. Other providers hold a model stream open. The adapter must interrupt the active turn and return an interrupted or cancelled outcome. The real process supervisor must verify the owned tree is gone after each scenario. |
-| `background` (Grok) | The provider receives the result of its background `Shell` call. After the first prompt ends, command exit wakes the parent. The bridge returns `interim-answer` and `fixture-done` separated by a blank line, reports more tokens than the first prompt spent and verifies tree cleanup. |
-| `http-500` (OpenCode) | The provider returns HTTP 500. The adapter must observe failure or OpenCode scheduling a retry, at which point the probe interrupts it. Failed OpenCode scenarios list the event types observed on the adapter's `/api/event` stream. |
-| `automations` (OpenCode) | An overdue automation is saved in the probe's database with no other OpenCode running. First `scripts/doctor.mjs` and then a job must leave it active with run count 0 and cause no model request of its own. An unguarded server then runs it, which shows that both could have. |
-
-The provider speaks Anthropic Messages to Claude, OpenAI Responses to Codex,
-and OpenAI Chat Completions to Grok's loopback model, Copilot's offline BYOK and OpenCode's isolated
-OpenAI-compatible provider. All five use throwaway homes. OpenCode starts its
-own server on an ephemeral port. None of these scripted wires needs Ollama,
-a model download or sign-in. Antigravity has no custom provider and remains
-outside the scripted pass.
-
-Run the **Codex live pass outside a sandboxed agent**. On macOS the CLI applies
-its own Seatbelt profile when it executes the shell command. Nesting it inside
-an agent sandbox can fail at `sandbox_apply` even when the CLI returns a final
-answer and exits zero. All five passes also require permission to run `ps` for
-the supervisor's process census.
-
-These checks exercise the installed CLI and adapter. Model behaviour,
-provider-side validation and hosted authentication still require their own
-backend or signed-in qualification. The Ollama harnesses below remain available
-for model-backed checks.
-
 For Grok, run these in order from an unsandboxed shell. A missing pin or
 surface drift exits 1. Acceptance writes `probes/upgrade-check/pins/grok.json`
 and still reports the original comparison. For the first pin, inspect that file
@@ -79,6 +40,154 @@ node probes/upgrade-check/run.mjs grok --accept
 node probes/upgrade-check/run.mjs grok
 node probes/upgrade-check/run.mjs --live grok
 ```
+
+### Live pass
+
+The live pass sends jobs to the installed CLIs through one real bridge, the way a
+lead does. A scripted model answers, so it costs nothing. When the static surface
+changes, run it for the changed CLI. Run it after every OpenCode upgrade: the guard that
+keeps a job out of the owner's automations fails silently. Before a release, run all
+five. From the repository root:
+
+```sh
+node probes/upgrade-check/run.mjs --live
+node probes/upgrade-check/run.mjs --live codex
+node probes/upgrade-check/run.mjs --live codex --only interrupt
+```
+
+The default order is Claude, Codex, Copilot, OpenCode and Grok. Tool names select a
+subset and `--only` selects one scenario. For each scenario of each CLI,
+`upgrade-check/live.mjs` starts:
+
+- the scripted model, on a loopback port;
+- a throwaway root with a home, the CLI's settings that name that model, the bridge's
+  state and a work folder, which is a Git repository with one commit;
+- a stand-in for the inbox socket of a Claude session, which records every notice;
+- a bystander, a process that belongs to no job;
+- one real bridge with Claude as its host. `AGENT_COMPANION_REPO` selects the bridge of
+  another checkout.
+
+The scenario plays the lead: `companion_send`, the notice on the socket, then
+`companion_wait` and `companion_status`. A result must pass three checks: what the
+scenario requires, the fixed rules and the expected file.
+
+#### Scenarios
+
+| Scenario | CLIs | Required through the bridge |
+|---|---|---|
+| `command` | all five | The job completes with `fixture-done`. The model asked for `echo fixture-ok` in the CLI's own shell tool and got `fixture-ok` back. Copilot and OpenCode are sent a model by name. |
+| `cold-follow-up` | all five | A second job on the same thread, in a new process. The first request of its turn holds the first prompt and its answer before the new prompt. Its command runs too, and its summary lists that command alone. |
+| `interrupt` | all five | The lead cancels a busy job. On Grok, `companion_status` shows `sleep 15` as the active command first; for the others the model holds its answer. The cancel returns the job as `cancelled`, and its status then shows no active command. |
+| `background` | Grok | A command outlives its turn, and the job lasts until Grok has woken the model with the command's result. The answer is `interim-answer` and `fixture-done` with a blank line between them, and the usage includes the wake. |
+| `http-500` | OpenCode | The model answers HTTP 500 and says not to retry. The job ends as `failed` by itself, its text is the model's message, and OpenCode asked once. |
+| `automations` | OpenCode | A saved automation is overdue and no other OpenCode runs. First the doctor and then a job leave it active with run count 0, and the model gets no request for it. An unguarded server then runs it within 30 seconds, which shows that both could have. |
+
+#### Fixed rules
+
+Every job of every scenario must pass these. `--accept` cannot relax them.
+
+| Rule | Protects against |
+|---|---|
+| The result and `companion_status` have the status the scenario names, and a completed job's answer is exactly the scripted text. | A turn that ended another way, and a CLI's own messages in the answer. |
+| The job's processes are gone, by the bridge's evidence and by a `ps` from outside, and the bridge has no child left. | A CLI or a command that goes on after its job. |
+| The bystander is alive. | A signal to a process that was never the job's. |
+| The lead is told once, or not at all when a call already returned the end. Nothing else reaches its socket. | A result the lead never hears of, and a second notice, which costs a turn. |
+| A completed job has usage above zero and a saved transcript that is recognized, with nothing unrecognized in it. | A CLI that changed its counters or its saved format. |
+
+After a scenario the bridge stops, and each job's end must be verified. If one is not,
+that CLI's other scenarios are not played and fail with `previous cleanup unverified`.
+
+#### Expected files
+
+The acknowledgement, notice, result and status of each job must equal
+`upgrade-check/expected/<tool>/<scenario>.json`. This finds what no rule names, such
+as an edit nobody made. Only what differs between two runs of the same code is masked:
+
+- thread, job and native session ids, which get a number each, so equal ids stay equal;
+- the times, the length of the cleanup and the number of stop signals, which is none
+  when the CLI exits by itself first;
+- the throwaway root, the model's address and the date in the name of a Codex session file;
+- the version in the transcript: the CLI's, or OpenCode's last migration.
+
+Token counts are compared, because the scripted model always reports the same. A CLI
+upgrade that changes only its version stays green, as with the pins. One that changes a
+default model or effort, a price, a counter, how a command is recorded or where the
+history is saved is a difference, even if every job still works. The files were
+recorded on macOS with zsh, and some name that shell.
+
+To take over a changed result, record it and read the diff:
+
+```sh
+node probes/upgrade-check/run.mjs --live codex --only interrupt --accept
+git diff probes/upgrade-check/expected
+```
+
+`--accept` plays the scenario three times. It writes the file only when all three pass
+the rules and are equal. It does not judge the change: your reading of the diff is the gate.
+Name the CLI change or the commit behind each line. A line without a cause is a defect
+until you find one.
+
+#### A red row
+
+Each scenario prints its tool, name, pass or fail, elapsed milliseconds including
+cleanup, and the reason. Any failure exits 1. An example, with the long lines cut:
+
+```text
+codex command fail 3463ms the result is not the expected one
+  0.result.meta.work_summary.commandsOmitted: expected 1, got 0
+  model request {"path":"/v1/responses","model":"fixture","tools":["exec_command", ...
+  2026-12-31T03:03:46.904Z [INFO] bridge.startup host_detected=claude
+```
+
+The lines under a row are, in this order:
+
+1. The differences, when the row gives them as its reason. A path starts with the job's
+   number, from 0.
+2. The last ten requests the model received.
+3. The last 15 lines of the bridge's log and of its stderr.
+
+The throwaway root is already deleted, so these lines are the evidence. A scenario has 90
+seconds without its cleanup. After that the row says `not finished after 90 s` and, if it
+still waited for a notice, names the job. Find the cause of a red row before you run it again.
+
+#### A new scenario
+
+1. Write one file, `upgrade-check/scenarios/<name>.mjs`. The comment at the top of
+   `live.mjs` is the interface. The file plays the lead and imports nothing from
+   `bridge-server/` or `lib/`; `live.test.mjs` checks the imports.
+2. Record it with `--accept` for each CLI it names, and read each new file in full.
+3. Show that it can fail. Copy the checkout with its `bridge-server/node_modules`, undo
+   the fix the scenario guards in the copy, and run it against that bridge:
+
+```sh
+AGENT_COMPANION_REPO=<copy> node probes/upgrade-check/run.mjs --live codex --only interrupt
+```
+
+#### Requirements and limits
+
+The model speaks Anthropic Messages to Claude, OpenAI Responses to Codex,
+and OpenAI Chat Completions to Grok's loopback model, Copilot's offline BYOK and OpenCode's isolated
+OpenAI-compatible provider. OpenCode's servers take an ephemeral port. None of these
+scripted wires needs Ollama, a model download or sign-in.
+
+Run the **Codex live pass outside a sandboxed agent**. On macOS the CLI applies
+its own Seatbelt profile when it executes the shell command. Nesting it inside
+an agent sandbox can fail at `sandbox_apply` even when the CLI returns a final
+answer and exits zero. All five passes also require permission to run `ps`, which
+the bridge and the runner both read.
+
+The pass does not cover:
+
+- signed-in model behaviour, provider-side validation and hosted login;
+- Antigravity, which has no custom provider to script;
+- Copilot's hosted models;
+- Linux with the real CLIs, and Codex desktop;
+- the live view;
+- the hosts' hooks, and the wakes of the three hosts other than Claude. The stand-in
+  shows that the notice was sent, not that a Claude session started a turn.
+
+For models and login use the [front door and smoke probes](#smoke--end-to-end-against-the-real-bridge),
+the Ollama harnesses below or a signed-in run.
 
 ## `acp-record/` — Copilot and Grok ACP record and replay
 

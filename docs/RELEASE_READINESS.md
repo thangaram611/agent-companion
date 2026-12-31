@@ -34,7 +34,9 @@ not establish release qualification.
 | Grok Build | 2.0.25 | `grok --version` |
 
 After a companion CLI upgrade, run the [maintainer upgrade check](../probes/README.md#upgrade-check)
-first; it compares each installed CLI's wire surface with the accepted pin.
+first; it compares each installed CLI's wire surface with the accepted pin. Its
+[live pass](../probes/README.md#live-pass) then sends scripted jobs through one real bridge,
+as a lead does, and compares each whole result with a reviewed file.
 
 Claude Code plugins:
 

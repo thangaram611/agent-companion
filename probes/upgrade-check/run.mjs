@@ -95,13 +95,14 @@ export async function run(selected, accept, live = probe, pins = join(import.met
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { values: { live, 'live-adapter': adapter, only, accept }, positionals } = parseArgs({ allowPositionals: true, options: {
-    live: { type: 'boolean' }, 'live-adapter': { type: 'boolean' }, only: { type: 'string' }, accept: { type: 'boolean', default: false } } });
-  const available = live || adapter ? ['claude', 'codex', 'copilot', 'opencode', 'grok'] : tools;
+  const usage = 'Usage: run.mjs [' + tools.join('|') + ' ...] [--accept], or --live [tool ...] [--only <scenario>] [--accept]. No live pass for antigravity.';
+  let args;
+  try { args = parseArgs({ allowPositionals: true, options: { live: { type: 'boolean' }, only: { type: 'string' }, accept: { type: 'boolean', default: false } } }); }
+  catch (cause) { throw new Error(usage, { cause }); }
+  const { values: { live, only, accept }, positionals } = args;
+  const available = live ? ['claude', 'codex', 'copilot', 'opencode', 'grok'] : tools;
   const selected = [...new Set(positionals)];
-  if (selected.some(x => !available.includes(x)) || (only !== undefined && !live) || (adapter && (live || accept))) {
-    throw new Error('Usage: run.mjs [' + tools.join('|') + ' ...] [--accept], or --live [tool ...] [--only <scenario>] [--accept], or --live-adapter [tool ...]. No live pass for antigravity.');
-  }
+  if (selected.some(x => !available.includes(x)) || (only !== undefined && !live)) throw new Error(usage);
   const stop = new AbortController();
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
     stop.abort();
@@ -109,6 +110,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   });
   const names = selected.length ? selected : available;
   process.exitCode = live ? await (await import('./live.mjs')).runLive(names, inHome, stop.signal, { only, accept })
-    : adapter ? await (await import('./live-adapter.mjs')).runLive(names, inHome, stop.signal)
     : await run(names, accept) || Number(stop.signal.aborted);
 }

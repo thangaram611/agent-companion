@@ -148,7 +148,7 @@ with an optional variant. An explicit effort selects an advertised variant and t
 precedence over the variant in the model string. Jobs appear among your OpenCode
 sessions. They leave your saved automations to your own OpenCode, except on its Node
 build (`@opencode/cli-node`). That build ignores the variable that keeps a job out, so
-a job there can run a due automation and cut it short.
+a job there, or the doctor's sign-in check, can run a due automation and cut it short.
 
 **GitHub Copilot CLI.** Run `copilot login` with an account that can use Copilot CLI.
 Inherit the session model or pick one it offers. Effort must match that model's

@@ -20,7 +20,9 @@ can omit cross-cutting guards in `test/`. CI's command is in
 `.github/workflows/ci.yml`.
 
 After any companion CLI upgrade, run `node probes/upgrade-check/run.mjs` first.
-Review the classified changes before accepting pins. See [upgrade check](probes/README.md#upgrade-check).
+Review the classified changes before accepting pins. If the surface changed, run `--live <tool>`, the
+live pass through the bridge, and review a changed result as a diff before `--accept`.
+See [upgrade check](probes/README.md#upgrade-check).
 
 For Codex, regenerate the pinned codex wire contract (the only sanctioned way that fixture changes; the
 generator prints what moved, classified — read the `ROUTING MOVED` block first, a moved thread
@@ -130,7 +132,7 @@ can still make that steer `answered`. `not_delivered` is one its model never had
 | `bridge-server/controller/records.mjs` | Atomic records, inbox I/O, notice receipts, generation and writer fences, shared terminal result builder. |
 | `bridge-server/controller/process-supervisor.mjs` | Owned process groups, descendant census, termination and PID/birth-identity verification. |
 | `bridge-server/adapters/{codex,opencode,acp,claude}.mjs` | Provider protocols, history loading, delivery acknowledgement, native progress, usage and model selection. |
-| `bridge-server/adapters/opencode-guard.mjs` | Runs in a job's OpenCode server, not in Node: keeps it from taking the owner's saved automations. |
+| `bridge-server/adapters/opencode-guard.mjs` | Runs in the OpenCode server of a job or of the doctor's sign-in check, not in Node: keeps it from taking the owner's saved automations. |
 | `scripts/cleanup-watcher.mjs` | Bridge-loss tree termination and the fenced terminal result; never more model work. |
 | `lib/state.mjs` | Atomic edits to shared companion, model and effort settings, and readiness checks shared by all hosts. |
 | `lib/hosts/` | Host registry, paths, lead identity, wake adapters, sandbox guard and the Homebrew stable root. |
