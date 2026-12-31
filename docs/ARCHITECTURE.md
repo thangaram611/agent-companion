@@ -234,6 +234,9 @@ OpenCode supplies the failed turn's idle error, falling back to its assistant
 error, and retains that turn's latest nonempty assistant text. Codex supplies
 turn/error notification messages; ACP supplies prompt errors and, for Grok, the
 error that ends a refused background wake.
+Codex ends a failed turn itself 1 to 2 ms after its last error (9 of 9 runs on 0.180.0), and the job ends at that
+`turn/completed`, or 1 s after the error when none follows. Until 2027-01-01 the job ended on the error, so the bridge
+closed Codex in between, and in one live pass under load a failed job's summary then listed no error.
 Claude supplies `result.result` and `errors[]`, including failures before init.
 
 After native delivery acknowledgement, send returns `status: still_running`. A

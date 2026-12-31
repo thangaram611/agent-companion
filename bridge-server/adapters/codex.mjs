@@ -49,6 +49,8 @@ export function checkCodexContract(installation, env) {
 }
 
 const PROTOCOL_MS = 10_000;
+// Codex ends a failed turn 1 to 2 ms after its last error (9 of 9 runs on 0.180.0, 2026-12-31).
+const TURN_END_MS = 1_000;
 const capabilities = Object.freeze({ followUp: true, modelSelection: true, loadsHistory: true,
   interventions: getCompanionById('codex').capabilities.interventions });
 const failure = (code, cause) => Object.assign(new Error(code, { cause }), { code, name: code });
@@ -257,6 +259,7 @@ export class CodexAdapter {
 
   _lost(cause) {
     if (this.lost) return;
+    this.failing?.end();
     this.lost = failure('ProviderLost', cause);
     for (const pending of this.pending.values()) pending.reject(this.lost);
     this.pending.clear();
@@ -335,7 +338,7 @@ export class CodexAdapter {
     return usage;
   }
 
-  _notification({ method, params: p }, at) {
+  _notification({ method, params: p }, at, last = false) {
     if (this.terminal || this.lost) return;
     const turnId = p.turnId ?? p.turn?.id;
     if (turnId && turnId !== this.nativeTurnId) return;
@@ -364,7 +367,12 @@ export class CodexAdapter {
     }
     if (method === 'error' || method === 'turn/failed') {
       if (p.willRetry === true) this.progress.retry = { willRetry: true, ...p.error };
-      else { outcome = 'failed'; error = p.error?.message; }
+      // The turn's end follows this error. Closed before it, Codex can leave the error out of its saved history, so
+      // the error alone ends the job only when no end comes or Codex goes.
+      else if (method === 'error' && !last) {
+        const end = () => this._notification({ method, params: p }, this.clock.now(), true);
+        this.failing ??= { end, timer: this.clock.setTimeout(end, TURN_END_MS) };
+      } else { outcome = 'failed'; error = p.error?.message; }
     }
     const messages = [...this.messages.values()];
     const finals = messages.filter((m) => m.phase === 'final_answer');
@@ -376,6 +384,7 @@ export class CodexAdapter {
         nativeRefs: { threadId: this.threadId, turnId: this.nativeTurnId },
         effectiveModel: this.effectiveModel, effectiveEffort: this.effectiveEffort, error };
       this.activeTurnId = null;
+      this.clock.clearTimeout(this.failing?.timer); this.failing = null;
       for (const steer of this.steers) steer.resolve(false);
       this.done.resolve(this.terminal);
     }

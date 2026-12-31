@@ -6,12 +6,17 @@ undoes: nothing. It takes Codex's news of a retry for the end of its turn, so th
 diff --git a/bridge-server/adapters/codex.mjs b/bridge-server/adapters/codex.mjs
 --- a/bridge-server/adapters/codex.mjs
 +++ b/bridge-server/adapters/codex.mjs
-@@ -337,8 +337,7 @@ export class CodexAdapter {
+@@ -366,13 +366,7 @@
        error = p.turn.error?.message;
      }
      if (method === 'error' || method === 'turn/failed') {
 -      if (p.willRetry === true) this.progress.retry = { willRetry: true, ...p.error };
--      else { outcome = 'failed'; error = p.error?.message; }
+-      // The turn's end follows this error. Closed before it, Codex can leave the error out of its saved history, so
+-      // the error alone ends the job only when no end comes or Codex goes.
+-      else if (method === 'error' && !last) {
+-        const end = () => this._notification({ method, params: p }, this.clock.now(), true);
+-        this.failing ??= { end, timer: this.clock.setTimeout(end, TURN_END_MS) };
+-      } else { outcome = 'failed'; error = p.error?.message; }
 +      outcome = 'failed'; error = p.error?.message;
      }
      const messages = [...this.messages.values()];

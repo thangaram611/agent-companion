@@ -334,10 +334,32 @@ for (const method of ['error', 'turn/failed', 'turn/completed']) test(`${method}
   const completed = terminal('failed', 'partial');
   completed.params.turn.error = { message: 'fatal', codexErrorInfo: null, additionalDetails: 'SECRET_RESPONSE_BODY' };
   await h.emit(method === 'turn/completed' ? completed : method === 'error' ? note(method, params) : driftNote(method, params));
+  // An error waits a second for the turn's end, which Codex 0.180.0 sends 1 to 2 ms later.
+  if (method === 'error') await h.clock.advance(1000);
   const result = await h.wait(sent.jobId);
   assert.equal(result.outcome, 'failed');
   assert.equal(result.text, method === 'turn/completed' ? 'partial\n\nfatal' : 'fatal');
   assert.doesNotMatch(JSON.stringify(result), /SECRET_/);
+});
+
+test("Codex's last error ends the job at the turn's end that follows it, or when Codex is gone", async (t) => {
+  const params = { threadId: 'T1', turnId: 'TURN1', error: { message: 'fatal' }, willRetry: false };
+  const h = setup(t), sent = await h.send(), [adapter] = h.adapters;
+  await h.emit(note('error', params));
+  await h.clock.advance(999);
+  // Closed now, Codex can leave the error out of its saved history.
+  assert.equal(adapter.terminal, undefined);
+  const completed = terminal('failed', 'partial');
+  completed.params.turn.error = { message: 'fatal', codexErrorInfo: null, additionalDetails: null };
+  await h.emit(completed);
+  assert.equal((await h.wait(sent.jobId)).text, 'partial\n\nfatal');
+  assert.equal(h.clock.timers.size, 0);
+
+  const lost = setup(t), { jobId } = await lost.send();
+  await lost.emit(note('error', params));
+  lost.supervisors[0].child.kill('SIGKILL');
+  const result = await lost.wait(jobId);
+  assert.deepEqual([result.outcome, result.text], ['failed', 'fatal']);
 });
 
 test('interrupt uses the active turn, reports interrupted and removes the real process tree', async (t) => {
@@ -597,6 +619,7 @@ test('unlisted Codex model lets backend reject vocabulary and relays its message
   const sent = await h.send({ effort: 'bogus' });
   assert.equal(sent.acknowledged, true);
   await h.emit(note('error', { threadId: 'T1', turnId: 'TURN1', willRetry: false, error: { message: 'invalid reasoning value: bogus' } }));
+  await h.clock.advance(1000);
   const result = await h.wait(sent.jobId);
   assert.equal(result.outcome, 'failed'); assert.equal(result.text, 'invalid reasoning value: bogus');
 });
