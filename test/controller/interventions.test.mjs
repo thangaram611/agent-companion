@@ -297,6 +297,14 @@ for (const stop of ['cancel', 'bridgeLost']) test(`${stop} marks held messages n
   assert.equal(h.calls.filter(c => c[0] === 'deliver').length, 1);
 });
 
+test('a message that waits in the companion when the bridge goes is unanswered, because the companion can still start it', async t => {
+  const h = setup(t, { queue: 'native', steer: true }), { jobId } = await h.send();
+  await h.input(jobId, 'steer'); await h.input(jobId, 'queue');
+  assert.deepEqual(h.records.readJob(jobId).interventions.map(i => i.state), ['delivered', 'delivered']);
+  await h.controller.bridgeLost();
+  assert.deepEqual(h.records.readJob(jobId).interventions.map(i => i.state), ['unanswered', 'unanswered']);
+});
+
 test('failed steered turn appears once and its steer is unanswered', async t => {
   const h = setup(t), { jobId } = await h.send();
   await h.input(jobId, 'steer'); await h.finish('failed', 'provider failed');

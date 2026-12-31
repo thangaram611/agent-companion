@@ -32,6 +32,8 @@ export default {
     script([{ hold: true }]);
     const lost = await send({ task: firstPrompt, model }), { thread, job_id } = lost;
     while (!turns().length) await delay(20, undefined, { signal });
+    // Claude keeps a queued message itself, so this one outlives the bridge, and nobody can tell whether Claude started it.
+    if (tool === 'claude') assert.ok((await send({ task: 'Then mind the queue.', thread, mode: 'queue' })).ok, 'the running job did not take a queued message');
     const lives = livesOn.includes(tool);
     await lose('SIGKILL', { orphans: lives });
     for (const limit = Date.now() + 30_000; !lives && ![...groups(root, job_id)].every(empty);) {
@@ -62,6 +64,9 @@ export default {
     assert.ok(second.ok, 'nothing of the lost job runs any more, and its thread still refuses a follow-up: ' + JSON.stringify(second));
     await next.end(second, { status: 'completed', text: finalText });
     assert.ok(turns()[1].began.includes(firstPrompt), 'the follow-up ran without the first task');
-    if (lives) await next.end(lost, { status: 'cancelled', notices: 1 });
+    if (lives) {
+      const { result } = await next.end(lost, { status: 'cancelled', notices: 1 });
+      if (tool === 'claude') assert.equal(result.meta.interventions?.[0].state, 'unanswered', 'what the new bridge says of the message that Claude still held');
+    }
   },
 };

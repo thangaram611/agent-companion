@@ -492,6 +492,18 @@ test('startup recovery verifies absence without adopting live work or mutating s
   assert.equal(recovered.state, 'closed');
 });
 
+// Nobody took back what a killed bridge had written, so only what it still held itself never reached the companion.
+for (const queue of ['bridge', 'native']) test(`startup recovery tells what became of each message of a killed bridge, ${queue} queue`, async () => {
+  const h = setup(), root = { pid: 91001, pgid: 91001, birthTime: 'old' };
+  const states = { accepted: 'not_delivered', unanswered: 'unanswered', delivered: 'unanswered', joined: 'unanswered', answered: 'answered', not_delivered: 'not_delivered' };
+  const job = h.records.begin({ thread: 'old', companion: 'fake', cwd: h.dir, text: 'work', jobId: 'old', interventionModes: { steer: true, queue }, now: h.clock.now() }, 0);
+  h.records.writeJob({ ...job, state: 'running', processes: { ...root, processes: [root] },
+    interventions: Object.keys(states).map(state => ({ id: state, from: 'user', mode: 'queue', text: state, state })) });
+  const fresh = new Controller({ records: h.records, clock: h.clock, createSupervisor: () => ({ verifyGone: async () => ({ gone: true, survivors: [] }) }) });
+  const { job: saved, result } = await fresh.recover({ thread: 'old' });
+  for (const { interventions } of [saved, result]) assert.deepEqual(Object.fromEntries(interventions.map(input => [input.text, input.state])), states);
+});
+
 test('startup recovery asks again for a missed listing, five times at most, and never for a survivor', async () => {
   const root = { pid: 91001, pgid: 91001, birthTime: 'old' };
   for (const [misses, rows, state, listings] of [[1, [], 'closed', 2], [4, [], 'closed', 5], [Infinity, [], 'job_not_controlled', 5], [0, [root], 'job_not_controlled', 1]]) {

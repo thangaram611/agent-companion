@@ -306,7 +306,7 @@ export class Controller {
     if (a.closing) return a.closing;
     a.stopping = true; a.stopCause = cause;
     this._pendingTurn(a);
-    discardInterventions(a.record); a.held.length = 0;
+    discardInterventions(a.record, { withdrawn: true }); a.held.length = 0;
     this.clock.clearTimeout(a.timer);
     a.record.state = 'stopping'; a.record.stopCause = cause; a.record.stopDecidedAt = this.clock.now();
     a.stopDecidedMono = this.clock.monotonic();

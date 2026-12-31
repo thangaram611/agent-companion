@@ -295,7 +295,7 @@ turn `answered`. Two states end a message without an answer:
   an interrupt, a failure or bridge loss, or no acknowledgement came. It may be in the
   companion's saved session, so a follow-up can still carry it.
 - `not_delivered`: the companion's model never had it. The bridge still held it, the
-  companion refused it, or it was waiting in Claude's own queue when the job ended.
+  companion refused it, or the bridge withdrew it from Claude's own queue.
 
 The bridge resends neither. An adapter marks an error `notTaken` when the message was not
 written or the companion refused it.
@@ -303,7 +303,9 @@ written or the companion refused it.
 A cancel withdraws the messages Claude still holds. After a failed turn Claude starts the next one
 within about 1 ms, so the same request can only cut it off: on 2.1.358 its model call still went out
 in 1 of 18 runs, and none ran a command. A message that Claude started during the stop reads
-`unanswered`, because the model may have had it.
+`unanswered`, because the model may have had it. After a bridge loss nobody withdraws them, so all
+of them read `unanswered`: Claude still starts one if the running command ends before the cleanup
+stops Claude (16 of 16 runs on 2.1.358).
 
 The result lists each turn's answer once, labelled with the message(s) it answers,
 and sums per-turn usage. The terminal envelope's optional `meta.interventions`
