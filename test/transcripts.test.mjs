@@ -430,6 +430,8 @@ test('Copilot: a cancel ends the turn of a subagent too, and its record is known
   assert.deepEqual(items.filter(i => i.kind === 'turn_end' && i.reason).map(i => [i.status, i.reason]), [['failed', 'user_abort'], ['failed', 'remote_command']]);
   assert.deepEqual(items.filter(i => ['user', 'command', 'assistant'].includes(i.kind)).map(i => i.text ?? `${i.command} ${i.status}`),
     ['JOB-CANCEL', 'echo started > marker; sleep 60 running', 'JOB-NEXT', 'after']);
+  // Copilot ends the subagent with the record of one that finished, marked `cancelled: true`.
+  assert.deepEqual(items.filter(i => i.name === 'subagent').map(i => [i.nativeType, i.status]), [['subagent.completed', 'cancelled']]);
 });
 for (const [name, { edits, failed, work }] of Object.entries(recordings)) test(`${name}: an edit that failed is a failed tool call with its reason, not an edit`, async t => {
   const { items, format } = (await api()).readTranscript(failedEdits(name, temp(t)).transcript);
