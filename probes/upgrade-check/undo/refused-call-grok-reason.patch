@@ -1,0 +1,16 @@
+scenario: refused-call
+tools: grok
+expect: the lead did not get the provider's reason for the failure: "Rate limited"
+undoes: 00fd020. Grok's used-up allowance ended a job as "Rate limited", without the reason and the usage of the calls before it.
+
+diff --git a/lib/companion-registry.mjs b/lib/companion-registry.mjs
+--- a/lib/companion-registry.mjs
++++ b/lib/companion-registry.mjs
+@@ -585,7 +585,6 @@ export const COMPANIONS = {
+       usage: ({ result }) => usageFromGrok(result?._meta?.usage, 'grok-acp', result?._meta?.modelId),
+       // error.message is only a class such as "Rate limited". error.data is the reason,
+       // or holds it beside the prompt's counters once a model call has succeeded.
+-      promptError: data => ({ reason: typeof data === 'string' ? data : data?.message, usage: usageFromGrok(data?.promptUsage, 'grok-acp') }),
+       // A wake's end: the error a refused prompt answers with, or null when it was answered.
+       // Grok's history keeps nothing of a wake refused on its first call. After an answered call
+       // it keeps the text and command, but no end or reason (2.0.25, 2026-12-23).

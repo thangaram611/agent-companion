@@ -1,0 +1,16 @@
+scenario: refused-call
+tools: grok
+expect: companion_status shows no retry on the running job
+undoes: the news of a retry on Grok. Its `retry_state` was dropped, so a lead saw a job that ran for minutes and said nothing.
+
+diff --git a/lib/companion-registry.mjs b/lib/companion-registry.mjs
+--- a/lib/companion-registry.mjs
++++ b/lib/companion-registry.mjs
+@@ -91,7 +91,6 @@
+     get background() { return Boolean(commands.size || subagents.size); },
+     get open() { return this.background || Boolean(prompt || promised.size); },
+     notify({ method, params }, promptStarted) {
+-      if (params.update?.sessionUpdate === 'retry_state') return true; // Not background work, but the adapter shows it.
+       if (method === '_x.ai/queue/changed') {
+         if (params.runningPromptId && params.runningPromptId !== prompt) {
+           if (!params.runningPromptId.startsWith('remote-turn-')) promised.clear();

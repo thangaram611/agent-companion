@@ -1,10 +1,9 @@
-scenario: http-500
+scenario: refused-call
 tools: opencode
-expect: answer "", expected "fixture failure"
+expect: answer "", expected "the fixture refuses this call"
 undoes: 667a287. A turn that OpenCode ended on a provider error reached the lead as failed with no reason.
 
 diff --git a/bridge-server/adapters/opencode.mjs b/bridge-server/adapters/opencode.mjs
-index 136f3df..406e9e4 100644
 --- a/bridge-server/adapters/opencode.mjs
 +++ b/bridge-server/adapters/opencode.mjs
 @@ -399,7 +399,6 @@ class OpenCodeAdapter {

@@ -1,0 +1,17 @@
+scenario: refused-call
+tools: grok
+expect: the summary does not list the provider's reason once: undefined
+undoes: 00fd020. A job that ended on a refused Grok prompt had an empty error list in its summary.
+
+diff --git a/lib/transcripts/grok.mjs b/lib/transcripts/grok.mjs
+--- a/lib/transcripts/grok.mjs
++++ b/lib/transcripts/grok.mjs
+@@ -76,8 +76,6 @@ export function rows(db, _sessionId, c) {
+     }
+     // A failed turn has no end. Its metadata says how the run closed: 1 done, 2 cancelled, 3 failed.
+     const run = field(first(turn, 1000), 5);
+-    if (field(run, 2) === 3n) rows.push({ id: turnId + ':error', type: 'error', turnId, time_created: number(run, 9),
+-      error: { type: str(field(run, 4), 1), message: str(run, 3) } });
+   }
+   // Only the pending calls are new. Text in this inline message is already a step.
+   if (root.has(4)) {

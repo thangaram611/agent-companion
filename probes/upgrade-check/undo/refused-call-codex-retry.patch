@@ -1,0 +1,18 @@
+scenario: refused-call
+tools: codex
+expect: the provider refused 5 calls, and companion_status shows no retry on the
+undoes: nothing. It takes Codex's news of a retry for the end of its turn, so the job ends while Codex still asks.
+
+diff --git a/bridge-server/adapters/codex.mjs b/bridge-server/adapters/codex.mjs
+--- a/bridge-server/adapters/codex.mjs
++++ b/bridge-server/adapters/codex.mjs
+@@ -337,8 +337,7 @@ export class CodexAdapter {
+       error = p.turn.error?.message;
+     }
+     if (method === 'error' || method === 'turn/failed') {
+-      if (p.willRetry === true) this.progress.retry = { willRetry: true, ...p.error };
+-      else { outcome = 'failed'; error = p.error?.message; }
++      outcome = 'failed'; error = p.error?.message;
+     }
+     const messages = [...this.messages.values()];
+     const finals = messages.filter((m) => m.phase === 'final_answer');
