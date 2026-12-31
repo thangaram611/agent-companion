@@ -190,13 +190,14 @@ function transcriptLocation(job, result, env) {
 function handleStatus({ job_id, diagnostics, lead }, active) {
   const project = (view) => {
     const { job: e, result: r, state } = view;
+    const doing = r || e.terminal ? null : e.progress; // The record keeps the last progress of an ended job.
     return { ok: true, action: 'status', job_id: e.jobId, thread: e.thread, companion: e.companion, cwd: e.cwd,
       status: r ? jobStatus(r) : state, native_turn_state: e.terminal?.outcome ?? e.state,
       started_at: iso(e.startedAt), terminal_at: iso(r?.finishedAt),
-      last_native_activity: e.progress?.lastActivityAt ?? null, active_command: e.progress?.activeCommand ?? null,
-      activity: r || e.terminal ? null : e.progress?.activity !== undefined ? e.progress.activity
-        : e.progress?.activeCommand ? `running ${e.progress.activeCommand}` : e.progress?.partialText ? 'responding' : null,
-      retry: e.progress?.retry ?? null,
+      last_native_activity: e.progress?.lastActivityAt ?? null, active_command: doing?.activeCommand ?? null,
+      activity: doing?.activity !== undefined ? doing.activity
+        : doing?.activeCommand ? `running ${doing.activeCommand}` : doing?.partialText ? 'responding' : null,
+      retry: doing?.retry ?? null,
       ...(state === 'running' && !r && e.progress?.partialText && { partial_text: Array.from(e.progress.partialText.slice(-1024)).slice(-512).join('') }),
       usage: r?.usage,
       selected_model: r?.selectedModel ?? e.modelOverride ?? null,

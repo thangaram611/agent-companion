@@ -568,6 +568,18 @@ test('status reports the available intervention modes before and after close', a
   assert.deepEqual(await modes(), { default: 'queue', steer: false, queue: false, interrupt: false });
 });
 
+test('status shows what a running job is doing and nothing of it once the job has ended', async () => {
+  const h = fixture();
+  for (const end of [job_id => h.call('cancel', { job_id }), job_id => h.finish(job_id, { outcome: 'failed', text: 'gave up' }, h.adapters.at(-1))]) {
+    const { job_id } = await h.send();
+    const shown = async () => { const { active_command, activity, retry } = await h.call('status', { job_id }); return { active_command, activity, retry }; };
+    h.adapters.at(-1).progress({ activeCommand: 'sleep 15', retry: { attempt: 7 } });
+    assert.deepEqual(await shown(), { active_command: 'sleep 15', activity: 'running sleep 15', retry: { attempt: 7 } });
+    await end(job_id);
+    assert.deepEqual(await shown(), { active_command: null, activity: null, retry: null });
+  }
+});
+
 test('terminal metadata gives each undelivered message its mode, sender and short first line', async () => {
   const h = fixture();
   const { thread, job_id } = await h.send();

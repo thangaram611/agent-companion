@@ -252,8 +252,8 @@ Status adds `activity`. Claude reports `thinking` for thinking deltas/counters,
 `responding` for text, `running <command>` for an active Bash tool and `retrying`
 during a retry. Thinking content is never retained. Other adapters may omit
 activity; the server falls back to active command, then partial text, then null.
-An explicit native null is preserved, and terminal activity is null. Digest and
-progress publication are unchanged.
+An explicit native null is preserved. Once the job has ended, `activity`,
+`active_command` and `retry` are null. Digest and progress publication are unchanged.
 
 New text on a running thread accepts `mode: steer|queue|interrupt`, defaulting to the job's
 saved `interventionModes.default`. Unavailable modes return `intervention_unavailable` when the state or capability prevents delivery. Native delivery failures can also supply a reason. Status projects `interventions:
