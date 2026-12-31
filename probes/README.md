@@ -17,7 +17,7 @@ run in parallel in throwaway homes. Each row shows the tool, pinned version,
 installed version, verdict and elapsed milliseconds. A version bump alone passes.
 A probe without a verdict after 30 seconds fails.
 Antigravity is partial because signed-out ACP exposes only initialization.
-Copilot opens a session using offline BYOK, and its pin includes the steering capability that steer depends on. Grok opens one with a custom loopback model in a disposable config. Its pin records the launch arguments, capabilities, auth methods and session options. Model ids depend on the config. OpenCode starts a private
+Copilot opens a session using offline BYOK, and its pin includes the steering capability that steer depends on. It also runs one scripted turn and pins the updates that the adapter reads of it. Grok opens one with a custom loopback model in a disposable config. Its pin records the launch arguments, capabilities, auth methods and session options. Model ids depend on the config. OpenCode starts a private
 server on an ephemeral port and reads its fresh database; its operations and
 events are filed under `used` (what the adapter reads) or `other`. Claude runs the
 adapter argv against a loopback Messages stub. Codex generates its schema.

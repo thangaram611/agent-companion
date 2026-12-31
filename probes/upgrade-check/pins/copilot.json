@@ -67,7 +67,9 @@
       "supported": true
     },
     "updates": [
-      "available_commands_update"
+      "agent_message_chunk",
+      "tool_call",
+      "tool_call_update"
     ]
   },
   "tool": "copilot",

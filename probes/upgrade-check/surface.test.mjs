@@ -12,14 +12,36 @@ import { usedEvents, usedOperations } from './used.mjs';
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 // The replay fixtures and the pin are recorded separately; both must describe the same Copilot.
-test('the recorded Copilot fixture opens with the handshake the pin accepts', () => {
+// Its first updates come before or after its answer to session/new, whichever is ready first.
+test('the recorded Copilot handshake and turn are what the pin accepts in either order, and an update the adapter reads is missed', async t => {
   const frames = read('../../test/fixtures/acp/copilot/turn-command.jsonl').trim().split('\n').map(line => JSON.parse(line).frame).filter(Boolean);
-  const init = frames.find(f => f.id === 1 && f.result).result;
-  const end = frames.findIndex(f => f.id === 2 && f.result);
-  const recorded = acpSurface(init, frames[end].result, frames.slice(0, end).filter(f => f.method === 'session/update').map(f => f.params.update.sessionUpdate));
-  assert.deepEqual(compare(JSON.parse(read('./pins/copilot.json')).surface, recorded), { removed: [], changed: [], added: [] });
-  assert.equal(recorded.configOptions.model.values, undefined);
-  assert.match(acpSurface(init, null).sessionOptions, /unprobed/);
+  const at = (id, key) => frames.findIndex(f => f.id === id && f[key]), prompt = frames.findIndex(f => f.method === 'session/prompt');
+  const updates = (from, to) => frames.slice(from, to).filter(f => f.method === 'session/update');
+  const init = frames[at(1, 'result')], session = frames[at(2, 'result')], early = updates(0, at(2, 'result'));
+  const turn = [...updates(prompt, at(frames[prompt].id, 'result')), { id: 3, result: { stopReason: 'end_turn' } }];
+  assert.ok(early.length);
+  const dir = mkdtempSync(join(tmpdir(), 'copilot-static-')), bin = join(dir, 'fake.mjs');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = process.env;
+  process.env = { ...env, COPILOT_BIN: bin };
+  const same = { removed: [], changed: [], added: [] };
+  try {
+    for (const [answers, expected] of [
+      [[[init], [...early, session], turn], same],
+      [[[init], [session, ...early], turn], same],
+      [[[init], [session], turn.filter(f => f.params?.update.sessionUpdate !== 'tool_call')], { ...same, removed: ['updates "tool_call"'] }],
+    ]) {
+      writeFileSync(bin, `#!${process.execPath}
+import { createInterface } from 'node:readline';
+const answers = ${JSON.stringify(answers)};
+for await (const _ of createInterface({ input: process.stdin })) for (const frame of answers.shift() ?? []) console.log(JSON.stringify(frame));
+`, { mode: 0o700 });
+      const { surface } = await probe('copilot');
+      assert.deepEqual(compare(JSON.parse(read('./pins/copilot.json')).surface, surface), expected);
+      assert.equal(surface.configOptions.model.values, undefined);
+    }
+  } finally { process.env = env; }
+  assert.match(acpSurface(init.result, null).sessionOptions, /unprobed/);
 });
 
 test('Claude pins observed key sets per event and stable result fields', () => {

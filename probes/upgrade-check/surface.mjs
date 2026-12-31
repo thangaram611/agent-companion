@@ -4,17 +4,22 @@ const sorted = values => [...new Set(values)].sort();
 export const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v, 2);
 
+// The updates that the adapter reads of a scripted turn: all of them come before the turn's answer. Copilot sends the
+// rest (its commands, options, title) at any time, and which came in time differed from run to run.
+const turnUpdates = ['agent_message_chunk', 'tool_call', 'tool_call_update'];
+
 export function acpSurface(init, session, updates) {
   const surface = { protocolVersion: init.protocolVersion, agentCapabilities: init.agentCapabilities,
     authMethods: sorted(init.authMethods.map(m => m.id)), ...(init._meta?.steering && { steering: init._meta.steering }) };
   if (!session) return { ...surface, sessionOptions: 'unprobed (requires sign-in)' };
   return { ...surface, configOptions: Object.fromEntries(session.configOptions.map(({ id, type, category, options }) =>
     [id, { type, category, ...(id !== 'model' && options && { values: sorted(options.flatMap(o => o.options || [o]).map(o => o.value)) }) }])),
-    ...(session.modes && { modes: sorted(session.modes.availableModes.map(m => m.id)) }), updates: sorted(updates) };
+    ...(session.modes && { modes: sorted(session.modes.availableModes.map(m => m.id)) }),
+    ...(updates && { updates: turnUpdates.filter(kind => updates.includes(kind)) }) };
 }
 
 export function grokSurface(init, session, argv) {
-  const { protocolVersion, authMethods, agentCapabilities, configOptions } = acpSurface(init, session, []);
+  const { protocolVersion, authMethods, agentCapabilities, configOptions } = acpSurface(init, session);
   const { loadSession, ...otherCapabilities } = agentCapabilities;
   const used = {}, other = {};
   for (const [id, option] of Object.entries(configOptions)) {

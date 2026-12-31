@@ -10,7 +10,7 @@ import { ACP_PROTOCOL_VERSION } from '../../bridge-server/adapters/acp-protocol.
 import { claudeArgs, claudeEnv } from '../../bridge-server/adapters/claude-protocol.mjs';
 import { SCHEMA_GENERATOR_ARGS, distillAppServerSchema, parseCodexVersion } from '../../lib/codex-app-server-contract.mjs';
 import { acpSurface, grokSurface, claudeSurface, openapiSurface } from './surface.mjs';
-import { configureGrokFixture, scriptedProvider } from './provider.mjs';
+import { configureGrokFixture, firstPrompt, scriptedProvider } from './provider.mjs';
 import { usedEvents, usedOperations } from './used.mjs';
 
 const [tool, bin] = process.argv.slice(2);
@@ -25,11 +25,13 @@ function start(args, childEnv = env) {
 }
 async function acp() {
   const descriptor = COMPANIONS[tool].acp;
-  if (tool === 'grok') {
+  if (tool !== 'antigravity') {
     const server = scriptedProvider([]);
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configureGrokFixture(env, 'http://127.0.0.1:' + server.address().port);
+    const url = 'http://127.0.0.1:' + server.address().port;
+    if (tool === 'grok') configureGrokFixture(env, url);
+    else env.COPILOT_PROVIDER_BASE_URL = url + '/v1';
   }
   const argv = descriptor.args({ env });
   const child = start(argv);
@@ -52,6 +54,8 @@ async function acp() {
     clientInfo: { name: descriptor.clientName, version: '1.0.0' } });
   const session = tool !== 'antigravity' && await request(2, 'session/new', { cwd, mcpServers: [] });
   if (tool === 'grok') return { version: init._meta.agentVersion, surface: grokSurface(init, session, argv) };
+  if (tool === 'antigravity') return { version: init.agentInfo.version, surface: acpSurface(init) };
+  await request(3, 'session/prompt', { sessionId: session.sessionId, prompt: [{ type: 'text', text: firstPrompt }] });
   return { version: init.agentInfo.version, surface: acpSurface(init, session, updates) };
 }
 
