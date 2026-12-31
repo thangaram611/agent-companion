@@ -21,12 +21,56 @@
 //                           text the lead reads in `content`, and the details in `meta`.
 //   read({ thread })        companion_read. Resolves to the page's text, or to the refusal's fields.
 //   notice(job_id)          Waits until the bridge has told the lead about this job. Resolves to the notice's text.
-//   script(respond)         Sets what the model does. `respond` is called with each request and returns a mode of
-//                           ../provider.mjs, or nothing for: run `echo fixture-ok`, then answer `fixture-done`.
-//   requests                The requests the model has received, oldest first: { path, model, tools, call, output,
-//                           replayed, backgroundResult }. `call` is the shell tool this answer may call, `output`
-//                           says that the request brought `fixture-ok` back, `replayed` that it holds the first
-//                           prompt, its answer and the follow-up.
+//   script(next)            Sets what the model does from now on, until the next script(). Without one it runs
+//                           `echo fixture-ok` and then answers `fixture-done`. `next` is one of two:
+//                           [reply, ...]      One reply for each of the turns' own requests, in order. A retry, a
+//                                             subagent and a wake ask too, and each takes the next one. When none
+//                                             is left, the call is refused with HTTP 400 and "the scenario
+//                                             scripted no further reply". Other requests get the default answer.
+//                           request => reply  Called with every request, as described under `requests`. Returning
+//                                             nothing gives the default answer. What it throws fails the scenario.
+//                           A reply is a mode of ../provider.mjs, or an object with one of:
+//                             { text }        The model says this. Without a call it ends the turn.
+//                             { call: { name, args } }
+//                                             The model calls this tool, with `text` too if given, the text first.
+//                                             `args` is an object, or a string that goes out as it is: the patch
+//                                             for a custom tool (apply_patch of Codex and Copilot, exec of Codex's
+//                                             newest models), or arguments that are not JSON. The name is not
+//                                             checked: a tool the CLI does not have is the CLI's to refuse.
+//                             { run }         The model runs this command with whatever shell tool the CLI has, again
+//                                             with `text` first if given. For more arguments (a background command)
+//                                             use `call` with request.shell.
+//                             { status, message, headers }
+//                                             The call is refused with this HTTP status, in the wire's own error
+//                                             shape. Most CLIs retry some of them. No header says whether to, unless
+//                                             `headers` does: { 'x-should-retry': 'false' }.
+//                             { hold: true }  The answer is opened and stays empty until the CLI goes away. (The
+//                                             mode 'hold' sends one event and drops the connection after 20 s.)
+//                           and with any of them, or alone for the default answer:
+//                             { after }       A promise. The model is silent until it resolves. If it rejects, the
+//                                             scenario fails.
+//   requests                The requests the model has received, oldest first. Of each, only this is kept:
+//                             turn            True for a turn's own request, which offers the model several tools.
+//                                             Titles and the like offer none, or one (Grok's session_title).
+//                             text            What users wrote since the model's last answer: the prompt, a steer,
+//                                             a wake (Copilot sends a wake as a `result`), with what the CLI puts
+//                                             around it. The last 2000 characters.
+//                             result          The tool result that came since then, or null: { error, text }. `text`
+//                                             is its first 2000 characters, as the CLI sends it. `error` is true or
+//                                             false on Claude and null elsewhere, where only the text can tell.
+//                                             A steer during a command brings both `result` and `text`.
+//                             began           What users wrote before the model's first answer in this conversation,
+//                                             the last 2000 characters. It stays the same in every later request, so
+//                                             it tells a subagent's requests (its prompt) from the parent's.
+//                             role            Who wrote the last message: user or tool. Claude sends results as user.
+//                             shell           The name of the shell tool offered. Undefined when there is none, as on
+//                                             Codex's newest models, which have exec: `run` is then refused.
+//                             tools, model, path
+//                                             The names of all tools offered, the model asked for, and the wire.
+//                             call, output, replayed, backgroundResult
+//                                             For the default answer and the modes: the shell tool it may call, that
+//                                             the request brought `fixture-ok` back, that it holds the first prompt,
+//                                             its answer and the follow-up, that it answers the mode's background call.
 //   end(sent, { status, text, answer })
 //                           The standard ending. Every job the scenario starts must go through it once, before or
 //                           after the job ends. `sent` is the acknowledgement of the send that started the job,
@@ -216,7 +260,15 @@ async function playOnce({ tool, scenario, inHome, signal, start = startBridge, c
   const requests = [], outcome = { notes: [], unverified: false };
   const fail = message => { outcome.failure = outcome.failure ? outcome.failure + '; ' + message : message; };
   let respond;
-  const model = scriptedProvider([], request => { requests.push(request); return respond?.(request); });
+  // What a script throws, at once or in `after`, fails the scenario. The model then says nothing more.
+  const broken = Promise.withResolvers();
+  const model = scriptedProvider([], request => {
+    requests.push(request);
+    try {
+      const reply = respond?.(request);
+      return reply?.after ? { ...reply, after: reply.after.catch(error => { broken.reject(error); return new Promise(() => {}); }) } : reply;
+    } catch (error) { broken.reject(error); return { hold: true }; }
+  });
   model.listen(0, '127.0.0.1');
   await once(model, 'listening');
   const url = 'http://127.0.0.1:' + model.address().port;
@@ -244,7 +296,11 @@ async function playOnce({ tool, scenario, inHome, signal, start = startBridge, c
         bridge = await start(session, { env, repo, signal: deadline, stderr: log });
         const call = action => args => bridge.tool('companion_' + action, { ...args, lead: { session } });
         const lead = { tool, bin, env, repo, root, cwd, url, signal: deadline, requests,
-          script(next) { respond = next; },
+          script(next) {
+            if (!Array.isArray(next)) { respond = next; return; }
+            const replies = [...next];
+            respond = request => request.turn ? replies.shift() ?? { status: 400, message: 'the scenario scripted no further reply' } : undefined;
+          },
           send: args => call('send')({ ...(!args.thread && { companion: tool, cwd }), ...args }),
           wait: call('wait'), status: call('status'), cancel: call('cancel'), read: call('read'),
           async notice(id) {
@@ -279,7 +335,7 @@ async function playOnce({ tool, scenario, inHome, signal, start = startBridge, c
             record.push(job);
             return job;
           } };
-        await Promise.race([once(deadline, 'abort').then(() => deadline.throwIfAborted()), scenario.play(lead)]);
+        await Promise.race([once(deadline, 'abort').then(() => deadline.throwIfAborted()), broken.promise, scenario.play(lead)]);
         const skipped = saved(state, 'jobs').filter(job => !ended.has(job.jobId));
         if (skipped.length) throw new Error('no standard ending for job ' + skipped.map(job => job.jobId).join(', '));
       } catch (error) { fail(signal.aborted ? 'probe interrupted' : deadline.aborted ? `not finished after ${deadlineMs / 1000} s${missing}` : error.message); }

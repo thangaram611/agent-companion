@@ -108,5 +108,128 @@
         "session_id": "<session 1>"
       }
     }
+  },
+  {
+    "acknowledgement": {
+      "companion": "opencode",
+      "delivery": {
+        "fallback": "mcp__plugin_agent-companion_agent-bridge__companion_wait",
+        "reason": null,
+        "wake": "inbox_socket"
+      },
+      "effective_effort": null,
+      "effective_model": {
+        "id": "fixture",
+        "providerID": "fixture",
+        "source": "selected",
+        "variant": "default"
+      },
+      "job_id": "<job 2>",
+      "ok": true,
+      "permission_mode": "managed",
+      "selected_effort": null,
+      "selected_model": "fixture/fixture",
+      "status": "still_running",
+      "thread": "<thread 2>"
+    },
+    "notice": null,
+    "result": {
+      "action": "cancel",
+      "companion": "opencode",
+      "content": "",
+      "job_id": "<job 2>",
+      "meta": {
+        "cause": "owner_stop",
+        "digest_uri": "job-digest://<job 2>",
+        "effective_model": {
+          "id": "fixture",
+          "providerID": "fixture",
+          "source": "selected",
+          "variant": "default"
+        },
+        "selected_model": "fixture/fixture",
+        "stop_evidence": {
+          "cleanup_ms": "<ms>",
+          "gone": true,
+          "signals": "<count>",
+          "survivors": 0
+        },
+        "work_summary": {
+          "commands": [
+            {
+              "command": "echo started > started; sleep 30",
+              "status": "unfinished"
+            }
+          ],
+          "commandsOmitted": 0,
+          "editsOmitted": 0,
+          "errorsOmitted": 0,
+          "transcript": {
+            "companion": "opencode",
+            "path": "<root>/opencode/home/.local/share/opencode/opencode.db",
+            "recognized": true,
+            "unrecognized": 0,
+            "version": "<version>"
+          },
+          "worktree": {
+            "available": true,
+            "files": [
+              {
+                "added": 1,
+                "deleted": 0,
+                "path": "started",
+                "status": "A"
+              }
+            ],
+            "filesOmitted": 0,
+            "note": "Includes changes by any writer between turn start and end; excludes ignored files."
+          }
+        }
+      },
+      "ok": true,
+      "status": "cancelled",
+      "thread": "<thread 2>"
+    },
+    "status": {
+      "action": "status",
+      "active_command": null,
+      "activity": null,
+      "cause": "owner_stop",
+      "companion": "opencode",
+      "cwd": "<root>/work",
+      "detail": null,
+      "digest_uri": "job-digest://<job 2>",
+      "effective_effort": null,
+      "effective_model": {
+        "id": "fixture",
+        "providerID": "fixture",
+        "source": "selected",
+        "variant": "default"
+      },
+      "interventions": {
+        "default": "steer",
+        "interrupt": false,
+        "queue": false,
+        "steer": false
+      },
+      "job_id": "<job 2>",
+      "last_native_activity": "<time>",
+      "native_turn_state": "interrupted",
+      "ok": true,
+      "permission_mode": "managed",
+      "retry": null,
+      "selected_effort": null,
+      "selected_model": "fixture/fixture",
+      "started_at": "<time>",
+      "status": "cancelled",
+      "terminal_at": "<time>",
+      "thread": "<thread 2>",
+      "transcript": {
+        "companion": "opencode",
+        "kind": "sqlite",
+        "path": "<root>/opencode/home/.local/share/opencode/opencode.db",
+        "session_id": "<session 2>"
+      }
+    }
   }
 ]

@@ -171,7 +171,7 @@
               "command": [
                 "/bin/zsh",
                 "-lc",
-                "echo fixture-ok"
+                "echo second-ok"
               ],
               "exitCode": 0,
               "status": "completed"

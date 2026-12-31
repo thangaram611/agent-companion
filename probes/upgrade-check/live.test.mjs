@@ -7,6 +7,7 @@ import { createConnection } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { HOSTS } from '../../lib/hosts/index.mjs';
 import { scriptedProvider, firstPrompt, followUp, finalText } from './provider.mjs';
 import { mask, processes, runLive, startBystander } from './live.mjs';
@@ -126,6 +127,154 @@ test('Grok provider issues a background call even after an earlier foreground sc
   assert.equal(seen.at(-1).backgroundResult, true);
   assert.equal(interim[1].choices[0].delta.content, 'interim-answer');
   assert.equal((await send([user('wake')]))[1].choices[0].delta.content, finalText);
+});
+
+// The same things as each wire spells them. `read` takes an answer apart, `result` is a tool's result on its way back.
+const wires = {
+  '/v1/messages': { key: 'messages', advertise: name => ({ name, input_schema: {} }), assistant: content => ({ role: 'assistant', content: [{ type: 'text', text: content }] }),
+    result: (id, text, is_error) => user([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }], is_error }]),
+    error: (type, message) => ({ type: 'error', error: { type, message } }),
+    read(frames) {
+      const said = kind => frames.filter(frame => frame.delta?.type === kind), use = frames.find(frame => frame.content_block?.type === 'tool_use');
+      return { text: said('text_delta').map(frame => frame.delta.text).join(''), end: frames.at(-2).delta.stop_reason, order: frames.filter(frame => frame.content_block).map(frame => [frame.index, frame.content_block.type]),
+        call: use && { id: use.content_block.id, name: use.content_block.name, args: said('input_json_delta')[0].delta.partial_json } };
+    } },
+  '/v1/responses': { key: 'input', advertise: name => ({ type: 'function', name }), assistant: text => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }),
+    result: (id, output) => ({ type: 'function_call_output', call_id: id, output }),
+    error: (type, message) => ({ error: { message, type, param: null, code: null } }),
+    read(frames) {
+      const { status, output } = frames.at(-1).response, said = output.find(item => item.type === 'message'), use = output.find(item => item.call_id);
+      assert.deepEqual(frames.map(frame => frame.sequence_number), frames.map((_, i) => i));
+      assert.deepEqual(frames.filter(frame => frame.type === 'response.output_item.done').map(frame => frame.item), output);
+      const args = use?.arguments ?? use?.input, text = said?.content[0].text ?? '';
+      assert.equal(frames.filter(frame => frame.type.endsWith('.delta')).map(frame => frame.delta).join(''), text + (args ?? ''));
+      return { text, end: status, order: output.map((item, i) => [i, item.type]), call: use && { id: use.call_id, name: use.name, args } };
+    } },
+  '/v1/chat/completions': { key: 'messages', advertise: name => ({ type: 'function', function: { name } }), assistant: content => ({ role: 'assistant', content }),
+    result: (id, content) => ({ role: 'tool', tool_call_id: id, content }),
+    error: (type, message) => ({ error: { message, type, param: null, code: null } }),
+    read(frames) {
+      const choices = frames.flatMap(frame => frame.choices ?? []), [use] = choices.flatMap(choice => choice.delta.tool_calls ?? []);
+      return { text: choices.map(choice => choice.delta.content ?? '').join(''), end: choices.at(-1).finish_reason,
+        order: choices.flatMap(({ delta }) => delta.content ? 'text' : delta.tool_calls ? delta.tool_calls[0].type : []).map((type, i) => [i, type]),
+        call: use && { id: use.id, name: (use.function ?? use.custom).name, args: use.function?.arguments ?? use.custom.input } };
+    } },
+};
+const [ends, calls, kinds] = [{ '/v1/messages': 'end_turn', '/v1/responses': 'completed', '/v1/chat/completions': 'stop' }, { '/v1/messages': 'tool_use', '/v1/responses': 'completed', '/v1/chat/completions': 'tool_calls' },
+  { '/v1/messages': ['text', 'tool_use'], '/v1/responses': ['message', 'function_call'], '/v1/chat/completions': ['text', 'function'] }];
+
+for (const [path, wire] of Object.entries(wires)) {
+  // `ask` sends a history and gives back the raw response, `say` the answer taken apart.
+  const talk = async t => {
+    const seen = [], script = {}, post = await fixture(t, request => { seen.push(request); return script.next; });
+    const ask = (items = [user(firstPrompt)], tools = ['Edit', 'Bash'].map(wire.advertise), signal) => post(path, { tools, [wire.key]: items }, signal);
+    return { seen, ask, async say(next, ...rest) { script.next = next; return wire.read(await events(await ask(...rest))); }, set(next) { script.next = next; } };
+  };
+
+  test(path + ': a reply object refuses a call with the error of its wire', async t => {
+    const { ask, set } = await talk(t);
+    for (const [status, type, anthropic = type] of [[400, 'invalid_request_error'], [429, 'rate_limit_error'], [500, 'server_error', 'api_error'], [529, 'server_error', 'overloaded_error']]) {
+      set({ status, message: 'no ' + status });
+      const refused = await ask(), { request_id, ...body } = await refused.json();
+      assert.equal(refused.status, status);
+      assert.equal(refused.headers.get('x-should-retry'), null);
+      assert.deepEqual(body, wire.error(path === '/v1/messages' ? anthropic : type, 'no ' + status));
+      assert.equal(typeof request_id, path === '/v1/messages' ? 'string' : 'undefined');
+    }
+    set({ status: 503, headers: { 'x-should-retry': 'false', 'retry-after': '2' } });
+    const { headers } = await ask();
+    assert.deepEqual([headers.get('x-should-retry'), headers.get('retry-after')], ['false', '2']);
+  });
+
+  test(path + ': a reply object says a text, calls a tool, or both in that order', async t => {
+    const { say } = await talk(t), args = { file_path: 'a', old_string: 'b' };
+    assert.deepEqual(await say({ text: 'said' }), { text: 'said', end: ends[path], order: [[0, kinds[path][0]]], call: undefined });
+    const { call: { id, ...call }, ...alone } = await say({ call: { name: 'Edit', args } });
+    assert.deepEqual([alone, call.name, JSON.parse(call.args)], [{ text: '', end: calls[path], order: [[0, kinds[path][1]]] }, 'Edit', args]);
+    assert.match(id, /^(toolu|call)_/);
+    const both = await say({ text: 'said', call: { name: 'Edit', args } });
+    assert.deepEqual([both.text, both.end, both.order, JSON.parse(both.call.args)], ['said', calls[path], [[0, kinds[path][0]], [1, kinds[path][1]]], args]);
+    assert.equal((await say({ call: { name: 'Edit', args: '{"file_path":' } })).call.args, '{"file_path":', 'arguments that are not JSON go out as they are');
+  });
+
+  test(path + ': `run` calls the shell tool the request advertises', async t => {
+    const { say, ask, set, seen } = await talk(t);
+    for (const name of ['exec_command', 'Bash', 'bash', 'shell', 'Shell']) {
+      const { call } = await say({ run: 'echo hi' }, undefined, ['Edit', name].map(wire.advertise));
+      assert.equal(call.name, name);
+      assert.deepEqual(JSON.parse(call.args), name === 'exec_command' ? { cmd: 'echo hi' } : { command: 'echo hi', description: 'fixture' });
+      assert.equal(seen.at(-1).shell, name);
+      // The command is answered like the provider's own.
+      const answer = await say(undefined, [user(firstPrompt), wire.result(call.id, 'fixture-ok')], ['Edit', name].map(wire.advertise));
+      assert.deepEqual([answer.text, seen.at(-1).output], [finalText, true]);
+    }
+    set({ run: 'echo hi' });
+    const refused = await ask(undefined, [wire.advertise('Edit')]);
+    assert.equal(refused.status, 400);
+    assert.match((await refused.json()).error.message, /advertises no shell tool/);
+  });
+
+  test(path + ': `hold` opens the answer and sends nothing, and `after` answers when its promise resolves', async t => {
+    const { ask, say, set } = await talk(t), abort = new AbortController();
+    set({ hold: true });
+    const held = await ask(undefined, undefined, abort.signal);
+    assert.deepEqual([held.status, held.headers.get('content-type')], [200, 'text/event-stream']);
+    const event = held.body.getReader().read();
+    assert.equal(await Promise.race([event, delay(150, 'nothing')]), 'nothing');
+    abort.abort();
+    await assert.rejects(event, { name: 'AbortError' });
+    for (const [reply, text] of [[{ text: 'late' }, 'late'], [{}, finalText]]) {
+      const gate = Promise.withResolvers(), late = say({ ...reply, after: gate.promise }, undefined, []);
+      assert.equal(await Promise.race([late, delay(150, 'nothing')]), 'nothing');
+      gate.resolve();
+      assert.equal((await late).text, text);
+    }
+  });
+
+  test(path + ': the summary tells a turn from a title, a message from a result, and keeps no more than its bounds', async t => {
+    const { say, seen } = await talk(t), system = { role: path === '/v1/responses' ? 'developer' : 'system', content: 'x'.repeat(3000) };
+    // Claude puts a system message behind the prompt.
+    const start = [user('context'), user(firstPrompt), system];
+    const { call } = await say({ run: 'false' }, start);
+    const { turn, shell, role, text, began, result } = seen.at(-1);
+    assert.deepEqual({ turn, shell, role, text, began, result }, { turn: true, shell: 'Bash', role: 'user', text: 'context\n' + firstPrompt, began: 'context\n' + firstPrompt, result: null });
+    for (const tools of [[], ['session_title']]) {
+      await say(undefined, start, tools.map(wire.advertise));
+      assert.deepEqual([seen.at(-1).turn, seen.at(-1).shell], [false, undefined]);
+    }
+    // A steer that arrives behind a command's result hides neither.
+    const history = [...start, wire.assistant('Let me see.'), wire.result(call.id, 'exit 1', true)];
+    await say({ text: 'ok' }, history);
+    assert.deepEqual([seen.at(-1).role, seen.at(-1).text, seen.at(-1).result], [path === '/v1/messages' ? 'user' : 'tool', '', { error: path === '/v1/messages' ? true : null, text: 'exit 1' }]);
+    await say({ text: 'ok' }, [...history, user('Also this.')]);
+    assert.deepEqual([seen.at(-1).role, seen.at(-1).text, seen.at(-1).result.text, seen.at(-1).began], ['user', 'Also this.', 'exit 1', 'context\n' + firstPrompt]);
+    await say({ text: 'ok' }, [user('a'.repeat(5000) + 'end'), wire.assistant('on'), wire.result('id', 'why' + 'b'.repeat(5000)), user('c'.repeat(5000) + 'steer')]);
+    const long = seen.at(-1);
+    assert.deepEqual([long.began.length, long.text.length, long.result.text.length], [2000, 2000, 2000]);
+    assert.ok(long.began.endsWith('end') && long.text.endsWith('steer') && long.result.text.startsWith('why'));
+  });
+}
+
+test('a custom tool gets its plain text on the two wires that have them', async t => {
+  let reply = { text: 'Patching.', call: { name: 'apply_patch', args: '*** Begin Patch\n' } };
+  const seen = [], post = await fixture(t, request => { seen.push(request); return reply; }), items = [user(firstPrompt)];
+  const codex = await events(await post('/v1/responses', { tools: [{ type: 'function', name: 'exec_command' }, { type: 'custom', name: 'apply_patch' }], input: items }));
+  const [said, called] = codex.at(-1).response.output;
+  assert.deepEqual([said.type, called.type, called.name, called.input], ['message', 'custom_tool_call', 'apply_patch', '*** Begin Patch\n']);
+  assert.deepEqual(codex.filter(frame => frame.type.startsWith('response.custom_tool_call_input')).map(frame => frame.delta ?? frame.input), [called.input, called.input]);
+  assert.deepEqual(wires['/v1/responses'].read(codex).order, [[0, 'message'], [1, 'custom_tool_call']]);
+  reply = { text: 'ok' };
+  await events(await post('/v1/responses', { input: [...items, called, { type: 'custom_tool_call_output', call_id: called.call_id, output: 'No match' }] }));
+  assert.deepEqual(seen.at(-1).result, { error: null, text: 'No match' });
+  // Copilot, for a GPT model.
+  reply = { call: { name: 'apply_patch', args: '*** Begin Patch\n' } };
+  const copilot = await events(await post('/v1/chat/completions', { tools: [{ type: 'function', function: { name: 'bash' } }, { type: 'custom', custom: { name: 'apply_patch' } }], messages: items }));
+  const { id, ...call } = copilot[1].choices[0].delta.tool_calls[0];
+  assert.deepEqual(call, { index: 0, type: 'custom', custom: { name: 'apply_patch', input: '*** Begin Patch\n' } });
+  // Codex's newest models have their tools in the input, by namespace.
+  reply = { call: { name: 'exec', args: 'text(1);' } };
+  const script = await events(await post('/v1/responses', { input: [{ type: 'additional_tools', tools: [{ type: 'namespace', name: 'functions', tools: [{ type: 'custom', name: 'exec' }, { type: 'function', name: 'wait' }] }] }, ...items] }));
+  assert.deepEqual([script.at(-1).response.output[0].type, seen.at(-1).tools, seen.at(-1).turn], ['custom_tool_call', ['exec', 'wait'], true]);
 });
 
 const row = (pid, ppid, pgid, command, born = 'then') => ({ pid, ppid, pgid, born, stat: 'S', command });
@@ -285,6 +434,38 @@ test("an unverified cleanup stops the CLI's other scenarios and no other CLI's",
   assert.equal(results[1], 'claude two fail previous cleanup unverified');
   assert.match(results[2], /^codex one fail no expected file/);
   assert.deepEqual(played, ['claude', 'codex', 'codex']);
+});
+
+test("a scenario's replies answer its turns' own requests in order, and one too many is refused", async t => {
+  // Shared by the three runs of --accept, so a run must not use it up.
+  const replies = [{ text: 'one' }, { run: 'echo two' }], seen = [];
+  const play = async ({ url, script, requests }) => {
+    for (const [path, { key, advertise, read }] of Object.entries(wires)) {
+      const ask = names => fetch(url + path, { method: 'POST', body: JSON.stringify({ model: 'fixture', tools: names.map(advertise), [key]: [user(firstPrompt)] }) });
+      const say = async (...names) => read(await events(await ask(names)));
+      script(replies);
+      const said = [await say(), await say('Edit', 'Bash'), await say('session_title'), await say('Edit', 'Bash')];
+      assert.deepEqual(said.map(({ text, call }) => call ? JSON.parse(call.args).command : text), [finalText, 'one', finalText, 'echo two']);
+      const refused = await ask(['Edit', 'Bash']);
+      assert.deepEqual([refused.status, (await refused.json()).error.message], [400, 'the scenario scripted no further reply']);
+    }
+    seen.push(requests.length);
+  };
+  const { code, text } = await simulate(t, { accept: true, scenarios: { list: { tools: ['claude'], play } } });
+  assert.equal(code, 0, text);
+  assert.deepEqual(seen, [15, 15, 15]);
+});
+
+test('an error in a script fails the scenario with its text, also one in `after`', async t => {
+  for (const respond of [() => assert.fail('not this one'), () => ({ text: 'never', after: Promise.reject(new Error('not this one')) })]) {
+    const play = async ({ url, script, signal }) => {
+      script(respond);
+      await fetch(url + '/v1/messages', { method: 'POST', body: '{"messages":[]}', signal }).then(response => response.text());
+    };
+    const { code, lines } = await simulate(t, { scenarios: { broken: { tools: ['claude'], play } } });
+    assert.equal(code, 1);
+    assert.match(lines[0], /^claude broken fail \d+ms not this one$/);
+  }
 });
 
 test('an interrupted pass stops what it started and runs nothing more', async t => {

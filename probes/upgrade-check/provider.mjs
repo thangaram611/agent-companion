@@ -13,8 +13,9 @@ export function configureGrokFixture(env, url, customModel = true) {
     'api_key = "fixture"\napi_backend = "chat_completions"\ncontext_window = 32768\nsupports_reasoning_effort = true\n', { mode: 0o600 });
 }
 
+const stream = { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' };
 const sse = (res, events, hold = false) => {
-  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+  res.writeHead(200, stream);
   for (const event of events) {
     if (event.type) res.write('event: ' + event.type + '\n');
     res.write('data: ' + (event === '[DONE]' ? event : JSON.stringify(event)) + '\n\n');
@@ -22,52 +23,84 @@ const sse = (res, events, hold = false) => {
   }
   res.end();
 };
-const reply = (model, block, deltas, stopReason) => [
-  { type: 'message_start', message: { id: `msg_${randomUUID().slice(0, 8)}`, type: 'message', role: 'assistant', model, content: [],
-    stop_reason: null, stop_sequence: null, usage: { input_tokens: 11, output_tokens: 1 } } },
-  { type: 'content_block_start', index: 0, content_block: block },
-  ...deltas.map(delta => ({ type: 'content_block_delta', index: 0, delta })),
-  { type: 'content_block_stop', index: 0 },
-  { type: 'message_delta', delta: { stop_reason: stopReason, stop_sequence: null }, usage: { output_tokens: 7 } },
-  { type: 'message_stop' },
-];
 export const finalText = 'fixture-done';
 export const firstPrompt = 'Run the upgrade fixture.';
 export const followUp = 'Repeat the upgrade fixture.';
 const command = 'echo fixture-ok';
 const childPrompt = 'Reply with just child-done.';
 
-function responses(res, model, call, hold) {
+// Each wire says a text, a call, or the text and then the call. Arguments given as a string go out as they are.
+const written = args => typeof args === 'string' ? args : JSON.stringify(args);
+
+function messages(res, model, text, call, hold) {
+  const blocks = [...(text ? [[{ type: 'text', text: '' }, { type: 'text_delta', text }]] : []),
+    ...(call ? [[{ type: 'tool_use', id: call.id, name: call.name, input: {} }, { type: 'input_json_delta', partial_json: written(call.args) }]] : [])];
+  sse(res, [
+    { type: 'message_start', message: { id: `msg_${randomUUID().slice(0, 8)}`, type: 'message', role: 'assistant', model, content: [],
+      stop_reason: null, stop_sequence: null, usage: { input_tokens: 11, output_tokens: 1 } } },
+    ...blocks.flatMap(([content_block, delta], index) => [{ type: 'content_block_start', index, content_block },
+      { type: 'content_block_delta', index, delta }, { type: 'content_block_stop', index }]),
+    { type: 'message_delta', delta: { stop_reason: call ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 7 } },
+    { type: 'message_stop' },
+  ], hold);
+}
+
+function responses(res, model, text, call, hold) {
   const id = 'resp_' + randomUUID();
-  const item = call
-    ? { type: 'function_call', id: 'fc_' + randomUUID(), call_id: call.id, name: call.name, arguments: JSON.stringify(call.args), status: 'completed' }
-    : { type: 'message', id: 'msg_' + randomUUID(), role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: finalText, annotations: [] }] };
-  const response = { id, object: 'response', model, created_at: Math.floor(Date.now() / 1000) };
+  const said = text && { type: 'message', id: 'msg_' + randomUUID(), role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] };
+  const called = call && (call.custom
+    ? { type: 'custom_tool_call', id: 'ctc_' + randomUUID(), call_id: call.id, name: call.name, input: written(call.args), status: 'completed' }
+    : { type: 'function_call', id: 'fc_' + randomUUID(), call_id: call.id, name: call.name, arguments: written(call.args), status: 'completed' });
+  const output = [said, called].filter(Boolean), response = { id, object: 'response', model, created_at: Math.floor(Date.now() / 1000) };
+  const parts = (item, output_index) => {
+    const at = { output_index, item_id: item.id }, part = item.content?.[0];
+    const field = item === said ? 'content' : call.custom ? 'input' : 'arguments', kind = call?.custom ? 'custom_tool_call_input' : 'function_call_arguments';
+    return [
+      { type: 'response.output_item.added', output_index, item: { ...item, status: 'in_progress', [field]: part ? [] : '' } },
+      ...(part ? [
+        { type: 'response.content_part.added', ...at, content_index: 0, part: { ...part, text: '' } },
+        { type: 'response.output_text.delta', ...at, content_index: 0, delta: text },
+        { type: 'response.output_text.done', ...at, content_index: 0, text },
+        { type: 'response.content_part.done', ...at, content_index: 0, part },
+      ] : [
+        { type: `response.${kind}.delta`, ...at, delta: item[field] },
+        { type: `response.${kind}.done`, ...at, [field]: item[field] },
+      ]),
+      { type: 'response.output_item.done', output_index, item },
+    ];
+  };
   sse(res, [
     { type: 'response.created', response: { ...response, status: 'in_progress', output: [] } },
-    { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', ...(call ? { arguments: '' } : { content: [] }) } },
-    ...(!call ? [{ type: 'response.content_part.added', output_index: 0, content_index: 0, item_id: item.id, part: { ...item.content[0], text: '' } }] : []),
-    call ? { type: 'response.function_call_arguments.delta', output_index: 0, item_id: item.id, delta: item.arguments }
-      : { type: 'response.output_text.delta', output_index: 0, item_id: item.id, content_index: 0, delta: finalText },
-    call ? { type: 'response.function_call_arguments.done', output_index: 0, item_id: item.id, arguments: item.arguments }
-      : { type: 'response.output_text.done', output_index: 0, item_id: item.id, content_index: 0, text: finalText },
-    ...(!call ? [{ type: 'response.content_part.done', output_index: 0, content_index: 0, item_id: item.id, part: item.content[0] }] : []),
-    { type: 'response.output_item.done', output_index: 0, item },
-    { type: 'response.completed', response: { ...response, status: 'completed', output: [item], usage: { input_tokens: 11, output_tokens: 7, total_tokens: 18 } } },
+    ...output.flatMap(parts),
+    { type: 'response.completed', response: { ...response, status: 'completed', output, usage: { input_tokens: 11, output_tokens: 7, total_tokens: 18 } } },
   ].map((event, sequence_number) => ({ ...event, sequence_number })), hold);
 }
 
-function chat(res, model, call, hold, text = finalText) {
+function chat(res, model, text, call, hold) {
   const base = { id: 'chatcmpl-' + randomUUID(), object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model };
   const chunk = (delta, finish_reason = null) => ({ ...base, choices: [{ index: 0, delta, finish_reason }] });
   sse(res, [
     chunk({ role: 'assistant' }),
-    chunk(call ? { tool_calls: [{ index: 0, id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }] }
-      : { content: text }),
+    ...(text ? [chunk({ content: text })] : []),
+    ...(call ? [chunk({ tool_calls: [{ index: 0, id: call.id, ...(call.custom ? { type: 'custom', custom: { name: call.name, input: written(call.args) } }
+      : { type: 'function', function: { name: call.name, arguments: written(call.args) } }) }] })] : []),
     chunk({}, call ? 'tool_calls' : 'stop'),
     { ...base, choices: [], usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 } },
     '[DONE]',
   ], hold);
+}
+
+const wires = { '/v1/messages': messages, '/v1/responses': responses, '/v1/chat/completions': chat };
+
+// The error types of https://platform.claude.com/docs/en/api/errors. OpenAI's body has no type of its own around it.
+const refusals = { 401: 'authentication_error', 402: 'billing_error', 403: 'permission_error', 404: 'not_found_error', 413: 'request_too_large',
+  429: 'rate_limit_error', 504: 'timeout_error', 529: 'overloaded_error' };
+function refuse(res, path, { status, message = 'fixture failure', headers }) {
+  const body = path === '/v1/messages'
+    ? { type: 'error', error: { type: refusals[status] ?? (status < 500 ? 'invalid_request_error' : 'api_error'), message }, request_id: 'req_' + randomUUID() }
+    : { error: { message, type: status === 429 ? 'rate_limit_error' : status < 500 ? 'invalid_request_error' : 'server_error', param: null, code: null } };
+  res.writeHead(status, { 'content-type': 'application/json', ...headers });
+  res.end(JSON.stringify(body));
 }
 
 // Inspect only native tool results and visible message text. Never retain request bodies.
@@ -82,6 +115,23 @@ function replayed(input) {
   const first = has('user', firstPrompt, -1);
   const answer = has('assistant', finalText, first);
   return first >= 0 && answer > first && has('user', followUp, answer) > answer;
+}
+
+// What the request says to the model, cut to the bound. `news` came after the model's last answer.
+const bound = 2000;
+const answered = item => item.role === 'assistant' || item.type === 'function_call' || item.type === 'custom_tool_call';
+const asked = items => items.filter(item => item.role === 'user').flatMap(item => texts(item.content)).join('\n').slice(-bound);
+function resultIn(news) {
+  const [found] = news.flatMap(item => item.role === 'tool' || item.type?.endsWith('_call_output') ? [item]
+    : Array.isArray(item.content) ? item.content.filter(part => part.type === 'tool_result') : []);
+  // Only Messages marks an error.
+  return found ? { error: found.type === 'tool_result' ? Boolean(found.is_error) : null,
+    text: texts(found.output ?? found.content).join('\n').slice(0, bound) } : null;
+}
+function saying(input) {
+  const start = input.findIndex(answered), news = input.slice(input.findLastIndex(answered) + 1);
+  const last = news.findLast(item => !['system', 'developer'].includes(item.role));
+  return { role: last && (last.role ?? 'tool'), result: resultIn(news), text: asked(news), began: asked(start < 0 ? input : input.slice(0, start)) };
 }
 
 export function scriptedProvider(paths, observe = () => {}) {
@@ -100,18 +150,39 @@ export function scriptedProvider(paths, observe = () => {}) {
       res.writeHead(404, { 'content-type': 'application/json' });
       return res.end('{"type":"error","error":{"type":"not_found_error","message":"scripted stub"}}');
     }
-    const tools = (body.tools || []).map(tool => tool.name || tool.function?.name).filter(Boolean);
-    const shell = tools.find(name => ['exec_command', 'Bash', 'bash', 'shell', 'Shell'].includes(name));
     const input = [body.input, body.messages].find(Array.isArray) ?? [];
+    // Codex's newest models get their tools as an item of the input.
+    const later = input.flatMap(item => item.type === 'additional_tools' ? item.tools.flatMap(tool => tool.tools ?? tool) : []);
+    const advertised = [...body.tools || [], ...later]
+      .map(tool => ({ name: tool.name || tool.function?.name || tool.custom?.name, custom: tool.type === 'custom' }));
+    const tools = advertised.map(tool => tool.name).filter(Boolean);
+    const shell = tools.find(name => ['exec_command', 'Bash', 'bash', 'shell', 'Shell'].includes(name));
     const last = input.at(-1);
     const block = Array.isArray(last?.content) && last.content.find(part => part.type === 'tool_result');
     const resultId = block?.tool_use_id ?? last?.tool_call_id ?? last?.call_id;
     const result = issued.has(resultId) && (block || last.role === 'tool' || last.type === 'function_call_output');
     const output = Boolean(result && !block?.is_error && texts(block?.content ?? last.output ?? last.content)
       .some(text => /^\s*fixture-ok\s*$/m.test(shell === 'Shell' && text.startsWith('"') ? JSON.parse(text) : text)));
-    let call = shell && !result ? { name: shell, id: (path === '/v1/messages' ? 'toolu_' : 'call_') + randomUUID(),
-      args: shell === 'exec_command' ? { cmd: command } : { command, description: 'fixture' } } : null;
-    const mode = observe({ path, model: body.model, tools, call: call?.name, output, backgroundResult: Boolean(result && resultId === backgroundCall), replayed: replayed(input) });
+    const shellArgs = command => shell === 'exec_command' ? { cmd: command } : { command, description: 'fixture' };
+    const callId = (path === '/v1/messages' ? 'toolu_' : 'call_') + randomUUID();
+    let call = shell && !result ? { name: shell, id: callId, args: shellArgs(command) } : null;
+    const mode = observe({ path, model: body.model, call: call?.name, shell, output,
+      backgroundResult: Boolean(result && resultId === backgroundCall), replayed: replayed(input),
+      // Grok asks for a title with one tool, session_title.
+      turn: tools.length > 1, ...saying(input), tools });
+    if (mode && typeof mode === 'object') {
+      const { status, text, run, hold, after } = mode;
+      if (after || hold) req.socket.setTimeout(0); // The server drops a connection that says nothing for 20 s.
+      await after;
+      if (hold) { res.writeHead(200, stream); return res.flushHeaders(); }
+      if (status) return refuse(res, path, mode);
+      if (run && !shell) return refuse(res, path, { status: 400, message: 'the scenario scripted a command, and this request advertises no shell tool' });
+      const next = run ? { name: shell, args: shellArgs(run) } : mode.call;
+      if (next) issued.add(callId);
+      if (text || next) {
+        return wires[path](res, body.model, text, next && { ...next, id: callId, custom: advertised.find(tool => tool.name === next.name)?.custom });
+      }
+    }
     let chatText = finalText;
     if (shell === 'Shell') {
       if (['background', 'monitor', 'subagent'].includes(mode)) {
@@ -144,11 +215,8 @@ export function scriptedProvider(paths, observe = () => {}) {
       return res.end('{"error":{"message":"fixture failure"}}');
     }
     if (call) issued.add(call.id);
-    if (path === '/v1/chat/completions') return chat(res, body.model, call, hold, chatText);
-    if (path === '/v1/responses') return responses(res, body.model, call, hold);
-    if (call) return sse(res, reply(body.model, { type: 'tool_use', id: call.id, name: call.name, input: {} },
-      [{ type: 'input_json_delta', partial_json: JSON.stringify(call.args) }], 'tool_use'), hold);
-    return sse(res, reply(body.model, { type: 'text', text: '' }, [{ type: 'text_delta', text: finalText }], 'end_turn'));
+    // Messages holds only a call.
+    return wires[path](res, body.model, call ? null : chatText, call, hold && (call || path !== '/v1/messages'));
   });
   server.setTimeout(20_000, socket => socket.destroy());
   return server;

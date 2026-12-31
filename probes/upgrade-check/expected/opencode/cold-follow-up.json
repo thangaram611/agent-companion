@@ -200,7 +200,7 @@
         "work_summary": {
           "commands": [
             {
-              "command": "echo fixture-ok",
+              "command": "echo second-ok",
               "exitCode": 0,
               "status": "completed"
             }
