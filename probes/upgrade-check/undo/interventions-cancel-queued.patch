@@ -1,7 +1,7 @@
 scenario: interventions
 tools: claude
 expect: the message behind the one that was cut off reached the model
-undoes: the commit that sends cancel_queued. A cancel cut the turn off and Claude started the queued message at once, while the result said that it was never delivered.
+undoes: 13a8e92. A cancel cut the turn off and Claude started the queued message at once, while the result said that it was never delivered.
 
 diff --git a/bridge-server/adapters/claude.mjs b/bridge-server/adapters/claude.mjs
 index 3c82f31..bb8f0c6 100644
