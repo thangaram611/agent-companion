@@ -1,0 +1,20 @@
+scenario: subagent
+tools: copilot
+expect: status completed (completed in companion_status), expected failed
+undoes: the part of 229b310 that fails a job on the error in its saved session. Copilot ends the turn of a refused parent like an answered one.
+
+diff --git a/bridge-server/controller/controller.mjs b/bridge-server/controller/controller.mjs
+--- a/bridge-server/controller/controller.mjs
++++ b/bridge-server/controller/controller.mjs
+@@ -381,11 +381,6 @@
+     const { summary: workSummary, nativeError } = await this._workSummary(a, cleanup);
+     if (a.handedOff) return a.done.promise;
+     let terminal = a.record.terminal;
+-    if (terminal?.outcome === 'completed' && nativeError) {
+-      terminal = a.record.terminal = { ...terminal, outcome: 'failed', cause: 'companion_error', detail: nativeError.type,
+-        text: appendProviderError(terminal.text, nativeError.message) };
+-      this._recordTurn(a, terminal);
+-    }
+     const result = buildResult(a.record, {
+       workSummary,
+       outcome: terminal?.outcome || (cleanup.gone ? 'stopped' : 'failed'), cause: terminal?.cause || cause,

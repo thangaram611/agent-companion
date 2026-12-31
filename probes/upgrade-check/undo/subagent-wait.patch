@@ -1,0 +1,17 @@
+scenario: subagent
+tools: grok
+expect: answer "interim-answer", expected "interim-answer\n\nfixture-done"
+undoes: the part of d0f8780 that keeps a Grok job open while a subagent works in the background. Without it the job ends before the subagent has reported.
+
+diff --git a/lib/companion-registry.mjs b/lib/companion-registry.mjs
+--- a/lib/companion-registry.mjs
++++ b/lib/companion-registry.mjs
+@@ -106,7 +106,7 @@
+       } else if (method === '_x.ai/session_notification') {
+         const u = params.update;
+         switch (u.sessionUpdate) {
+-          case 'subagent_spawned': subagents.add(u.subagent_id); uncounted.add(u.subagent_id); break;
++          case 'subagent_spawned': uncounted.add(u.subagent_id); break;
+           case 'subagent_finished': subagents.delete(u.subagent_id); break;
+           case 'turn_completed': if (u.prompt_id === prompt) prompt = null; break;
+           default: return false;

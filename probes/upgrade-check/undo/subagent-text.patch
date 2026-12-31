@@ -1,0 +1,16 @@
+scenario: subagent
+tools: copilot
+expect: answer "child-said\n\nfixture-done", expected "fixture-done"
+undoes: f427e9d. A Copilot subagent's text ran into the answer of its parent.
+
+diff --git a/lib/companion-registry.mjs b/lib/companion-registry.mjs
+--- a/lib/companion-registry.mjs
++++ b/lib/companion-registry.mjs
+@@ -285,7 +285,6 @@
+       // Copilot's own lines have none, such as `Info: <file>`. A subagent's text and lines name
+       // the agent. A retry starts the reply again as a new message.
+       aside: ({ messageId, content, _meta }) => {
+-        if (_meta?.['github.com/copilot']?.agentId) return 'subagent';
+         const [, kind] = !messageId && /^(Info|Warning|Error): /.exec(content?.text) || [];
+         return kind && kind !== 'Error' && /\bretrying\b/i.test(content.text) ? 'retry' : kind?.toLowerCase();
+       },
