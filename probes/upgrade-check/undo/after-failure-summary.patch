@@ -1,0 +1,30 @@
+scenario: after-failure
+tools: copilot
+expect: the second job has the first job's error: failed
+undoes: ae15031. A Copilot job was judged by the whole saved session, so one refused job made every later job on its thread fail with the old error.
+
+diff --git a/lib/companion-registry.mjs b/lib/companion-registry.mjs
+index 9ccc0cf..4d08834 100644
+--- a/lib/companion-registry.mjs
++++ b/lib/companion-registry.mjs
+@@ -195,7 +195,7 @@ export const COMPANIONS = {
+   copilot: {
+     id: 'copilot',
+     runtime: {
+-      adapterKind: 'acp', reader: copilotReader, turnSelection: 'time-window',
++      adapterKind: 'acp', reader: copilotReader, turnSelection: 'session',
+       nativeDefault: "the account's default",
+     },
+     displayName: 'GitHub Copilot CLI',
+diff --git a/lib/work-summary.mjs b/lib/work-summary.mjs
+index 8510cc1..b990215 100644
+--- a/lib/work-summary.mjs
++++ b/lib/work-summary.mjs
+@@ -22,6 +22,7 @@ function clipCommand(command) {
+ 
+ export function selectTurnItems(items, { companion, nativeTurnId, nativeTurnIds, interventions = [], startedAt, finishedAt }) {
+   const selection = COMPANIONS[companion]?.runtime?.turnSelection;
++  if (selection === 'session') return items;
+   if (selection === 'time-window') {
+     const selected = items.filter(item => {
+       const at = typeof item.at === 'number' ? item.at : Date.parse(item.at);

@@ -1,0 +1,24 @@
+scenario: after-failure
+tools: copilot grok
+expect: the follow-up ran without the first task
+undoes: the rule that 2c13772 tightened, that a follow-up never runs without the first task. Here the bridge opens a new session in place of the saved one and does not say so.
+
+diff --git a/bridge-server/adapters/acp.mjs b/bridge-server/adapters/acp.mjs
+--- a/bridge-server/adapters/acp.mjs
++++ b/bridge-server/adapters/acp.mjs
+@@ -251,13 +251,12 @@ export class AcpAdapter {
+     try {
+       if (historyId != null) {
+         if (!this.capabilities.loadsHistory || !conn.agentCapabilities?.loadSession) throw failure('HistoryUnavailable');
+-        await conn.loadSession(historyId, this.cwd);
+-        this.sessionId = historyId;
++        this.sessionId = await conn.createSession(this.cwd);
+       } else {
+         this.sessionId = await conn.createSession(this.cwd);
+         if (!this.sessionId) throw failure('HistoryUnavailable');
+       }
+-      return { historyId: this.sessionId, effectiveModel: conn.effectiveModel, effectiveEffort: conn.effectiveEffort };
++      return { historyId: historyId ?? this.sessionId, effectiveModel: conn.effectiveModel, effectiveEffort: conn.effectiveEffort };
+     } catch (err) {
+       if (err.code === -32000) {
+         // The native message plus the descriptor's sign-in steps is the whole explanation.
