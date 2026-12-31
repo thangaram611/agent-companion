@@ -514,7 +514,7 @@ export class Controller {
   }
   // Reconciles a thread's last job at bridge start and before a follow-up, never for
   // an observer. It never signals or takes over an old runtime: only positive absence
-  // permits recovery, and a helper left in the root's group counts as present. A job
+  // permits recovery, and a helper left in a group of the job counts as present. A job
   // without a saved result belongs to the bridge or watcher that runs it while that lives.
   async recover({ thread }) {
     this._requireThread(thread);

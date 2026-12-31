@@ -574,9 +574,10 @@ model/cost fields; absent usage is never invented as zero.
 
 Each job gets its own supervisor: `spawn`, `recordDescendant`, `census`,
 `terminate` and `verifyGone`. It records pid/pgid and samples descendants every 2 s.
-A command pid that OpenCode reports only brings that sample forward: the process is
+A command pid that OpenCode reports brings that sample forward. The process is
 adopted when the listing shows it as a descendant of one the job owns, and never
-because of its number. Codex reports no pid, and the sample finds its commands.
+because of its number. If the process has exited, its number still names the group it
+led (below). Codex reports no pid, and the sample finds its commands.
 A `ps` that fails or exceeds its 1 s cap while recording a reported pid is noted
 as `censusError`, as the periodic census notes its own, and never ends the job.
 Before 2026-11-18 such a failure failed three healthy Codex jobs as `ProviderLost`.
@@ -590,17 +591,21 @@ again and can still identify the root and its descendants. If it cannot, it kill
 the root through its child handle and reports `cleanup_unverified` with the `ps`
 error, about 10 s after the spawn. Before 2026-12-23 one missed listing failed
 the start, and one missed during the close could leave the tree running.
-Once the root has exited, ancestry no longer finds what it left. Each
-listing then adopts the processes in the group the root led, but none older than the
-root. A listing that shows another process at the root's pid means that the group died
+Once a parent has exited, ancestry no longer finds what it left. Each listing then
+adopts by group, but nothing older than the root. The root's own group counts once the
+root has exited. A CLI starts a command in a group of its own (measured on all but
+Antigravity), so the record also keeps, as `groups`, the groups of the job's living
+processes. They count while the CLI runs too. A listing that shows another process at the root's pid means that the group died
 and its number was reused. The record then drops the group number for good, so the
-watcher and recovery adopt nothing by it either. If no listing ever
+watcher and recovery adopt nothing by it either. A command's group is dropped the same
+way, and also when a listing shows it empty. A listing never drops a group that was
+recorded while it ran, because it can be too old to show it. If no listing ever
 named the root, the second before the spawn stands in for its birth. Adopted
 processes are signalled by pid, not by group, and verified like any recorded
 process. The cleanup watcher does the same from the saved record when the root it
 names is missing from the listing, and adds what it finds to that record.
 Recovery applies the same rule to a saved record, but signals nothing and saves
-nothing about a survivor: a living helper in the group means the tree is not gone.
+nothing about a survivor: a living helper in one of these groups means the tree is not gone.
 Neither the watcher nor recovery verifies the tree of a root that was never named: a pid
 without a birth time cannot be told from a later process with the same number.
 Recovery runs at bridge start and before a follow-up whose previous job is not closed.
@@ -1268,7 +1273,9 @@ on either host. Step 4 will publish the companion qualification report.
   only refused older processes. Saved results hold four attempts to signal a process of
   another user (EPERM), three on 2026-11-09 and one on 2026-12-18, after the guard. A
   process of the same user would have been stopped without a trace. The Codex adapter no
-  longer reports the number, and ancestry decides about every reported pid.
+  longer reports the number, and ancestry decides about every reported pid. Since
+  2026-12-31 a reported number whose process has exited also names a group of the job, so
+  only an adapter whose provider reports real pids may call `recordDescendant`. OpenCode does.
 
 **Historical Phase 2 host findings (2026-11-05)**
 
@@ -1333,6 +1340,18 @@ These passive fixtures establish host signals, not the shipped cleanup implement
   before it started the helper, which then had no living parent to be found
   through. After a bridge loss the watcher left the helper of a root that exited
   after the handoff in 20 of 20 runs. All three now adopt the group.
+- **A living CLI does not mean its commands left nothing (2026-12-31).** With
+  `sleep 5; sleep 320 & echo $!` as the command, the shell's group was on record in
+  6 of 6 jobs on each of Claude, Copilot, OpenCode and Grok. The helper started after the
+  last listing that showed its shell, so ancestry never found it. It outlived all 24 jobs,
+  each reported `gone: true` with no survivor. With the groups on record none of 24 did.
+  A shell that returns at once is on record only by chance: its helper outlived 9 of 9
+  jobs on Claude, 11 of 11 on Copilot, 7 of 9 on Grok and 6 of 7 on OpenCode. OpenCode
+  reports the shell's pid, and with that number kept none of 6 did. Codex stopped the
+  helper itself, before the model's next request. The other three name the pid of an
+  ordinary command in no event; Copilot's log has it. macOS `ps` prints 0 for every session
+  id, and hides the environment of its own programs such as `/bin/sleep`, so neither finds
+  the helper.
 - **A group signal is no surer than a signal per pid once the root has exited
   (2026-12-23).** With a helper that ignores SIGTERM and starts a process every
   20 ms, one process outlived the group's SIGKILL in 12 of 12 runs on macOS, and

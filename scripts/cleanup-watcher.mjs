@@ -7,7 +7,7 @@ import { systemClock } from '../bridge-server/controller/clock.mjs';
 
 // The watcher owns no provider protocol and can never resume or deliver work.
 // It writes the fenced, immutable result for this job, and adds itself as the owner, any
-// process it finds and a reused group number to the job record: recovery has that record alone.
+// process it finds and the groups that are still the job's to the job record: recovery has that record alone.
 export async function cleanupJob({ job, records = new Records(), clock = systemClock, createSupervisor = (opts) => new ProcessSupervisor(opts) }) {
   const threadRecord = records.readThread(job.thread);
   const current = records.readJob(job.jobId);
@@ -17,7 +17,8 @@ export async function cleanupJob({ job, records = new Records(), clock = systemC
   }
   let saved = job.processes;
   const onRecord = (processes) => {
-    if (processes.processes.length === saved?.processes.length && processes.owner?.pid === saved.owner?.pid && processes.pgid === saved.pgid) return;
+    if (processes.processes.length === saved?.processes.length && processes.owner?.pid === saved.owner?.pid && processes.pgid === saved.pgid
+      && String(processes.groups) === String(saved.groups)) return;
     try { records.writeJob({ ...current, processes }, 'watcher'); saved = processes; }
     catch {} // A record that cannot be written must not stop the signals.
   };

@@ -223,7 +223,7 @@ function savedRoot(birthTime, rows, signal = () => {}) {
   const root = { pid: 990000, pgid: 990000, birthTime };
   const supervisor = new ProcessSupervisor({ record: { ...root, processes: birthTime ? [root] : [] }, processTable: async () => new Map(table),
     signal: (pid, sig) => { signals.push([pid, sig]); signal(table, pid, sig); } });
-  return { supervisor, signals };
+  return { supervisor, signals, table };
 }
 
 test('a census records the process that takes it as the owner, and a check names only another living one', async () => {
@@ -292,6 +292,61 @@ for (const named of [undefined, at(5)]) test(`a listing that still shows the roo
   rows.delete(pgid);
   assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
   assert.deepEqual(signals, [[990001, 'SIGTERM']]);
+});
+
+// Every CLI gives a command a group of its own, led by the command's shell.
+const cli = { pid: 990000, pgid: 990000, ppid: 1, birthTime: at(1) }, shell = { pid: 990010, pgid: 990010, ppid: 990000, birthTime: at(3) };
+const helper = { pid: 990011, pgid: 990010, ppid: 1, birthTime: at(4) };
+const obey = (table, pid) => table.delete(pid);
+
+test('a helper that a command left in its group is stopped and verified after its shell has exited', async () => {
+  const { supervisor, signals, table } = savedRoot(at(1), [cli, shell], obey);
+  await supervisor.census();
+  table.delete(shell.pid); table.set(helper.pid, helper);
+  assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(signals, [[-990000, 'SIGTERM'], [990000, 'SIGTERM'], [990011, 'SIGTERM']], 'by pid only in the group of the command');
+  const stuck = savedRoot(at(1), [cli, shell], (table, pid) => { if (pid !== helper.pid) table.delete(pid); });
+  await stuck.supervisor.census();
+  stuck.table.delete(shell.pid); stuck.table.set(helper.pid, helper);
+  const evidence = await stuck.supervisor.terminate({ graceMs: 0 });
+  assert.equal(evidence.gone, false); assert.deepEqual(evidence.survivors.map((p) => p.pid), [990011]);
+});
+
+test('a shell that has exited when its pid is reported still names its group, and a stranger’s number names none', async () => {
+  const stranger = [{ pid: 990020, pgid: 990020, birthTime: at(4) }, { pid: 990021, ppid: 990020, pgid: 990020, birthTime: at(4) }];
+  const { supervisor, signals } = savedRoot(at(1), [cli, helper, ...stranger], obey);
+  assert.equal(await supervisor.recordDescendant(shell.pid), false);
+  assert.equal(await supervisor.recordDescendant(990020), false);
+  assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
+  assert.deepEqual(signals.map(([pid]) => pid), [-990000, 990000, 990011]);
+});
+
+test('a listing that began before a command was reported does not give up its group', async () => {
+  for (const order of [[0, 1], [1, 0]]) {
+    const listings = [], signals = [];
+    const supervisor = new ProcessSupervisor({ clock: new ManualClock(), record: { ...cli, processes: [cli] }, signal: (pid) => signals.push(pid),
+      processTable: () => new Promise((resolve) => listings.push((rows) => resolve(new Map(rows.map((row) => [row.pid, row]))))) });
+    const found = [supervisor.census(), supervisor.recordDescendant(shell.pid)];
+    for (const n of order) { listings[n](n ? [cli, helper] : [cli]); await found[n]; }
+    const checked = supervisor.verifyGone();
+    listings[2]([helper]);
+    assert.deepEqual((await checked).survivors.map((p) => p.pid), [helper.pid]);
+  }
+});
+
+test('a command’s group number is the job’s until a listing shows it empty or under a process that is not on record', async () => {
+  const left = { ...helper, birthTime: at(7) }, other = { ...shell, ppid: 1, birthTime: at(6) };
+  for (const between of [[], [other, left]]) {
+    const { supervisor, signals, table } = savedRoot(at(1), [cli, shell], obey);
+    await supervisor.census();
+    assert.deepEqual(supervisor.serialize().groups, [990010]);
+    table.delete(shell.pid);
+    for (const row of between) table.set(row.pid, row);
+    await supervisor.census();
+    table.delete(other.pid); table.set(left.pid, left);
+    assert.equal((await supervisor.terminate({ graceMs: 0 })).gone, true);
+    assert.deepEqual(signals, [[-990000, 'SIGTERM'], [990000, 'SIGTERM']]);
+  }
 });
 
 test('a zombie counts as gone, and a zombie root still leaves its group to the job', async () => {

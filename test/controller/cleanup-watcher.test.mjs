@@ -156,6 +156,49 @@ test('a group number that the watcher saw reused is saved as no longer the job�
   assert.equal(records.readJob(job.jobId).processes.pgid, null);
 });
 
+// A bridge's record of a job whose command had a shell in a group of its own, and that shell has exited since.
+const later = (second) => `Wed Dec 23 10:00:0${second} 2026`;
+const cli = { pid: 990000, ppid: 1, pgid: 990000, birthTime: later(1) }, shell = { pid: 990010, ppid: 990000, pgid: 990010, birthTime: later(3) };
+const helper = { pid: 990011, ppid: 1, pgid: 990010, birthTime: later(4) };
+async function commandJob(jobId) {
+  const bridge = new ProcessSupervisor({ record: { ...cli, processes: [cli] }, processTable: async () => new Map([cli, shell].map((row) => [row.pid, row])) });
+  await bridge.census();
+  const records = makeRecords(), job = { ...records.begin(input(jobId), 0), processes: bridge.serialize() };
+  return { records, job };
+}
+
+test('the watcher stops a helper that a command left in its group, from the saved record alone', async () => {
+  const { records, job } = await commandJob('left-in-group'), rows = new Map([[helper.pid, helper]]), signals = [];
+  records.handoff(job);
+  const result = await runCleanup({ records, job: records.readJob(job.jobId), createSupervisor: (options) => new ProcessSupervisor({ ...options,
+    processTable: async () => new Map(rows), signal: (pid, sig) => { signals.push([pid, sig]); rows.delete(pid); } }) });
+  assert.deepEqual(signals, [[990011, 'SIGTERM']]);
+  assert.equal(result.stopEvidence.gone, true);
+});
+
+test('recovery after a killed bridge signals nothing and does not call the tree gone while a command’s helper lives', async () => {
+  const { records, job } = await commandJob('killed-bridge'), rows = new Map([[helper.pid, helper]]), signals = [];
+  records.writeJob(job);
+  const nextBridge = new Controller({ records, createSupervisor: (options) => new ProcessSupervisor({ ...options,
+    processTable: async () => new Map(rows), signal: (pid) => signals.push(pid) }) });
+  assert.notEqual((await nextBridge.recover({ thread: 'child' })).state, 'closed');
+  assert.equal(records.readResult(job.jobId), null);
+  rows.clear();
+  assert.equal((await nextBridge.recover({ thread: 'child' })).state, 'closed');
+  assert.deepEqual(signals, []);
+});
+
+test('a command’s group number that the watcher saw reused is saved as no longer the job’s', async () => {
+  const { records, job } = await commandJob('reused-command-group'), member = { ...helper, birthTime: later(7) }, signals = [];
+  let listings = 0;
+  const createSupervisor = (options) => new ProcessSupervisor({ ...options, signal: (pid) => signals.push(pid),
+    processTable: async () => new Map([...(listings++ ? [] : [{ ...shell, ppid: 1, birthTime: later(6) }]), member].map((row) => [row.pid, row])) });
+  records.handoff(job);
+  const result = await runCleanup({ records, job: records.readJob(job.jobId), createSupervisor });
+  assert.deepEqual(signals, []); assert.equal(result.stopEvidence.gone, true);
+  assert.deepEqual(records.readJob(job.jobId).processes.groups, []);
+});
+
 test('watcher failure persists only a bounded reason', async () => {
   const records = makeRecords(), job = records.begin(input('failing-watcher'), 0);
   records.handoff(job);

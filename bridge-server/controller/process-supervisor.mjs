@@ -51,7 +51,7 @@ export class ProcessSupervisor {
     this.onRecord = onRecord;
     this.processTable = processTable;
     this.signal = signal;
-    this.record = structuredClone(record || { pid: null, pgid: null, birthTime: null, processes: [] });
+    this.record = { groups: [], ...structuredClone(record || { pid: null, pgid: null, birthTime: null, processes: [] }) };
     this.lastSignals = [];
     this.sealed = false;
     this.pending = new Set();
@@ -96,35 +96,42 @@ export class ProcessSupervisor {
   recordDescendant(pid) {
     if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid || this.sealed) throw new Error('invalid descendant');
     return this._track(async () => {
-      // A reported pid says only when to look. Whether it is ours is decided by ancestry:
-      // the number can belong to anyone (Negative Results, "Provider-reported pids").
+      // A reported pid says when to look, and which group a command's shell led that can have
+      // exited already. The number can belong to anyone (Negative Results, "Provider-reported
+      // pids"): the listing drops it when a process that ancestry does not find has it.
       // It is cleanup evidence, not the provider's health: a census that fails here is
       // noted, as the two-second census notes its own.
+      this.record.groups = [...this.record.groups, pid];
       try { return (await this._census()).has(pid); }
       catch (err) { this.record.censusError = err.message; this._publish(); return false; }
     });
   }
-  // Ancestry cannot find a helper whose root has exited, but it is still in the
-  // group the root led. A group keeps its number until its last member is gone,
-  // so the members are ours unless one is older than the root.
+  // Ancestry cannot find a helper whose parent has exited, but it is still in the group
+  // that the root led, or the shell of its command. A group keeps its number until its last
+  // member is gone, so the members are ours unless one is older than the root.
   // The cleanup watcher and recovery did not see the exit, but a named root missing
   // from their listing has exited.
   _orphaned(table) { return (this.exited || this.record.birthTime) && !running(table.get(this.record.pid)); }
   async _list() {
-    const { exited } = this, table = await this.processTable();
+    const { exited, record: { groups: before } } = this, table = await this.processTable();
     const { pid, pgid, birthTime, processes: { length: known } } = this.record, holder = table.get(pid);
+    // Drop a command's group for good once it is empty, or another process has its number. A group
+    // that was added while this listing ran can be missing from it.
+    const ours = (group) => [...table.values()].some((row) => row.pgid === group) && (!table.has(group) || this._known(table.get(group)));
+    this.record.groups = this.record.groups.filter((group) => !before.includes(group) || ours(group));
+    const groups = new Set(this.record.groups);
     // Another process has the root's pid: the group died and its number was reused. It is not
     // ours again when that process exits. An unnamed root can still be this row until its exit is seen.
     if (holder && (exited || birthTime) && holder.birthTime !== birthTime) this.record.pgid = null;
-    else if (this._orphaned(table)) {
-      const since = birthTime ? bornAt(birthTime) : this.spawnedAt;
-      for (const row of table.values()) if (row.pgid === pgid && !(bornAt(row.birthTime) < since)) this._remember(row);
-    }
+    else if (this._orphaned(table)) groups.add(pgid);
+    const since = birthTime ? bornAt(birthTime) : this.spawnedAt;
+    for (const row of table.values()) if (groups.has(row.pgid) && !(bornAt(row.birthTime) < since)) this._remember(row);
     if (this.record.pgid !== pgid || this.record.processes.length > known) this._publish(); // Recovery has only the saved record.
     return table;
   }
+  _known(row) { return this.record.processes.some((p) => p.pid === row.pid && p.birthTime === row.birthTime); }
   _remember(row) {
-    if (!this.record.processes.some((p) => p.pid === row.pid && p.birthTime === row.birthTime)) this.record.processes.push(identity(row));
+    if (!this._known(row)) this.record.processes.push(identity(row));
   }
   census() { return this._track(() => this._census()); }
   async _census() {
@@ -144,6 +151,8 @@ export class ProcessSupervisor {
         if (!owned.has(row.pid) && owned.has(row.ppid)) { owned.add(row.pid); this._remember(row); changed = true; }
       }
     }
+    // The root's own group has rules of its own: a signal to all of it while the root lives.
+    this.record.groups = [...new Set([...this.record.groups, ...[...owned].map((pid) => table.get(pid).pgid)])].filter((group) => group !== this.record.pgid);
     this._publish();
     return owned;
   }

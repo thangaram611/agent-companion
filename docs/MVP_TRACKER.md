@@ -152,14 +152,20 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   A Codex `--version` or `xattr` call over 5 s still fails a start.
   The same evening the Mac had stalls in which a plain `uptime` took over two minutes;
   a start in such a stall still fails.
-- If a companion exits by itself, a helper that it started since the last process
-  listing and that left its process group is missed, and cleanup reports the tree
-  gone (2026-12-23). After a bridge SIGKILL no watcher runs. Recovery then finds a
-  helper left inside the group but does not stop it, so the thread refuses a follow-up
-  until that helper exits (2026-12-24).
+- On Claude, Copilot and Grok a helper is missed if the command that left it started and
+  ended between two process listings, because the bridge never saw the command's process
+  group. Cleanup then reports the tree gone. With a shell that returned at once
+  (`sleep 300 & echo $!`) the helper outlived 9 of 9 jobs on Claude, 11 of 11 on Copilot
+  and 7 of 9 on Grok (2026-12-31). Codex stops such a helper itself. On OpenCode it is
+  found through the pid that OpenCode reports for the shell. Antigravity is not measured. On every companion a helper
+  that moved to a group of its own is missed if no listing showed it before its parent exited.
+- After a bridge SIGKILL no watcher runs. Recovery then finds a helper left in a process
+  group on record but does not stop it, so the thread refuses a follow-up until that
+  helper exits (2026-12-24; the groups of commands since 2026-12-31).
 - A group number that is reused and given up again between two listings cannot be told from
-  the job's own group. If the companion had exited, a process left in that group is taken
-  for the job's and stopped (2026-12-24). Listings are 2 s apart while a job runs. After a
+  the job's own group. A process left in that group is taken for the job's and stopped. This
+  holds for the companion's group once it has exited (2026-12-24), and for the group of a
+  command that a listing has shown (2026-12-31). Listings are 2 s apart while a job runs. After a
   bridge SIGKILL the next one can be much later, but recovery stops nothing: it refuses
   follow-ups until that process exits.
 - Catalog readiness reflects the last check unless a missing binary now resolves.
