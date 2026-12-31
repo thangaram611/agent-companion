@@ -277,12 +277,11 @@ for (const [policy, kind, optionId] of [['all', 'execute', 'proceed_once'], ['ed
 }
 
 test('delivery is acknowledged by the receipt while the prompt is still running; cancel removes the tree', async (t) => {
-  const h = setup(t, { env: { ACP_FAKE_TURN_MS: '60000', ACP_FIXTURE_TREE: '1', ACP_FIXTURE_RETRY: '1' } });
+  const h = setup(t, { env: { ACP_FAKE_TURN_MS: '60000', ACP_FIXTURE_TREE: '1' } });
   const sent = await h.send();
   assert.equal(sent.acknowledged, true); assert.equal(sent.state, 'running');
   assert.equal(h.records.readResult(sent.jobId), null);
   await until(() => h.progress.some((p) => p.activeCommand), 'command progress');
-  assert.ok(h.progress.some((p) => p.retry?.attempt === 2));
   assert.ok(h.progress.every((p) => Number.isFinite(p.lastActivityAt)));
   const result = await h.controller.cancel({ thread: 'child', jobId: sent.jobId });
   assert.equal(result.outcome, 'interrupted'); assert.equal(result.cause, 'owner_stop');
@@ -1547,6 +1546,27 @@ test('Grok ignores a background_tasks snapshot alone', async t => {
   const h = await scriptedGrok(t, [[snapshot, message('plain'), grokEnd]]);
   await h.begin();
   assert.equal(h.adapter.turn.finished, true);
+});
+
+// Grok Build 2.0.31, recorded 2026-12-31 with a scripted model. After `exhausted` another command can keep the job running.
+const grokRetry = attempt => grokNotice('retry_state', { type: 'retrying', attempt, max_retries: 15, reason: 'API error (status 503 Service Unavailable): fixture refusal', error_type: 'api' });
+test('Grok shows a refused call that it retries until the model speaks, calls a tool or is given up', async t => {
+  const retry = attempt => ({ attempt, max_retries: 15, error: { type: 'api', message: 'API error (status 503 Service Unavailable): fixture refusal' } });
+  const steps = [
+    [[started(), grokRetry(1)], retry(1)],
+    [[grokNotice('session_summary_generated', { session_summary: 'Run the fixture.' }), { sessionUpdate: 'session_info_update', title: 'Run the fixture.' }], retry(1)],
+    [[grokRetry(2)], retry(2)],
+    [[message('recovered')], null],
+    [[grokRetry(1), { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } }], null],
+    [[grokRetry(1), command('one')], null],
+    [[grokRetry(1), grokNotice('retry_state', { type: 'exhausted', attempts: 0, reason: 'API error (status 429 Too Many Requests): fixture', is_rate_limited: true })], null],
+  ];
+  const h = await scriptedGrok(t, steps.map(([frames]) => frames));
+  await h.begin();
+  for (const [index, [, expected]] of steps.entries()) {
+    if (index) await h.next();
+    assert.deepEqual(h.progress.at(-1).retry, expected, 'after step ' + index);
+  }
 });
 
 test('Grok settles a finished task without a wake and finishes ordinary prompts immediately', async t => {

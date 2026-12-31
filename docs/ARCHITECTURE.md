@@ -252,7 +252,10 @@ Status adds `activity`. Claude reports `thinking` for thinking deltas/counters,
 `responding` for text, `running <command>` for an active Bash tool and `retrying`
 during a retry. Thinking content is never retained. Other adapters may omit
 activity; the server falls back to active command, then partial text, then null.
-An explicit native null is preserved. Once the job has ended, `activity`,
+An explicit native null is preserved. `retry` shows a refused call that Claude,
+Codex, OpenCode or Grok is asking again, on Grok with the attempt, the limit and the
+reason. It stays null on Copilot, which says so only in an English line of text, and on
+Antigravity, whose recorded frames never name a retry. Once the job has ended, `activity`,
 `active_command` and `retry` are null. Digest and progress publication are unchanged.
 
 New text on a running thread accepts `mode: steer|queue|interrupt`, defaulting to the job's

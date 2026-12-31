@@ -398,9 +398,13 @@ export class AcpAdapter {
     const wakeError = turn.followOn ? this.descriptor.acp.wakeError?.(params.update) : undefined;
     if (wakeError !== undefined) { turn.wakeError = wakeError; turn.wakes.push(params.update); }
     turn.followOn?.check(params);
+    // A title or usage can follow a retry, so only the model's own work shows that it is over.
+    const retry = this.descriptor.acp.retry?.(params.update);
+    if (retry !== undefined) turn.retry = retry;
+    else if (['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(params.update?.sessionUpdate)) turn.retry = null;
     const active = turn.events.toolCalls.findLast((tool) => !['completed', 'failed', 'cancelled'].includes(tool.status));
     this.progress = { lastActivityAt: Date.now(), activeCommand: active ? active.input?.command || active.name : this.connection.work?.activeCommand ?? null,
-      retry: params.update?.retry ?? null, partialText: answerText(turn.events) };
+      retry: turn.retry ?? null, partialText: answerText(turn.events) };
     this.onProgress?.(this.progress);
   }
   observe({ onProgress, onInput }) {

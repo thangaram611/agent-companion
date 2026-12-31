@@ -59,7 +59,6 @@ process.stdout.write = (chunk, ...args) => {
       attributes: { 'gen_ai.conversation.id': 'fake-sess-1', 'gen_ai.usage.input_tokens': 1234, 'gen_ai.usage.output_tokens': 56 },
     }) + '\n');
   }
-  if (update && env.ACP_FIXTURE_RETRY === '1') frame.params.update.retry = { attempt: 2, cause: 'reconnect' };
   if (frame.result?.sessionId && env.ACP_FIXTURE_MODEL) frame.result.models = { currentModelId: env.ACP_FIXTURE_MODEL };
   if (terminal && env.ACP_FIXTURE_GATE) {
     // Hold the native prompt response until the test releases this request.
