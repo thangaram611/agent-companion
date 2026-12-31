@@ -2,8 +2,9 @@
 // and companion_send. Checks that build an adapter themselves skip that check, which is how 1.4.1 shipped
 // refusing every Antigravity job after a new sign-in. So the doctor must call all six ready before the job
 // is sent. The defaults cost nothing: agy answers /usage itself.
-// Another copy: AGENT_COMPANION_REPO=<path>. Run a new version from its installed copy, because a
-// newer bridge points ~/.local/bin/agent-companion at itself.
+// Another copy: AGENT_COMPANION_REPO=<path>. Any checkout can run this: a bridge points ~/.local/bin/agent-companion
+// at itself when it starts and is the newer version, unless it runs inside a companion job (bridge-server/server.mjs).
+// So the bridge here gets a job's marker. The doctor does not, because a person's has none.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -30,7 +31,7 @@ try {
     return !ready;
   });
   assert.ok(!failed.length, `not ready, so no job was sent: ${failed.join(', ')}. ${doctor.error?.message ?? doctor.stderr}`);
-  bridge = await startBridge('front-door-' + Date.now(), { env, repo });
+  bridge = await startBridge('front-door-' + Date.now(), { env: { ...env, AGENT_COMPANION_JOB: 'front-door' }, repo });
   const sent = await bridge.tool('companion_send', { companion, cwd, task, model }, 'front-door');
   assert.equal(sent.ok, true, 'refused: ' + JSON.stringify(sent));
   const result = sent.meta ? sent : await bridge.wait(sent.job_id, 'front-door');
