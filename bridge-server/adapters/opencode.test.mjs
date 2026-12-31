@@ -74,7 +74,7 @@ function setup(t, extra = {}) {
     }
   });
   const send = (args = {}) => settle(controller.send({ thread: 'child', lead: testLead, companion: 'opencode', cwd: dir, text: 'hello', ...args }));
-  const requests = () => existsSync(join(dir, 'requests.jsonl')) ? readFileSync(join(dir, 'requests.jsonl'), 'utf8').trim().split('\n').map(JSON.parse) : [];
+  const requests = () => existsSync(join(dir, 'requests.jsonl')) ? readFileSync(join(dir, 'requests.jsonl'), 'utf8').split('\n').slice(0, -1).map(JSON.parse) : []; // Whole lines: the fake can be writing one.
   const settle = async (promise) => {
     let result, error, done = false;
     promise.then(r => { result = r; done = true; }, e => { error = e; done = true; });
