@@ -162,6 +162,18 @@ for (const scenario of ['success', 'bash', 'retry', 'malformed', 'stderr-flood',
   });
 }
 
+// Claude names <synthetic> as the model of a message that it wrote itself.
+for (const [scenario, outcome, model] of [['refused', 'failed', 'claude-haiku-5-5'], ['refused-later', 'failed', 'claude-opus-5-5'], ['fallback', 'completed', 'claude-opus-5-5']])
+  test(`the model of a job is the last one that answered, else the one it started with: ${scenario}`, async t => {
+    const h = setup(t, { scenario }), { adapter } = await h.launch();
+    await adapter.openHistory({ historyId: null });
+    const seen = new Set(), observed = adapter.observe({ onProgress: progress => seen.add(progress.effectiveModel) });
+    await adapter.deliver({ text: 'one task' });
+    const terminal = await observed;
+    assert.deepEqual([terminal.outcome, terminal.effectiveModel, terminal.usage.model], [outcome, model, model]);
+    assert.deepEqual([...seen], [...new Set(['claude-haiku-5-5', model])]);
+  });
+
 for (const scenario of ['interrupt', 'interrupt-tools']) {
   test(`control interrupt maps ${scenario} to interrupted and survives exit 1`, async (t) => {
     const h = setup(t, { scenario }), { adapter } = await h.launch();

@@ -843,6 +843,23 @@ test('Claude lists the commands that a cancel or an interrupt stopped as unfinis
     ['echo started > /tmp/fixture/work/second; sleep 61', 'unfinished', null]]);
 });
 
+// Claude Code 2.1.358, recorded 2026-12-31 with a scripted model. One thread: a job whose calls were all refused, one that was cancelled, and a good one.
+const refusedThenCancelled = async () => (await api()).readTranscript({ companion: 'claude', kind: 'jsonl', path: new URL('claude/refused-then-cancelled.jsonl', root), sessionId: 'saved' });
+test('Claude says in the words it saved that it switched to another model', async () => {
+  const { items, format } = await refusedThenCancelled();
+  assert.equal(format.recognized, true, format.detail);
+  const refused = '(400 the fixture refuses the first job)';
+  assert.deepEqual(items.filter(i => i.nativeType === 'system/model_fallback').map(i => [i.kind, i.level, i.text, i.turnId === items[0].turnId]), [
+    ['preamble', 'warning', `Switched to Opus 5.5 because Opus 5.6 returned an error that could not be retried ${refused}`, true],
+    ['preamble', 'warning', `Switched to Opus 5 because Opus 5.5 returned an error that could not be retried ${refused}`, true]]);
+});
+test('Claude reports no usage for a message that it wrote itself', async () => {
+  const { items } = await refusedThenCancelled();
+  assert.ok(items.some(i => i.text === 'No response requested.'));
+  assert.deepEqual(items.filter(i => i.kind === 'usage' && i.scope === 'message').map(i => [i.usage.model, i.usage.total_tokens]),
+    [['claude-opus-5-6', 18], ['claude-opus-5-6', 18]]);
+});
+
 // Grok Build 2.0.25, recorded 2026-12-19 with a scripted model.
 function grokFixture(t, name) {
   const sessionId = { session: '073d115b-e991-4b48-8345-1d239fe2f15b', background: 'c13ce7e3-7aad-4a37-b539-78e53cc76c5a',

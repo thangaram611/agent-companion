@@ -110,6 +110,16 @@ export function runFakeClaude() {
         scoped({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'bash-1', content: 'slept' }] } });
         scoped({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'bash-2', content: 'second' }] } });
       }
+      // As 2.1.358 sends them when the model refuses a call for good: Claude switches models, and writes the error itself.
+      if (['refused', 'refused-later', 'fallback'].includes(scenario)) {
+        const says = (model, text) => scoped({ type: 'assistant', message: { role: 'assistant', model, content: [{ type: 'text', text }] } });
+        scoped({ type: 'system', subtype: 'model_fallback', trigger: 'last_resort', original_model: 'claude-haiku-5-5', fallback_model: 'claude-opus-5-5',
+          content: 'Switched to Opus 5.5 because Haiku 5.5 returned an error that could not be retried (400 no)' });
+        if (scenario !== 'refused') says('claude-opus-5-5', 'alpha');
+        if (scenario === 'fallback') return result();
+        says('<synthetic>', 'API Error: 400 no');
+        return result({ is_error: true, terminal_reason: 'api_error', stop_reason: 'stop_sequence', result: 'API Error: 400 no', api_error_status: 400 });
+      }
       partial();
       assistant([{ type: 'text', text: 'nested secret' }], { parent_tool_use_id: 'nested' });
       event({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'nested delta' } }, { parent_tool_use_id: 'nested' });

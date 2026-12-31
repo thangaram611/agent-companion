@@ -248,7 +248,8 @@ export class ClaudeAdapter {
           }
         } else if (frame.type === 'assistant') {
           const content = frame.message?.content;
-          if (frame.message?.model) this.progress.effectiveModel = frame.message.model;
+          // <synthetic> marks a message that Claude wrote itself, such as an API error: no model answered.
+          if (frame.message?.model && frame.message.model !== '<synthetic>') this.progress.effectiveModel = frame.message.model;
           if (Array.isArray(content)) {
             const text = content.filter((block) => block.type === 'text').map((block) => block.text).join('');
             if (content.some((block) => block.type === 'text')) { this.progress.partialText = text; this.progress.activity = 'responding'; }
