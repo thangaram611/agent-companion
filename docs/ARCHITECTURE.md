@@ -707,7 +707,9 @@ result includes cleanup evidence. Startup reconciliation reads watcher results
 or verifies process absence. It never adopts old live work; until absence is
 proven, an observing bridge reports `job_not_controlled` and names both ways on: status, which shows the end once it is saved, and a send, which checks the job again. Status does not
 reconcile or publish a completion. The bridge log records `job.start`, `job.end` and wake decisions. Each entry carries
-`event`, `job`, `thread`, `host`, `transport` and `reason`. An open `companion_wait`,
+`event`, `job`, `thread`, `host`, `transport` and `reason`. Two entries of a start count jobs instead of naming them, because every
+start meets the same ones again: `startup.results` says how many saved results the scan found and how many it left alone, by host and
+reason, and one `wake.ineligible` with `jobs` covers a lead with several unread results that startup cannot wake. An open `companion_wait`,
 `companion_cancel` or `companion_send` whose answer will carry that job's result suppresses its completion wake
 and logs `wake.skipped` with `covered_by_wait`, `covered_by_cancel` or `covered_by_send`. A call the host
 abandoned does not count, nor does a send once the companion has taken the task: its answer is the acknowledgement. Successful transport events report the socket write,

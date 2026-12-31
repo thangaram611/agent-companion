@@ -11,7 +11,7 @@ import { jobStatus, publish, needsStartupWake, toolAnswer, wakeNotice, readCall,
 import { Controller } from './controller/controller.mjs';
 import { Records, firstLine, isCompanionSession } from './controller/records.mjs';
 import { createProviders } from './providers.mjs';
-import { logJob } from './validation.mjs';
+import { log, logJob } from './validation.mjs';
 import { renderDigest } from '../lib/digest.mjs';
 import { locateJobTranscript } from '../lib/transcripts.mjs';
 import { invalid, validateFields, assertCwd, recordId, string, optionalString, number, boolean } from './validation.mjs';
@@ -592,6 +592,8 @@ async function wakeJobs(records, jobs, lead, env, startup = false) {
     const host = HOSTS[lead.host];
     const eligibility = await host.wakeStatus(lead, env, startup);
     transport = eligibility.wake;
+    // Every start finds the unread results of a session it cannot wake again: one line for them all.
+    if (!transport && jobs.length > 1) return log('INFO', { event: 'wake.ineligible', jobs: jobs.length, host: lead.host, transport: 'none', reason: eligibility.reason });
     if (!transport) return record('wake.ineligible', eligibility.reason);
     const notice = jobs.map(job => wakeNotice(records, job, records.readResult(job.jobId))).join('\n');
     record('wake.attempted', startup ? 'startup' : 'completion');
@@ -629,8 +631,8 @@ export function createBridgeController({ env = process.env, records = new Record
 function announceSaved(active, job, result) {
   const lead = publish(active.records, job, result);
   if (HOSTS[lead?.host]?.startupWake && needsStartupWake(active.records, job)) return lead;
-  logJob('wake.skipped', job, lead?.host, null, HOSTS[lead?.host]?.startupWake ? 'already_read_or_claimed' : 'no_startup_wake');
 }
+const skipReason = host => HOSTS[host]?.startupWake ? 'already_read_or_claimed' : 'no_startup_wake';
 // The cleanup watcher tells no one about the result it saves. A bridge that started while the
 // watcher worked looks for that result once a second, for a minute, and announces it as startup does.
 function followHandoff(active, job, looks = 60) {
@@ -642,12 +644,15 @@ function followHandoff(active, job, looks = 60) {
       if (!result) { if (looks > 1) followHandoff(active, job, looks - 1); return; }
       const lead = announceSaved(active, job, result);
       told.add(job.jobId);
-      if (lead) void wakeJobs(active.records, [job], lead, active.env, true);
+      if (lead) return void wakeJobs(active.records, [job], lead, active.env, true);
+      const host = active.records.readThread(job.thread)?.lead?.host;
+      logJob('wake.skipped', job, host, null, skipReason(host));
     } catch { logJob('wake.failed', job, null, null, 'publication_failed'); }
   }, 1000)?.unref?.();
 }
 export async function recoverController(active) {
-  const notices = new Map();
+  const notices = new Map(), skipped = {};
+  let found = 0;
   for (const job of active.records.listJobs()) {
     const threadRecord = active.records.readThread(job.thread);
     if (threadRecord?.jobId === job.jobId && job.state !== 'closed') {
@@ -660,9 +665,16 @@ export async function recoverController(active) {
       continue;
     }
     const lead = announceSaved(active, job, result);
-    if (!lead) continue;
+    found++;
+    if (!lead) {
+      const host = threadRecord?.lead?.host, reason = skipReason(host), reasons = skipped[host ?? 'unknown'] ??= {};
+      reasons[reason] = (reasons[reason] ?? 0) + 1;
+      continue;
+    }
     if (!notices.has(lead.session)) notices.set(lead.session, { lead, jobs: [] });
     notices.get(lead.session).jobs.push(job);
   }
+  // Every start finds every saved result again. A line for each pushed the real events out of the log within a few starts.
+  log('INFO', { event: 'startup.results', found, skipped });
   for (const { lead, jobs } of notices.values()) void wakeJobs(active.records, jobs, lead, active.env, true);
 }

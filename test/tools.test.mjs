@@ -650,13 +650,20 @@ function leftJob(t, { writer = 'watcher', host = 'claude', here = true } = {}) {
   return Object.assign(left, h, { handoff, save, next: () => h.send({ thread: 'child', task: 'next' }, lead) });
 }
 
-for (const [name, wakes, options] of [
-  ['a Claude lead gets news and no wake', 0, {}],
-  ['a job handed off while the bridge starts is followed too', 0, { writer: 'controller' }],
-  ['an OpenCode lead in the bridge’s directory gets one wake', 1, { host: 'opencode' }],
-  ['an OpenCode lead in another directory gets none', 0, { host: 'opencode', here: false }],
+// The lines the bridge logs from this call on, without their times.
+function newLines() {
+  const file = join(process.env.AGENT_RUNTIME_DIR, 'agent-bridge.log'), read = () => existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const from = read().length;
+  return () => read().slice(from).trim().split('\n').map(line => JSON.parse(line.slice(line.indexOf('{'))));
+}
+
+for (const [name, wakes, line, options] of [
+  ['a Claude lead gets news and no wake', 0, ['wake.skipped', 'no_startup_wake'], {}],
+  ['a job handed off while the bridge starts is followed too', 0, ['wake.skipped', 'no_startup_wake'], { writer: 'controller' }],
+  ['an OpenCode lead in the bridge’s directory gets one wake', 1, ['wake.attempted', 'startup'], { host: 'opencode' }],
+  ['an OpenCode lead in another directory gets none', 0, ['wake.ineligible', 'other_directory'], { host: 'opencode', here: false }],
 ]) test(`a starting bridge announces what the cleanup watcher saves later as it does at startup: ${name}`, async t => {
-  const left = leftJob(t, options);
+  const left = leftJob(t, options), lines = newLines();
   if (options.writer) left.listed = left.handoff;
   await recoverController(left.controller);
   await left.clock.advance(2000);
@@ -668,6 +675,34 @@ for (const [name, wakes, options] of [
   await left.clock.advance(60_000);
   assert.equal(left.told.length, wakes);
   assert.equal(left.clock.timers.size, 0);
+  assert.deepEqual(lines().filter(row => row.job === 'left').map(row => [row.event, row.reason]), [['job.end', 'completed'], line]);
+});
+
+test('a start counts the saved results it leaves alone in one line, and a result it announces keeps its own', async t => {
+  const h = fixture({ createController: createBridgeController });
+  t.mock.method(HOSTS.opencode, 'wakeStatus', async lead =>
+    lead.session === 'here' ? { wake: 'fixture', reason: null } : { wake: null, reason: 'other_directory' });
+  t.mock.method(HOSTS.opencode, 'wake', async () => ({ wake: 'fixture', reason: 'fixture_sent' }));
+  const save = (jobId, lead, read) => {
+    const job = h.records.begin({ thread: 'of-' + jobId, lead, companion: 'claude', cwd: h.dir, text: 'work', jobId, now: h.clock.now() }, 0);
+    h.records.writeResult({ ...job, outcome: 'completed', cause: 'native_complete', text: 'answer', stopEvidence: { gone: true }, finishedAt: h.clock.now() });
+    if (read) h.records._write('reads', job.thread, { job_id: jobId, generation: job.generation });
+  };
+  for (let n = 0; n < 30; n++) save('claude-' + n, { host: 'claude', session: 'old', agent: null });
+  for (let n = 0; n < 20; n++) save('read-' + n, { host: 'opencode', session: 'here', agent: null }, true);
+  for (let n = 0; n < 10; n++) save('elsewhere-' + n, { host: 'opencode', session: 'elsewhere', agent: null });
+  save('without-lead');
+  save('unread', { host: 'opencode', session: 'here', agent: null });
+  const lines = newLines();
+  await recoverController(h.controller);
+  await h.clock.flush();
+  const unread = { job: 'unread', thread: 'of-unread', host: 'opencode', transport: 'fixture' };
+  assert.deepEqual(lines().sort((a, b) => a.event < b.event ? -1 : 1), [
+    { event: 'startup.results', found: 62, skipped: { claude: { no_startup_wake: 30 }, opencode: { already_read_or_claimed: 20 }, unknown: { no_startup_wake: 1 } } },
+    { event: 'wake.attempted', ...unread, reason: 'startup' },
+    { event: 'wake.ineligible', jobs: 10, host: 'opencode', transport: 'none', reason: 'other_directory' },
+    { event: 'wake.transport', ...unread, reason: 'fixture_sent' },
+  ]);
 });
 
 for (const [name, writer, act, cause] of [
