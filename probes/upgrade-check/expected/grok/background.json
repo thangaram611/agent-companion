@@ -48,7 +48,7 @@
         "work_summary": {
           "commands": [
             {
-              "command": "sleep 2; echo fixture-ok",
+              "command": "echo $$ > busy.pid; echo started > busy; while [ -e busy ]; do sleep 0.1; done; echo command-out",
               "exitCode": 0,
               "status": "completed"
             }
@@ -65,6 +65,14 @@
           },
           "worktree": {
             "available": true,
+            "files": [
+              {
+                "added": 1,
+                "deleted": 0,
+                "path": "busy.pid",
+                "status": "A"
+              }
+            ],
             "filesOmitted": 0,
             "note": "Includes changes by any writer between turn start and end; excludes ignored files."
           }
@@ -118,6 +126,144 @@
         "reasoning_output_tokens": 0,
         "source": "grok-acp",
         "total_tokens": 54
+      }
+    }
+  },
+  {
+    "acknowledgement": {
+      "companion": "grok",
+      "delivery": {
+        "fallback": "mcp__plugin_agent-companion_agent-bridge__companion_wait",
+        "reason": null,
+        "wake": "inbox_socket"
+      },
+      "effective_effort": "xhigh",
+      "effective_model": "fixture",
+      "job_id": "<job 2>",
+      "ok": true,
+      "permission_mode": "all",
+      "selected_effort": null,
+      "selected_model": null,
+      "status": "still_running",
+      "thread": "<thread 2>"
+    },
+    "notice": "agent-companion: grok finished thread <thread 2> · Run the upgrade fixture. (failed), job <job 2>. mcp__plugin_agent-companion_agent-bridge__companion_read({ thread: \"<thread 2>\", after: \"\" }) reads it.",
+    "result": {
+      "action": "wait",
+      "companion": "grok",
+      "content": "interim-answer\n\nAPI error (status 400 Bad Request): invalid_request_error: the fixture refuses the wake",
+      "job_id": "<job 2>",
+      "meta": {
+        "cause": "companion_error",
+        "detail": "API error (status 400 Bad Request): invalid_request_error: the fixture refuses the wake",
+        "digest_uri": "job-digest://<job 2>",
+        "effective_effort": "xhigh",
+        "effective_model": "fixture",
+        "stop_evidence": {
+          "cleanup_ms": "<ms>",
+          "gone": true,
+          "signals": "<count>",
+          "survivors": 0
+        },
+        "usage": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 0,
+          "input_tokens": 22,
+          "model": "fixture",
+          "output_tokens": 14,
+          "partial": true,
+          "reasoning_output_tokens": 0,
+          "source": "grok-acp",
+          "total_tokens": 36
+        },
+        "work_summary": {
+          "commands": [
+            {
+              "command": "echo $$ > busy.pid; echo started > busy; while [ -e busy ]; do sleep 0.1; done; echo command-out",
+              "exitCode": 0,
+              "status": "completed"
+            }
+          ],
+          "commandsOmitted": 0,
+          "editsOmitted": 0,
+          "errors": [
+            {
+              "message": "API error (status 400 Bad Request): invalid_request_error: the fixture refuses the wake",
+              "type": "Internal error"
+            }
+          ],
+          "errorsOmitted": 0,
+          "transcript": {
+            "companion": "grok",
+            "path": "<root>/grok/home/.grok/agent-host/sessions/<session 2>/session.sqlite",
+            "recognized": true,
+            "unrecognized": 0,
+            "version": "<version>"
+          },
+          "worktree": {
+            "available": true,
+            "files": [
+              {
+                "added": 1,
+                "deleted": 1,
+                "path": "busy.pid",
+                "status": "M"
+              }
+            ],
+            "filesOmitted": 0,
+            "note": "Includes changes by any writer between turn start and end; excludes ignored files."
+          }
+        }
+      },
+      "ok": true,
+      "status": "failed",
+      "thread": "<thread 2>"
+    },
+    "status": {
+      "action": "status",
+      "active_command": null,
+      "activity": null,
+      "cause": "companion_error",
+      "companion": "grok",
+      "cwd": "<root>/work",
+      "detail": "API error (status 400 Bad Request): invalid_request_error: the fixture refuses the wake",
+      "digest_uri": "job-digest://<job 2>",
+      "effective_effort": "xhigh",
+      "effective_model": "fixture",
+      "interventions": {
+        "default": "queue",
+        "interrupt": false,
+        "queue": false,
+        "steer": false
+      },
+      "job_id": "<job 2>",
+      "last_native_activity": "<time>",
+      "native_turn_state": "failed",
+      "ok": true,
+      "permission_mode": "all",
+      "retry": null,
+      "selected_effort": null,
+      "selected_model": null,
+      "started_at": "<time>",
+      "status": "failed",
+      "terminal_at": "<time>",
+      "thread": "<thread 2>",
+      "transcript": {
+        "companion": "grok",
+        "kind": "sqlite",
+        "path": "<root>/grok/home/.grok/agent-host/sessions/<session 2>/session.sqlite",
+        "session_id": "<session 2>"
+      },
+      "usage": {
+        "cache_write_input_tokens": 0,
+        "cached_input_tokens": 0,
+        "input_tokens": 22,
+        "model": "fixture",
+        "output_tokens": 14,
+        "partial": true,
+        "reasoning_output_tokens": 0,
+        "source": "grok-acp",
+        "total_tokens": 36
       }
     }
   }

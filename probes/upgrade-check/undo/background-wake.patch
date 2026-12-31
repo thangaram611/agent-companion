@@ -1,0 +1,17 @@
+scenario: background
+tools: grok
+expect: status completed (completed in companion_status), expected failed
+undoes: cfc65ef. A Grok job whose model refused the call for a background wake ended as completed, with the interim answer alone.
+
+diff --git a/bridge-server/adapters/acp.mjs b/bridge-server/adapters/acp.mjs
+--- a/bridge-server/adapters/acp.mjs
++++ b/bridge-server/adapters/acp.mjs
+@@ -383,7 +383,7 @@ export class AcpAdapter {
+         turn.usage = sumUsage(spent);
+         turn.wakesCounted = turn.outcome !== 'interrupted' && spent.every(Boolean);
+       }
+-      if (turn.outcome !== 'completed' || !turn.wakeError) return turn.done.resolve({ outcome: turn.outcome });
++      return turn.done.resolve({ outcome: turn.outcome });
+       const failed = refused(acp, turn.wakeError);
+       turn.done.resolve({ ...failed, usage: turn.usage, unsavedError: { type: turn.wakeError.message, message: failed.detail } });
+     }, turn.done.reject);

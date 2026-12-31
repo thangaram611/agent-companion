@@ -1,6 +1,6 @@
 scenario: background
 tools: grok
-expect: the wake is missing from the usage
+expect: the model answered 3 calls of 18 tokens each, and the job's usage is
 undoes: 1bb2dc7. A Grok job reported its own prompt's tokens and left out those of the background wake.
 
 diff --git a/bridge-server/adapters/acp.mjs b/bridge-server/adapters/acp.mjs
