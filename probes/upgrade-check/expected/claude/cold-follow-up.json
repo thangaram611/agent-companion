@@ -1,0 +1,247 @@
+[
+  {
+    "acknowledgement": {
+      "companion": "claude",
+      "default_saved": "claude",
+      "delivery": {
+        "fallback": "mcp__plugin_agent-companion_agent-bridge__companion_wait",
+        "reason": null,
+        "wake": "inbox_socket"
+      },
+      "effective_effort": null,
+      "effective_model": "claude-opus-5-6",
+      "job_id": "<job 1>",
+      "ok": true,
+      "permission_mode": "bypassPermissions",
+      "selected_effort": null,
+      "selected_model": null,
+      "status": "still_running",
+      "thread": "<thread 1>"
+    },
+    "notice": "agent-companion: claude finished thread <thread 1> · Run the upgrade fixture. (completed), job <job 1>. mcp__plugin_agent-companion_agent-bridge__companion_read({ thread: \"<thread 1>\", after: \"\" }) reads it.",
+    "result": {
+      "action": "wait",
+      "companion": "claude",
+      "content": "fixture-done",
+      "job_id": "<job 1>",
+      "meta": {
+        "cause": "native_complete",
+        "digest_uri": "job-digest://<job 1>",
+        "effective_model": "claude-opus-5-6",
+        "stop_evidence": {
+          "cleanup_ms": "<ms>",
+          "gone": true,
+          "signals": "<count>",
+          "survivors": 0
+        },
+        "usage": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 0,
+          "cost": 0.00036799999999999995,
+          "cost_unit": "usd",
+          "input_tokens": 22,
+          "model": "claude-opus-5-6",
+          "output_tokens": 14,
+          "reasoning_output_tokens": 0,
+          "source": "claude-stream-json",
+          "total_tokens": 36
+        },
+        "work_summary": {
+          "commands": [
+            {
+              "command": "echo fixture-ok",
+              "exitCode": 0,
+              "status": "completed"
+            }
+          ],
+          "commandsOmitted": 0,
+          "editsOmitted": 0,
+          "errorsOmitted": 0,
+          "transcript": {
+            "companion": "claude",
+            "path": "<root>/claude/home/.claude/projects/<root>-work/<session 1>.jsonl",
+            "recognized": true,
+            "unrecognized": 0,
+            "version": "<version>"
+          },
+          "worktree": {
+            "available": true,
+            "filesOmitted": 0,
+            "note": "Includes changes by any writer between turn start and end; excludes ignored files."
+          }
+        }
+      },
+      "ok": true,
+      "status": "completed",
+      "thread": "<thread 1>"
+    },
+    "status": {
+      "action": "status",
+      "active_command": null,
+      "activity": null,
+      "cause": "native_complete",
+      "companion": "claude",
+      "cwd": "<root>/work",
+      "detail": null,
+      "digest_uri": "job-digest://<job 1>",
+      "effective_effort": null,
+      "effective_model": "claude-opus-5-6",
+      "interventions": {
+        "default": "steer",
+        "interrupt": false,
+        "queue": false,
+        "steer": false
+      },
+      "job_id": "<job 1>",
+      "last_native_activity": "<time>",
+      "native_turn_state": "completed",
+      "ok": true,
+      "permission_mode": "bypassPermissions",
+      "retry": null,
+      "selected_effort": null,
+      "selected_model": null,
+      "started_at": "<time>",
+      "status": "completed",
+      "terminal_at": "<time>",
+      "thread": "<thread 1>",
+      "transcript": {
+        "companion": "claude",
+        "kind": "jsonl",
+        "path": "<root>/claude/home/.claude/projects/<root>-work/<session 1>.jsonl",
+        "session_id": "<session 1>"
+      },
+      "usage": {
+        "cache_write_input_tokens": 0,
+        "cached_input_tokens": 0,
+        "cost": 0.00036799999999999995,
+        "cost_unit": "usd",
+        "input_tokens": 22,
+        "model": "claude-opus-5-6",
+        "output_tokens": 14,
+        "reasoning_output_tokens": 0,
+        "source": "claude-stream-json",
+        "total_tokens": 36
+      }
+    }
+  },
+  {
+    "acknowledgement": {
+      "companion": "claude",
+      "delivery": {
+        "fallback": "mcp__plugin_agent-companion_agent-bridge__companion_wait",
+        "reason": null,
+        "wake": "inbox_socket"
+      },
+      "effective_effort": null,
+      "effective_model": "claude-opus-5-6",
+      "job_id": "<job 2>",
+      "ok": true,
+      "permission_mode": "bypassPermissions",
+      "selected_effort": null,
+      "selected_model": null,
+      "status": "still_running",
+      "thread": "<thread 1>"
+    },
+    "notice": "agent-companion: claude finished thread <thread 1> · Run the upgrade fixture. (completed), job <job 2>. mcp__plugin_agent-companion_agent-bridge__companion_read({ thread: \"<thread 1>\", after: \"<job 1>\" }) reads it.",
+    "result": {
+      "action": "wait",
+      "companion": "claude",
+      "content": "fixture-done",
+      "job_id": "<job 2>",
+      "meta": {
+        "cause": "native_complete",
+        "digest_uri": "job-digest://<job 2>",
+        "effective_model": "claude-opus-5-6",
+        "stop_evidence": {
+          "cleanup_ms": "<ms>",
+          "gone": true,
+          "signals": "<count>",
+          "survivors": 0
+        },
+        "usage": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 0,
+          "input_tokens": 22,
+          "model": "claude-opus-5-6",
+          "output_tokens": 14,
+          "reasoning_output_tokens": 0,
+          "source": "claude-stream-json",
+          "total_tokens": 36
+        },
+        "work_summary": {
+          "commands": [
+            {
+              "command": "echo fixture-ok",
+              "exitCode": 0,
+              "status": "completed"
+            }
+          ],
+          "commandsOmitted": 0,
+          "editsOmitted": 0,
+          "errorsOmitted": 0,
+          "transcript": {
+            "companion": "claude",
+            "path": "<root>/claude/home/.claude/projects/<root>-work/<session 1>.jsonl",
+            "recognized": true,
+            "unrecognized": 0,
+            "version": "<version>"
+          },
+          "worktree": {
+            "available": true,
+            "filesOmitted": 0,
+            "note": "Includes changes by any writer between turn start and end; excludes ignored files."
+          }
+        }
+      },
+      "ok": true,
+      "status": "completed",
+      "thread": "<thread 1>"
+    },
+    "status": {
+      "action": "status",
+      "active_command": null,
+      "activity": null,
+      "cause": "native_complete",
+      "companion": "claude",
+      "cwd": "<root>/work",
+      "detail": null,
+      "digest_uri": "job-digest://<job 2>",
+      "effective_effort": null,
+      "effective_model": "claude-opus-5-6",
+      "interventions": {
+        "default": "steer",
+        "interrupt": false,
+        "queue": false,
+        "steer": false
+      },
+      "job_id": "<job 2>",
+      "last_native_activity": "<time>",
+      "native_turn_state": "completed",
+      "ok": true,
+      "permission_mode": "bypassPermissions",
+      "retry": null,
+      "selected_effort": null,
+      "selected_model": null,
+      "started_at": "<time>",
+      "status": "completed",
+      "terminal_at": "<time>",
+      "thread": "<thread 1>",
+      "transcript": {
+        "companion": "claude",
+        "kind": "jsonl",
+        "path": "<root>/claude/home/.claude/projects/<root>-work/<session 1>.jsonl",
+        "session_id": "<session 1>"
+      },
+      "usage": {
+        "cache_write_input_tokens": 0,
+        "cached_input_tokens": 0,
+        "input_tokens": 22,
+        "model": "claude-opus-5-6",
+        "output_tokens": 14,
+        "reasoning_output_tokens": 0,
+        "source": "claude-stream-json",
+        "total_tokens": 36
+      }
+    }
+  }
+]
