@@ -1,0 +1,17 @@
+scenario: helper
+tools: claude copilot
+expect: sleep 320
+undoes: the commit that records a job's process groups. The bridge reported a job's processes gone while a helper that a command had left in its shell's process group still ran.
+
+diff --git a/bridge-server/controller/process-supervisor.mjs b/bridge-server/controller/process-supervisor.mjs
+--- a/bridge-server/controller/process-supervisor.mjs
++++ b/bridge-server/controller/process-supervisor.mjs
+@@ -151,8 +151,6 @@
+         if (!owned.has(row.pid) && owned.has(row.ppid)) { owned.add(row.pid); this._remember(row); changed = true; }
+       }
+     }
+-    // The root's own group has rules of its own: a signal to all of it while the root lives.
+-    this.record.groups = [...new Set([...this.record.groups, ...[...owned].map((pid) => table.get(pid).pgid)])].filter((group) => group !== this.record.pgid);
+     this._publish();
+     return owned;
+   }

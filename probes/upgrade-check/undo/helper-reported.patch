@@ -1,0 +1,16 @@
+scenario: helper
+tools: opencode
+expect: sleep 300
+undoes: the commit that records a job's process groups. The bridge forgot the pid that OpenCode reports for a command's shell when that shell had already exited, and missed the helper that it left. A listing that falls in the short life of the shell finds the helper without it.
+
+diff --git a/bridge-server/controller/process-supervisor.mjs b/bridge-server/controller/process-supervisor.mjs
+--- a/bridge-server/controller/process-supervisor.mjs
++++ b/bridge-server/controller/process-supervisor.mjs
+@@ -101,7 +101,6 @@
+       // pids"): the listing drops it when a process that ancestry does not find has it.
+       // It is cleanup evidence, not the provider's health: a census that fails here is
+       // noted, as the two-second census notes its own.
+-      this.record.groups = [...this.record.groups, pid];
+       try { return (await this._census()).has(pid); }
+       catch (err) { this.record.censusError = err.message; this._publish(); return false; }
+     });

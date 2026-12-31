@@ -1,0 +1,16 @@
+scenario: helper
+tools: copilot
+expect: sleep 400
+undoes: cc744f2. The bridge reported a job's processes gone while a helper that the exited CLI had left in its process group still ran.
+
+diff --git a/bridge-server/controller/process-supervisor.mjs b/bridge-server/controller/process-supervisor.mjs
+--- a/bridge-server/controller/process-supervisor.mjs
++++ b/bridge-server/controller/process-supervisor.mjs
+@@ -123,7 +123,6 @@
+     // Another process has the root's pid: the group died and its number was reused. It is not
+     // ours again when that process exits. An unnamed root can still be this row until its exit is seen.
+     if (holder && (exited || birthTime) && holder.birthTime !== birthTime) this.record.pgid = null;
+-    else if (this._orphaned(table)) groups.add(pgid);
+     const since = birthTime ? bornAt(birthTime) : this.spawnedAt;
+     for (const row of table.values()) if (groups.has(row.pgid) && !(bornAt(row.birthTime) < since)) this._remember(row);
+     if (this.record.pgid !== pgid || this.record.processes.length > known) this._publish(); // Recovery has only the saved record.
