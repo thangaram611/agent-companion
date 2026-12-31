@@ -1,0 +1,17 @@
+scenario: two-bridges
+tools: codex claude grok
+expect: a bridge was lost while it saved a finished job, and the thread refuses a follow-up
+undoes: 5a391d0. Recovery took a job as over once its processes were verified gone, also when nobody had saved its end, and a new job on the thread needs that end: the thread refused follow-ups for good.
+
+diff --git a/bridge-server/controller/controller.mjs b/bridge-server/controller/controller.mjs
+--- a/bridge-server/controller/controller.mjs
++++ b/bridge-server/controller/controller.mjs
+@@ -522,7 +522,7 @@
+       if (!job) return null;
+       const saved = this.records.readResult(jobId);
+       // Without a pid only a cleanup that ran proves that nothing was started.
+-      if (this.live.has(jobId) || isClosed(job, saved) || !(job.processes?.pid || job.cleanup?.gone)) return this.status({ thread });
++      if (this.live.has(jobId) || saved?.stopEvidence?.gone || job.cleanup?.gone || !job.processes?.pid) return this.status({ thread });
+       // The owner or the watcher can write during a listing, which then proves nothing about the
+       // processes they added. Close the job only on a check of the record as it is now.
+       if (stopEvidence && isDeepStrictEqual(job.processes, checked)) {

@@ -1,0 +1,20 @@
+scenario: slow-start
+tools: codex claude
+expect: the bridge did not see the job stop
+undoes: 7bbe35b, at the close alone. One listing that took longer than 1 s ended the cleanup before the first signal, and the job's end was not verified.
+
+diff --git a/bridge-server/controller/process-supervisor.mjs b/bridge-server/controller/process-supervisor.mjs
+--- a/bridge-server/controller/process-supervisor.mjs
++++ b/bridge-server/controller/process-supervisor.mjs
+@@ -199,9 +199,9 @@
+       // After a failed start this census can still identify the root, and through
+       // it the descendants. If it cannot, a directly owned child handle remains.
+       // Signal that handle only while Node has not observed exit; never infer its identity.
+-      try { await insist(() => this.census()); }
++      try { await this.census(); }
+       finally { if (this.child && !this.record.birthTime && !this.exited) this.child.kill('SIGKILL'); }
+-      await insist(() => this._signal('SIGTERM'));
++      await this._signal('SIGTERM');
+       if (!(await this.verifyGone()).gone && graceMs > 0) await delay(this.clock, graceMs);
+       await insist(() => this.census()); // Catch children created during the grace period.
+       await insist(() => this._signal('SIGKILL'));

@@ -1,0 +1,17 @@
+scenario: slow-start
+tools: claude codex copilot opencode grok
+expect: the CLI needs 20 s to start, and the job failed
+undoes: 8c2004d. Each step of a start had 10 s, a healthy Codex needed 21 s on a loaded machine, and three jobs failed.
+
+diff --git a/bridge-server/controller/controller.mjs b/bridge-server/controller/controller.mjs
+--- a/bridge-server/controller/controller.mjs
++++ b/bridge-server/controller/controller.mjs
+@@ -16,7 +16,7 @@
+ const TICK_MS = 1000;
+ // Bounds each step up to the first acknowledgement. A healthy CLI on a loaded
+ // machine needed more than 10 s (measured 2026-12-23, Negative Results).
+-const START_MS = 60_000;
++const START_MS = 10_000;
+ const PROTOCOL_MS = 10_000;
+ const startSteps = {
+   runtime_unavailable: 'Runtime startup',

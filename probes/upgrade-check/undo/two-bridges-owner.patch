@@ -1,0 +1,17 @@
+scenario: two-bridges
+tools: codex claude grok
+expect: the first bridge still saves the finished job, and status on the second says
+undoes: c4e8320. A bridge that started while another was saving a result found no process left and recorded the finished job as lost, and the lead was never woken.
+
+diff --git a/bridge-server/controller/controller.mjs b/bridge-server/controller/controller.mjs
+--- a/bridge-server/controller/controller.mjs
++++ b/bridge-server/controller/controller.mjs
+@@ -541,7 +541,7 @@
+       // This runs once per start or send, so ask again when the listing itself failed.
+       stopEvidence = await supervisor.verifyGone();
+       for (let n = 1; stopEvidence.error && n < 5; n++) stopEvidence = await supervisor.verifyGone();
+-      if (!stopEvidence.gone || (stopEvidence.owner && !saved)) return this.status({ thread });
++      if (!stopEvidence.gone) return this.status({ thread });
+     }
+   }
+   async bridgeLost() {

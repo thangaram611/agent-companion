@@ -1,0 +1,17 @@
+scenario: slow-start
+tools: claude codex
+expect: a process listing stalled as the job started, and the job failed
+undoes: 7bbe35b. The bridge asked once for a listing of the processes, and one that took longer than 1 s failed the job.
+
+diff --git a/bridge-server/controller/process-supervisor.mjs b/bridge-server/controller/process-supervisor.mjs
+--- a/bridge-server/controller/process-supervisor.mjs
++++ b/bridge-server/controller/process-supervisor.mjs
+@@ -39,7 +39,7 @@
+ // 2026-12-23, Negative Results). Where the job cannot go on without a listing,
+ // ask five times.
+ async function insist(operation, wanted = () => true) {
+-  for (let left = 5; ; left--) {
++  for (let left = 1; ; left--) {
+     try { return await operation(); }
+     catch (err) { if (left === 1 || !wanted()) throw err; }
+   }
