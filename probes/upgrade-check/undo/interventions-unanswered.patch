@@ -1,0 +1,18 @@
+scenario: interventions
+tools: codex opencode
+expect: what became of each message: [["caller","steer","not_delivered"
+undoes: 7b279b3. A steer that the companion had read was reported as never delivered when a cancel cut its turn off.
+
+diff --git a/bridge-server/controller/controller.mjs b/bridge-server/controller/controller.mjs
+index ec61752..8f627b8 100644
+--- a/bridge-server/controller/controller.mjs
++++ b/bridge-server/controller/controller.mjs
+@@ -248,7 +248,7 @@ export class Controller {
+     const turn = { nativeTurnId, messages, outcome: terminal.outcome, text, usage: terminal.usage };
+     if (existing) Object.assign(existing, turn);
+     else a.record.turns.push(turn);
+-    for (const input of a.record.interventions) if (messages.includes(input.id)) input.state = terminal.outcome === 'completed' ? 'answered' : 'unanswered';
++    for (const input of a.record.interventions) if (messages.includes(input.id)) input.state = terminal.outcome === 'completed' ? 'answered' : 'not_delivered';
+     a.turn = null;
+     this._persist(a);
+   }
