@@ -294,9 +294,9 @@ const command = { tools: ['claude'], async play({ send, end }) { await end(await
 // The runner with a bridge that saves the records and sends the notices a real one does. `change` edits a
 // job's end, `rows` is what ps lists on its nth call, `told` how often the lead hears of a job.
 // A task that starts with `open ` ends inside the call that returns its result, so no notice follows.
-// One that starts with `hold ` loses its bridge: its end is saved at the third look at its status, and no notice
+// One that starts with `hold ` loses its bridge: its end is saved at the third look at its status (`saves`), and no notice
 // follows. All bridges of one home answer for the same jobs.
-async function simulate(t, { scenarios = { command }, tools = ['claude'], change = () => {}, rows = () => people, told = 1, atStart, atStop, dir, ...options } = {}) {
+async function simulate(t, { scenarios = { command }, tools = ['claude'], change = () => {}, rows = () => people, told = 1, saves = 3, atStart, atStop, dir, ...options } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'live-test-')), lines = [], calls = [], stopped = [], lost = [], homes = new Map();
   t.after(() => rmSync(base, { recursive: true, force: true }));
   let looks = 0, bridges = 0, bystanders = 0;
@@ -337,7 +337,7 @@ async function simulate(t, { scenarios = { command }, tools = ['claude'], change
         return { ok: true, status: 'still_running', thread, job_id: id };
       }
       const job = jobs.get(args.job_id);
-      if (job.looks < 3 && (name !== 'companion_status' || ++job.looks < 3)) return { ok: false, status: 'job_not_controlled' };
+      if (job.looks < saves && (name !== 'companion_status' || ++job.looks < saves)) return { ok: false, status: 'job_not_controlled' };
       if (job.looks) save('results', args.job_id, { stopEvidence: { gone: true } });
       const { status, thread, looks, ...rest } = job;
       return name === 'companion_status' ? { status, thread, job_id: args.job_id, started_at: n, transcript: { session_id: 'session-' + n } }
@@ -536,8 +536,9 @@ test('an end that nobody saves after a loss fails the scenario with that reason'
     const { end } = await bridge();
     await end(sent, { status: 'cancelled', notices: 0 });
   };
-  const { lines } = await simulate(t, { scenarios: { lost: { tools: ['claude'], play } }, deadlineMs: 250 });
-  assert.match(lines[0], /not finished after 0.25 s and no saved end of job id-1-1; process tree cleanup unverified: no verified end of job id-1-1$/);
+  // Never saved, and not a deadline that the third look races: on the Linux runner that look came first.
+  const { lines } = await simulate(t, { scenarios: { lost: { tools: ['claude'], play } }, saves: Infinity, deadlineMs: 1000 });
+  assert.match(lines[0], /not finished after 1 s and no saved end of job id-1-1; process tree cleanup unverified: no verified end of job id-1-1$/);
 });
 
 test('a second bridge ends a job of the first, and a child left under either one fails it', async t => {
