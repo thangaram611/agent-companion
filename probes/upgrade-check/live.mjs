@@ -48,7 +48,9 @@
 //                                             `args` is an object, or a string that goes out as it is: the patch
 //                                             for a custom tool (apply_patch of Codex and Copilot, exec of Codex's
 //                                             newest models), or arguments that are not JSON. The name is not
-//                                             checked: a tool the CLI does not have is the CLI's to refuse.
+//                                             checked: a tool the CLI does not have is the CLI's to refuse. With
+//                                             `namespace` beside the name, a function call on the Responses wire
+//                                             carries it: Codex's subagent tools have one.
 //                             { run }         The model runs this command with whatever shell tool the CLI has, again
 //                                             with `text` first if given. For more arguments (a background command)
 //                                             use `call` with request.shell.

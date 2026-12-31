@@ -2,7 +2,7 @@ import { LineReader } from './codex-protocol.mjs';
 import { codexAppServerSandbox, resolveSteerConfirmMs } from './codex-protocol.mjs';
 import { inspectCodexAppServerInstallation } from '../../lib/codex-install.mjs';
 import { connectionScopedNotificationMethods, routeNotification } from '../../lib/codex-app-server-contract.mjs';
-import { codexTurnBaseline, usageFromCodexTokenUsage } from '../../lib/usage.mjs';
+import { codexTurnBaseline, sumUsage, usageFromCodexTokenUsage } from '../../lib/usage.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
 import { companionReady } from '../../lib/companion-diagnostics.mjs';
 import { isModelAllowedFor } from '../../lib/state.mjs';
@@ -79,6 +79,7 @@ export class CodexAdapter {
     this.buffered = [];
     this.messages = new Map();
     this.steers = new Set();
+    this.subagents = new Map();
     this.progress = { lastActivityAt: null, activeCommand: null, retry: null, partialText: '' };
     this.done = deferred();
     // Delivery/start can fail before the controller ever calls observe().
@@ -279,12 +280,13 @@ export class CodexAdapter {
       if (!this.closed && !this.lost) this._write({ id: msg.id, error: { code: -32601, message: 'client requests unsupported' } });
       return;
     }
-    if (!this.deliveryStarted || this.terminal || this.lost) return;
+    if (!this.deliveryStarted || this.lost) return;
     const p = msg.params || {};
     // The pinned server calls this notification `error`; accept turn/failed
     // too for the controller contract, without treating other drift as global.
     const threadId = msg.method === 'turn/failed' ? p.threadId : routeNotification(msg.method, p).threadId;
-    if (threadId !== this.threadId) return;
+    if (threadId !== this.threadId) { this._subagent(threadId, msg.method, p); return; }
+    if (this.terminal) return;
     const at = this.clock.now();
     if (!this.nativeTurnId) {
       if (msg.method === 'turn/started') this.activeTurnId = p.turn?.id;
@@ -307,6 +309,30 @@ export class CodexAdapter {
       if (completed && this.commandId === item.id) { this.commandId = null; this.progress.activeCommand = null; }
       if (!completed) { this.commandId = item.id; this.progress.activeCommand = item.command; }
     }
+  }
+
+  // A subagent is a thread of its own on this connection and reports its own tokens. Its turn names the job's turn as its
+  // root (0.180.0, 2026-12-31). It can work on between two turns of the job, and what it reports then counts in the later one.
+  _subagent(threadId, method, p) {
+    if (method === 'turn/started' && p.turn.rootTurnId !== p.turn.id) this.subagents.set(threadId, { ...this.subagents.get(threadId), working: true });
+    const agent = this.subagents.get(threadId);
+    if (!agent) return;
+    if (method === 'turn/completed') agent.working = false;
+    if (method === 'thread/tokenUsage/updated') {
+      agent.baseline ??= codexTurnBaseline(p.tokenUsage);
+      agent.total = p.tokenUsage.total;
+      agent.usage = usageFromCodexTokenUsage(p.tokenUsage, agent.baseline);
+    }
+  }
+
+  // A job's end or cancel stops a subagent that is still at work, and Codex reports no more of it. Whether another turn
+  // of the job follows is not known here, so the usage is marked as incomplete either way.
+  _spent() {
+    if (!this.subagents.size) return this.usage;
+    const agents = [...this.subagents.values()], usage = sumUsage([this.usage, ...agents.map(agent => agent.usage)]);
+    for (const agent of agents) Object.assign(agent, { baseline: agent.total, usage: null });
+    if (usage && agents.some(agent => agent.working)) usage.partial = true;
+    return usage;
   }
 
   _notification({ method, params: p }, at) {
@@ -346,7 +372,7 @@ export class CodexAdapter {
     if (outcome) { this.progress.activeCommand = null; this.progress.retry = null; }
     this.onProgress?.({ ...this.progress, effectiveModel: this.effectiveModel, effectiveEffort: this.effectiveEffort });
     if (outcome) {
-      this.terminal = { outcome, nativeTurnId: this.nativeTurnId, text: this.progress.partialText, usage: this.usage,
+      this.terminal = { outcome, nativeTurnId: this.nativeTurnId, text: this.progress.partialText, usage: this._spent(),
         nativeRefs: { threadId: this.threadId, turnId: this.nativeTurnId },
         effectiveModel: this.effectiveModel, effectiveEffort: this.effectiveEffort, error };
       this.activeTurnId = null;

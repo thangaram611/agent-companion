@@ -1,0 +1,17 @@
+scenario: subagent
+tools: codex
+expect: the model answered 5 calls, 90 tokens. The usage counts 54 and does not say that it is incomplete
+undoes: this change. The usage of a Codex job left out its subagents' calls and did not say so.
+
+diff --git a/bridge-server/adapters/codex.mjs b/bridge-server/adapters/codex.mjs
+--- a/bridge-server/adapters/codex.mjs
++++ b/bridge-server/adapters/codex.mjs
+@@ -285,7 +285,7 @@
+     // The pinned server calls this notification `error`; accept turn/failed
+     // too for the controller contract, without treating other drift as global.
+     const threadId = msg.method === 'turn/failed' ? p.threadId : routeNotification(msg.method, p).threadId;
+-    if (threadId !== this.threadId) { this._subagent(threadId, msg.method, p); return; }
++    if (threadId !== this.threadId) return;
+     if (this.terminal) return;
+     const at = this.clock.now();
+     if (!this.nativeTurnId) {

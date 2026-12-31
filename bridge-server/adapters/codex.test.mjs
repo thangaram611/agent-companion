@@ -294,6 +294,40 @@ test('willRetry stays progress; deltas, completed items and per-turn usage survi
   assert.equal(result.usage.total_tokens, 42);
 });
 
+// A subagent's thread as Codex 0.180.0 sends it (2026-12-31): `spent` is the total after each of its calls, 18 tokens each.
+const tokens = total => ({ inputTokens: total / 18 * 11, outputTokens: total / 18 * 7, totalTokens: total });
+const spent = (threadId, turnId, ...totals) => totals.map(total => note('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { total: tokens(total), last: tokens(18) } }));
+const kid = (method, turnId, rootTurnId, threadId = 'KID') => note(method, { threadId, turn: { id: turnId, rootTurnId, status: method === 'turn/started' ? 'inProgress' : 'completed', items: [] } });
+for (const [kind, frames, total, partial] of [
+  ['the parent waited for, with a subagent of its own', [...spent('T1', 'TURN1', 18), kid('turn/started', 'K1', 'TURN1'), ...spent('KID', 'K1', 18, 36), kid('turn/started', 'G1', 'TURN1', 'GRANDKID'), ...spent('GRANDKID', 'G1', 18),
+    kid('turn/completed', 'G1', 'TURN1', 'GRANDKID'), ...spent('KID', 'K1', 54), kid('turn/completed', 'K1', 'TURN1'), ...spent('T1', 'TURN1', 36, 54)], 126],
+  ['an earlier job started', [...spent('T1', 'TURN1', 198), kid('turn/started', 'K2', 'TURN1'), ...spent('T1', 'TURN1', 216), ...spent('KID', 'K2', 108, 126), kid('turn/completed', 'K2', 'TURN1'), ...spent('T1', 'TURN1', 234)], 90],
+  ['still at work when the parent ends', [...spent('T1', 'TURN1', 18), kid('turn/started', 'K1', 'TURN1'), ...spent('T1', 'TURN1', 36)], 36, true],
+  ["that is none: a thread that Codex started for itself", [...spent('T1', 'TURN1', 18), kid('turn/started', 'OWN', 'OWN'), ...spent('KID', 'OWN', 18)], 18],
+]) test(`Codex usage counts a subagent ${kind}`, async t => {
+  const h = setup(t), { jobId } = await h.send();
+  await h.emit(...frames, terminal());
+  const { usage } = await h.wait(jobId);
+  assert.deepEqual([usage.total_tokens, usage.input_tokens, usage.partial], [total, total / 18 * 11, partial]);
+});
+
+test('a Codex job without a model answer has no usage, not an empty one', async t => {
+  const h = setup(t), { jobId } = await h.send();
+  await h.emit(terminal('failed', ''));
+  await h.wait(jobId);
+  assert.equal('usage' in h.records.readJob(jobId).terminal, false);
+});
+
+test('Codex usage counts the calls a subagent makes across two turns of a job once', async t => {
+  const h = setup(t), { jobId } = await h.send();
+  await h.controller.intervene({ thread: 'child', jobId, text: 'next', from: 'caller', mode: 'queue' });
+  await h.emit(...spent('T1', 'TURN1', 18), kid('turn/started', 'K1', 'TURN1'), ...spent('KID', 'K1', 18), terminal(), ...spent('KID', 'K1', 36));
+  await until(() => h.trace().filter(f => f.method === 'turn/start').length === 2);
+  await h.emit(...spent('T1', 'TURN2', 36), ...spent('KID', 'K1', 54), kid('turn/completed', 'K1', 'TURN1'), terminal('completed', 'answer', 'TURN2'));
+  const { usage, turns } = await h.wait(jobId);
+  assert.deepEqual([turns.map(turn => turn.usage.total_tokens), usage.total_tokens], [[36, 54], 90]);
+});
+
 for (const method of ['error', 'turn/failed', 'turn/completed']) test(`${method} without retry is terminal failure`, async (t) => {
   const h = setup(t); const sent = await h.send();
   const params = { threadId: 'T1', turnId: 'TURN1', error: { message: 'fatal' }, willRetry: false };

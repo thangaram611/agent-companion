@@ -549,9 +549,9 @@ test('Codex interrupted terminal upserts by native turn; Copilot failed task sta
   const record = { type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'shape-turn', reason: 'interrupted', completed_at: 2 } };
   appendFileSync(codex.path, JSON.stringify(record) + '\n');
   const next = readTranscript(codex, { after: first.cursor });
-  assert.equal(next.items.length, 1); assert.equal(next.items[0].kind, 'turn_end');
-  assert.equal(next.items[0].id, first.items.find(i => i.kind === 'turn_end').id);
-  assert.equal(next.items[0].status, 'failed');
+  assert.deepEqual(next.items.map(i => i.nativeType), ['subagent_history', 'event_msg/turn_aborted'], 'the shapes hold only the parent thread');
+  assert.equal(next.items[1].id, first.items.find(i => i.kind === 'turn_end').id);
+  assert.equal(next.items[1].status, 'failed');
   const copilot = shapeFixture(t, 'copilot', 'tail-shapes.jsonl');
   const before = readTranscript(copilot);
   appendFileSync(copilot.path, JSON.stringify({ type: 'session.task_complete', id: 'task-failed', data: { summary: 'Fixture task failed', success: false } }) + '\n');
@@ -1062,34 +1062,49 @@ test('Grok reports an unfamiliar turn status and keeps the end time and usage', 
 });
 
 // What an item says, in Claude's names for the tools.
-const said = i => [i.kind, { Shell: 'Bash', Task: 'Agent', StrReplace: 'Edit' }[i.name] ?? i.name, i.command ?? i.paths?.map(p => `${p.change} ${p.path.split('/').at(-1)}`).join()
-  ?? i.error?.message.match(/the fixture .*/)[0] ?? i.text, i.status].filter(Boolean).join(' ');
-for (const companion of ['claude', 'grok']) {
+const said = i => [i.kind, { command: 'Bash', edit: 'Write' }[i.kind] ?? { Task: 'Agent', started: 'Agent', StrReplace: 'Edit', exec: 'Edit' }[i.name] ?? i.name,
+  [i.command].flat().at(-1) ?? i.paths?.map(p => `${p.change} ${p.path.split('/').at(-1)}`).join() ?? i.error?.message.match(/the fixture [\w ]+/)[0] ?? i.text, i.text ? null : i.status].filter(Boolean).join(' ');
+// Codex says more: the script around each command or edit, its waits for a subagent and what that reported.
+const more = i => i.name === 'exec' && i.status === 'completed' || ['wait', 'completed', 'agent_message'].includes(i.name);
+for (const companion of ['claude', 'grok', 'codex']) {
   test(`${companion}: each job holds what its subagents did, once and in order, without what they were told or said`, async t => {
     const { items, format } = (await api()).readTranscript(savedSubagents(companion, temp(t)).locator);
     assert.equal(format.recognized, true, format.detail);
     assert.equal(new Set(items.map(i => i.id)).size, items.length);
     assert.ok(items.every(i => !i.terminal), "a subagent's error must not end the job");
-    const [one, two, three] = jobs[companion].map(job => selectTurnItems(items, { companion, ...job }).filter(i => !['preamble', 'usage', 'turn_end'].includes(i.kind)).map(said));
+    const [one, two, three, four] = jobs[companion].map(job => selectTurnItems(items, { companion, ...job }).filter(i => !['preamble', 'usage', 'turn_end'].includes(i.kind)
+      && !(companion === 'codex' && more(i))).map(said));
     assert.deepEqual(one, ['user Job one.', 'command Bash echo parent-one completed',
       'tool Agent completed', 'command Bash echo child-one completed', 'edit Write add child.txt completed', 'tool Edit failed',
       'tool Agent completed', 'command Bash echo grand-ok completed', 'command Bash echo oops >&2; exit 3 failed',
-      'tool Agent failed', 'command Bash echo refused-one completed', 'error the fixture refuses the child failed',
+      `tool Agent ${companion === 'codex' ? 'completed' : 'failed'}`, 'command Bash echo refused-one completed', 'error the fixture refuses the child failed',
       ...companion === 'claude' ? ['tool Agent completed', 'command Bash echo fork-ok completed'] : [],
       'command Bash echo parent-two completed', 'assistant one done']);
     assert.deepEqual(two, ['user Job two.', 'tool Agent completed', 'command Bash echo child-b completed', 'assistant two done']);
-    assert.deepEqual(three.slice(0, 3), ['user Job three.', `tool Agent ${companion === 'claude' ? 'unfinished' : 'failed'}`, 'command Bash echo started > marker; sleep 60 unfinished']);
+    assert.deepEqual(three.slice(0, 3), ['user Job three.', `tool Agent ${{ claude: 'unfinished', grok: 'failed', codex: 'completed' }[companion]}`, 'command Bash echo started > marker; sleep 60 unfinished']);
+    if (four) assert.deepEqual(four, ['user Job four.', 'tool interacted completed', 'command Bash echo child-again completed', 'assistant four done']);
   });
 }
 
-test('claude: a subagent whose file is missing or holds an unknown record is reported', async t => {
-  const { readTranscript } = await api(), { locator } = savedSubagents('claude', temp(t));
-  const file = join(dirname(locator.path), 'parent/subagents/agent-a0000000000000003.jsonl');
-  const unrecognized = () => { const { items, format } = readTranscript(locator); return [format.recognized, items.filter(i => i.kind === 'unrecognized').map(i => i.nativeType)]; };
-  appendFileSync(file, '{"type":"future.record","isSidechain":true}\n');
-  assert.deepEqual(unrecognized(), [false, ['future.record']]);
-  rmSync(file);
-  assert.deepEqual(unrecognized(), [false, ['subagent_history']]);
+for (const [companion, unknown] of [['claude', { type: 'future.record', isSidechain: true }], ['codex', { type: 'future.record' }]])
+  test(`${companion}: a subagent whose file is missing or holds an unknown record is reported`, async t => {
+    const { readTranscript } = await api(), { locator, second } = savedSubagents(companion, temp(t));
+    const unrecognized = () => { const { items, format } = readTranscript(locator); return [format.recognized, items.filter(i => i.kind === 'unrecognized').map(i => i.nativeType)]; };
+    appendFileSync(second, JSON.stringify(unknown) + '\n');
+    assert.deepEqual(unrecognized(), [false, ['future.record']]);
+    rmSync(second);
+    assert.deepEqual(unrecognized(), [false, ['subagent_history']]);
+  });
+test("codex: a thread's subagents are those of its own, from any later day, with the older agent tools too", async t => {
+  const { readTranscript } = await api(), { flat: [parent, child], locator } = savedSubagents('codex', temp(t));
+  const read = path => { const { items, format } = readTranscript({ ...locator, path }); return [items.filter(i => i.kind === 'command').map(i => i.command.at(-1)), format.recognized]; };
+  assert.deepEqual(read(parent), [['echo child-ok'], true]);
+  const later = child.replace('2026/12/31', '2027/02/01');
+  mkdirSync(dirname(later), { recursive: true });
+  renameSync(child, later);
+  assert.deepEqual(read(parent), [['echo child-ok'], true]);
+  rmSync(later);
+  assert.deepEqual(read(parent), [[], false]);
 });
 test('grok: a subagent whose session is missing or has an unfamiliar version is reported, and a call finds one that the folder does not list', async t => {
   const { readTranscript } = await api(), { locator, sessions, home } = savedSubagents('grok', temp(t));
@@ -1106,11 +1121,11 @@ test('grok: a subagent whose session is missing or has an unfamiliar version is 
   rmSync(join(home, 'projects'), { recursive: true });
   assert.deepEqual(read(), [false, ['subagent_history'], 6]);
 });
-test("claude: follow reads a subagent's file as it grows and restarts when it is replaced", async t => {
-  const { readTranscript, followTranscript } = await api(), saved = savedSubagents('claude', temp(t)).locator;
-  const loc = { ...saved, path: join(temp(t), 'parent.jsonl') }, from = dirname(saved.path), to = dirname(loc.path);
-  const files = readdirSync(from, { recursive: true }).filter(name => name.endsWith('.jsonl')).sort((a, b) => a.length - b.length);
-  mkdirSync(join(to, 'parent/subagents'), { recursive: true });
+for (const companion of ['claude', 'codex']) test(`${companion}: follow reads a subagent's file as it grows and restarts when it is replaced`, async t => {
+  const { readTranscript, followTranscript } = await api(), from = temp(t), to = temp(t), { locator: saved, second } = savedSubagents(companion, from);
+  const loc = { ...saved, path: saved.path.replace(from, to) }, files = readdirSync(from, { recursive: true }).filter(name => name.endsWith('.jsonl'));
+  files.sort((a, b) => (from + '/' + b === saved.path) - (from + '/' + a === saved.path));
+  mkdirSync(dirname(second.replace(from, to)), { recursive: true });
   writeFileSync(loc.path, '');
   // As a live job writes them. A record without a time follows the one before it.
   const lines = files.flatMap(file => { let at; return readFileSync(join(from, file), 'utf8').trim().split('\n').map(line => ({ file, line, at: at = JSON.parse(line).timestamp ?? at ?? '' })); });
@@ -1124,7 +1139,7 @@ test("claude: follow reads a subagent's file as it grows and restarts when it is
     for (const item of got.items) merged.set(item.id, item);
   }
   assert.deepEqual([...merged.values()], readTranscript(saved).items);
-  const child = join(to, files.at(-1));
+  const child = second.replace(from, to);
   writeFileSync(child + '.new', readFileSync(child));
   renameSync(child + '.new', child);
   const replaced = follow.read();

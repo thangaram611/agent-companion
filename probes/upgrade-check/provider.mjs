@@ -50,7 +50,7 @@ function responses(res, model, text, call, hold) {
   const said = text && { type: 'message', id: 'msg_' + randomUUID(), role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] };
   const called = call && (call.custom
     ? { type: 'custom_tool_call', id: 'ctc_' + randomUUID(), call_id: call.id, name: call.name, input: written(call.args), status: 'completed' }
-    : { type: 'function_call', id: 'fc_' + randomUUID(), call_id: call.id, name: call.name, arguments: written(call.args), status: 'completed' });
+    : { type: 'function_call', id: 'fc_' + randomUUID(), call_id: call.id, name: call.name, namespace: call.namespace, arguments: written(call.args), status: 'completed' });
   const output = [said, called].filter(Boolean), response = { id, object: 'response', model, created_at: Math.floor(Date.now() / 1000) };
   const parts = (item, output_index) => {
     const at = { output_index, item_id: item.id }, part = item.content?.[0];

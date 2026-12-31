@@ -1777,13 +1777,19 @@ for (const [name, wakes, total, partial] of [
 
 // Recorded on 2.0.25 (2026-12-24). The prompt counts a subagent its model waited for. It leaves out one in the
 // background, and says so only when that one is still running at the prompt's end. The start notices are the same.
-const spawn = output => [command('spawn'), grokNotice('subagent_spawned', { subagent_id: 'sub' }), ...output];
+const spawn = (output, more) => [command('spawn'), grokNotice('subagent_spawned', { subagent_id: 'sub', ...more }), ...output];
 const subagentEnd = grokNotice('subagent_finished', { subagent_id: 'sub', tokens_used: 0, will_wake: false });
 for (const [kind, frames, total, partial] of [
   ['in the background', [...spawn([{ ...completed('spawn'), rawOutput: { type: 'Text', text: 'Subagent started in background.' } }]), command('fg'), subagentEnd, completed('fg'),
     message('interim'), spentEnd('own', 7), queue(), spentAnswer(7), queue(wake), message('woke'), spentEnd('subagent-completed-sub#x', 8), queue()], 15, true],
   ['the model waited for', [...spawn([subagentEnd, { ...completed('spawn'), rawOutput: { type: 'SubagentCompleted', subagent_id: 'sub' } }]),
     message('answer'), spentEnd('own', 103), queue(), spentAnswer(103)], 103, undefined],
+  // Recorded on 2.0.31 (2026-12-31): the prompt leaves these two out although their calls return the results.
+  ['that a waited-for subagent started', [...spawn([grokNotice('subagent_spawned', { subagent_id: 'nested', spawner_session_id: 'sub' }), grokNotice('subagent_finished', { subagent_id: 'nested', tokens_used: 0, will_wake: false }),
+    { ...completed('nested'), rawOutput: { type: 'SubagentCompleted', subagent_id: 'nested' } }, subagentEnd, { ...completed('spawn'), rawOutput: { type: 'SubagentCompleted', subagent_id: 'sub' } }]),
+    message('answer'), spentEnd('own', 72), queue(), spentAnswer(72)], 72, true],
+  ['that was continued', [...spawn([subagentEnd, { ...completed('spawn'), rawOutput: { type: 'SubagentCompleted', subagent_id: 'sub' } }], { attempt_id: 'spawn', effective_context_source: 'resumed', resumed_from: 'sub' }),
+    message('answer'), spentEnd('own', 36), queue(), spentAnswer(36)], 36, true],
 ]) test(`Grok usage ${partial ? 'is partial' : 'is complete'} with a finished subagent ${kind}, and complete in the next turn`, async t => {
   const h = await scriptedGrok(t, [[queue('own'), ...frames], [], [queue('next'), message('next'), spentEnd('next', 16), queue(), spentAnswer(16)]]);
   const seen = ({ usage }) => [usage.output_tokens, usage.partial];

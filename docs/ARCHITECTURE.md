@@ -839,11 +839,18 @@ Claude keeps its own transcripts under `~/.claude/projects` (or
 `historyId`, not a copy of the transcript; it does not remove native transcripts.
 Each subagent has a file below `<sessionId>/subagents/` (2.1.358, 2026-12-31).
 
-On Claude and Grok the reader adds a subagent's tool calls and errors to the session's by
+On Codex each subagent has a rollout of its own below `$CODEX_HOME/sessions`, in the folder of
+the day it began. Its first record names the thread that it descends from (`session_id`), and
+its turn names the turn of that thread that led to it (`root_turn_id`), which decides the job.
+A forked subagent's file starts with a copy of its parent's records, which the reader passes
+over (0.180.0, 2026-12-31).
+
+On Claude, Codex and Grok the reader adds a subagent's tool calls and errors to the session's by
 time, and those of its own subagents too. Its prompt and text are left out and its error does
 not end the job. A subagent that the history names but whose own history is missing is an
-unrecognized record. Claude names only one that answered, and Grok's list has every one.
-The summaries, digests and live views of Codex (0.180.0) and OpenCode (2.5.1) leave out what a
+unrecognized record. Claude names only one that answered, Codex names one that the job started,
+continued or waited for, and Grok's list has every one.
+The summaries, digests and live views of OpenCode (2.5.1) leave out what a
 subagent did (2026-12-31).
 
 ### Live view
@@ -873,11 +880,11 @@ includes cache reads. A result without counters can omit `usage` or carry
 
 | Companion | Source and scope |
 | --- | --- |
-| Codex CLI | The difference from the thread's usage before the turn's first model call. A follow-up counts only its new work. |
+| Codex CLI | The difference from the thread's usage before the turn's first model call. A follow-up counts only its new work. A subagent's thread reports its own tokens on the same connection, and the adapter adds them. Usage is `partial` when a subagent is still at work as a turn ends: the job's end stops it without a report. If a queued message keeps the job going, the later turn counts the rest and the mark stays (0.180.0, 2026-12-31). |
 | OpenCode | Native turn events and messages supply tokens and cost when reported. |
 | GitHub Copilot CLI | Prompt counters take precedence over the prompt's OTEL span. They are totals of the process, so the adapter subtracts what the connection reported before (1.0.129, 2026-12-31). Streamed `usage_update` measures context occupancy. |
 | Google Antigravity | Sum the counters from the job's prompt responses. They leave out a subagent's tokens (1.6.2, 2026-12-23), and later streamed work can lack counters. Either marks usage `partial`. An upstream error can leave usage absent. |
-| Grok Build | Prompt counters come from `result._meta.usage`, or from a refused prompt's `error.data.promptUsage`, plus the counters each background wake carries in the `turn_completed` that ends it. The prompt counts a subagent its model waited for (2.0.25, 2026-12-24). Usage is `partial` after a background subagent, which Grok marks incomplete only while it runs, a refused call, which Grok marks, interrupted background work, or a wake that ended without counters. Grok's own side requests are in no counter and leave no mark. Whether input tokens include cache reads is unverified. |
+| Grok Build | Prompt counters come from `result._meta.usage`, or from a refused prompt's `error.data.promptUsage`, plus the counters each background wake carries in the `turn_completed` that ends it. The prompt counts a subagent its model waited for (2.0.25, 2026-12-24), but not one that another subagent started or one that was continued (2.0.31, 2026-12-31). Usage is `partial` after either of these, a background subagent, which Grok marks incomplete only while it runs, a refused call, which Grok marks, interrupted background work, or a wake that ended without counters. Grok's own side requests are in no counter and leave no mark. Whether input tokens include cache reads is unverified. |
 | Claude Code | Per-turn tokens and fresh-history cost follow the [companion protocol](#companion-matrix). |
 
 ## Host budgets

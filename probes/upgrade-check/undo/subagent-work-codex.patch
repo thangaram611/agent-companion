@@ -1,0 +1,25 @@
+scenario: subagent
+tools: codex
+expect: The job's work summary must list that command once. It lists []
+undoes: this change. The work summary of a Codex job left out what a subagent did and did not say so.
+
+diff --git a/lib/transcripts/codex.mjs b/lib/transcripts/codex.mjs
+--- a/lib/transcripts/codex.mjs
++++ b/lib/transcripts/codex.mjs
+@@ -46,7 +46,7 @@
+   if (!id) return [];
+   const days = names(dir).flatMap(year => names(join(dir, year)).flatMap(month => names(join(dir, year, month)).map(date => `${year}/${month}/${date}`)));
+   return days.filter(each => each >= day).sort().flatMap(each => names(join(dir, each)).map(name => join(dir, each, name)))
+-    .filter(file => file !== path && rootOf(file) === id);
++    .filter(() => false);
+ }
+ 
+ // Transport mirrors have a richer item_completed record; context has no item.
+@@ -139,7 +139,6 @@
+     if (['turn_aborted', 'task_complete'].includes(p.type)) {
+       (s.ended ??= new Set()).add(s.turnId);
+       // The turn names the subagents it dealt with. By its end each has a history, and without one its work is unknown.
+-      for (const agentId of s.named) if (!c.state.agents.has(agentId)) c.unknown({ agentId }, 'subagent_history', `:${agentId}`);
+       s.named.clear();
+     }
+     if (p.type === 'token_count') usage(p.info?.total_token_usage, c, 'thread');

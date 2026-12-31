@@ -6,13 +6,13 @@ undoes: 58c80b7. A Codex patch that stopped partway listed every file it named, 
 diff --git a/lib/transcripts/codex.mjs b/lib/transcripts/codex.mjs
 --- a/lib/transcripts/codex.mjs
 +++ b/lib/transcripts/codex.mjs
-@@ -127,7 +127,7 @@
+@@ -171,7 +171,7 @@
        else if (i.type === 'ContextCompaction') c.emit('preamble', { ...fields, text: 'Context compacted' });
        else if (i.type === 'FileChange') {
          if (Object.values(i.changes).some(change => !['add', 'update', 'delete'].includes(change.type))) { c.unknown(r); return; }
 -        if (fields.status !== 'failed') { c.emit('edit', { ...fields, paths: Object.entries(i.changes).flatMap(edited), changes: i.changes }); return; }
 +        if (i.changes) { c.emit('edit', { ...fields, paths: Object.entries(i.changes).flatMap(edited), changes: i.changes }); return; }
-         const calls = c.state.calls ?? new Map(), paths = changedPaths(i, [...calls.values()]);
+         const calls = s.calls ?? new Map(), paths = changedPaths(i, [...calls.values()]);
          // The patch tool's own call already is an item, and its output record gives the reason.
          if (calls.get(i.id)?.kind !== 'tool') c.emit('tool', { ...fields, name: 'apply_patch', input: i.changes, ...output((i.stderr || i.stdout || '') + (paths ? '' : 'The record does not say which of its files changed.')) });
 diff --git a/lib/transcripts/opencode.mjs b/lib/transcripts/opencode.mjs

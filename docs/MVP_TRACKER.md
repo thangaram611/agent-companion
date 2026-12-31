@@ -73,8 +73,8 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   changes the delay (opt-in); Codex offers no way to tell whether a window
   still shows a conversation (openai/codex#58423).
 - A native subagent acting as lead gets no wake. Use `companion_wait`.
-- The work summary, digest and live view of a Codex or OpenCode job leave out what a
-  subagent did (measured 2026-12-31 on 0.180.0 and 2.5.1 with a scripted model).
+- The work summary, digest and live view of an OpenCode job leave out what a
+  subagent did (measured 2026-12-31 on 2.5.1 with a scripted model).
 - On Codex a bridge that cannot start keeps Codex from opening, because the
   plugin marks it required so a first turn never runs without its tools.
   Rerun `setup.sh --host codex`, or disable the plugin in `config.toml`.
@@ -259,8 +259,9 @@ starts. The bridge recognises a wake by Grok's own text, `Background task "<id>"
 
 Each wake ends with its own token counters, and the job's usage adds them to the
 prompt's. Usage is `partial` when a subagent, call or wake goes uncounted. The prompt's
-counters include a subagent its model waited for, but not one in the background or a
-refused call. Grok marks a refused call. It marks a background subagent only when one is
+counters include a subagent its model waited for, but not one in the background, one that
+another subagent started, one that was continued (2.0.31, 2026-12-31) or a refused call.
+Grok marks a refused call. It marks a background subagent only when one is
 still running as the prompt ends, so the bridge marks the others (2026-12-24). An interrupted wake sent its counters
 29 ms after the cancel, when the turn had ended, so they stay uncounted. Grok also makes 2
 or 3 short model requests of its own per job. Its counters never include them, and usage is

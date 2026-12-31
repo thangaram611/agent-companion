@@ -1,0 +1,17 @@
+scenario: subagent
+tools: grok
+expect: the model answered 6 calls, 108 tokens. The usage counts 72 and does not say that it is incomplete
+undoes: this change. The usage of a Grok job left out a subagent that another one started, or that was continued, and did not say so.
+
+diff --git a/lib/companion-registry.mjs b/lib/companion-registry.mjs
+--- a/lib/companion-registry.mjs
++++ b/lib/companion-registry.mjs
+@@ -109,7 +109,7 @@
+       } else if (method === '_x.ai/session_notification') {
+         const u = params.update;
+         switch (u.sessionUpdate) {
+-          case 'subagent_spawned': subagents.add(u.subagent_id); uncounted.add(u.spawner_session_id || u.resumed_from ? u : u.subagent_id); break;
++          case 'subagent_spawned': subagents.add(u.subagent_id); uncounted.add(u.subagent_id); break;
+           case 'subagent_finished': subagents.delete(u.subagent_id); break;
+           case 'turn_completed': if (u.prompt_id === prompt) prompt = null; break;
+           default: return false;

@@ -287,6 +287,17 @@ test('a custom tool gets its plain text on the two wires that have them', async 
   assert.deepEqual([script.at(-1).response.output[0].type, seen.at(-1).tools, seen.at(-1).turn], ['custom_tool_call', ['exec', 'wait'], true]);
 });
 
+test("a call carries the namespace that Codex's subagent tools need, and no other call has the field", async t => {
+  let reply = { call: { name: 'spawn_agent', namespace: 'multi_agent_v1', args: { message: 'Go.' } } };
+  const post = await fixture(t, () => reply), body = { tools: [{ type: 'function', name: 'exec_command' }], input: [user(firstPrompt)] };
+  const sent = async () => (await events(await post('/v1/responses', body))).flatMap(({ item, response }) => item ?? response?.output ?? []).filter(item => item.type === 'function_call');
+  const spawned = await sent();
+  assert.deepEqual(new Set(spawned.map(item => item.namespace)), new Set(['multi_agent_v1']));
+  assert.deepEqual([spawned.at(-1).name, JSON.parse(spawned.at(-1).arguments)], ['spawn_agent', { message: 'Go.' }]);
+  reply = { run: 'true' };
+  assert.ok((await sent()).every(item => !('namespace' in item)));
+});
+
 const row = (pid, ppid, pgid, command, born = 'then') => ({ pid, ppid, pgid, born, stat: 'S', command });
 const people = [row(10, 1, 10, 'bridge'), row(99, 1, 99, 'bystander'), row(11, 1, 10, 'second bridge')];
 const command = { tools: ['claude'], async play({ send, end }) { await end(await send({ task: firstPrompt }), { status: 'completed', text: finalText }); } };

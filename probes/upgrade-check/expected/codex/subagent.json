@@ -1,0 +1,376 @@
+[
+  {
+    "acknowledgement": {
+      "companion": "codex",
+      "default_saved": "codex",
+      "delivery": {
+        "fallback": "mcp__plugin_agent-companion_agent-bridge__companion_wait",
+        "reason": null,
+        "wake": "inbox_socket"
+      },
+      "effective_effort": null,
+      "effective_model": "fixture",
+      "job_id": "<job 1>",
+      "ok": true,
+      "permission_mode": "workspace-write",
+      "selected_effort": null,
+      "selected_model": null,
+      "status": "still_running",
+      "thread": "<thread 1>"
+    },
+    "notice": "agent-companion: codex finished thread <thread 1> · Run the upgrade fixture. (completed), job <job 1>. mcp__plugin_agent-companion_agent-bridge__companion_read({ thread: \"<thread 1>\", after: \"\" }) reads it.",
+    "result": {
+      "action": "wait",
+      "companion": "codex",
+      "content": "fixture-done",
+      "job_id": "<job 1>",
+      "meta": {
+        "cause": "native_complete",
+        "digest_uri": "job-digest://<job 1>",
+        "effective_model": "fixture",
+        "stop_evidence": {
+          "cleanup_ms": "<ms>",
+          "gone": true,
+          "signals": "<count>",
+          "survivors": 0
+        },
+        "usage": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 0,
+          "input_tokens": 55,
+          "output_tokens": 35,
+          "reasoning_output_tokens": 0,
+          "source": "codex-app-server",
+          "total_tokens": 90
+        },
+        "work_summary": {
+          "commands": [
+            {
+              "command": [
+                "/bin/zsh",
+                "-lc",
+                "echo child-ok"
+              ],
+              "exitCode": 0,
+              "status": "completed"
+            }
+          ],
+          "commandsOmitted": 0,
+          "editsOmitted": 0,
+          "errorsOmitted": 0,
+          "transcript": {
+            "companion": "codex",
+            "path": "<root>/codex/home/.codex/sessions/<date>/rollout-<time>-<session 1>.jsonl",
+            "recognized": true,
+            "unrecognized": 0,
+            "version": "<version>"
+          },
+          "worktree": {
+            "available": true,
+            "filesOmitted": 0,
+            "note": "Includes changes by any writer between turn start and end; excludes ignored files."
+          }
+        }
+      },
+      "ok": true,
+      "status": "completed",
+      "thread": "<thread 1>"
+    },
+    "status": {
+      "action": "status",
+      "active_command": null,
+      "activity": null,
+      "cause": "native_complete",
+      "companion": "codex",
+      "cwd": "<root>/work",
+      "detail": null,
+      "digest_uri": "job-digest://<job 1>",
+      "effective_effort": null,
+      "effective_model": "fixture",
+      "interventions": {
+        "default": "steer",
+        "interrupt": false,
+        "queue": false,
+        "steer": false
+      },
+      "job_id": "<job 1>",
+      "last_native_activity": "<time>",
+      "native_turn_state": "completed",
+      "ok": true,
+      "permission_mode": "workspace-write",
+      "retry": null,
+      "selected_effort": null,
+      "selected_model": null,
+      "started_at": "<time>",
+      "status": "completed",
+      "terminal_at": "<time>",
+      "thread": "<thread 1>",
+      "transcript": {
+        "companion": "codex",
+        "kind": "jsonl",
+        "path": "<root>/codex/home/.codex/sessions/<date>/rollout-<time>-<session 1>.jsonl",
+        "session_id": "<session 1>"
+      },
+      "usage": {
+        "cache_write_input_tokens": 0,
+        "cached_input_tokens": 0,
+        "input_tokens": 55,
+        "output_tokens": 35,
+        "reasoning_output_tokens": 0,
+        "source": "codex-app-server",
+        "total_tokens": 90
+      }
+    }
+  },
+  {
+    "acknowledgement": {
+      "companion": "codex",
+      "delivery": {
+        "fallback": "mcp__plugin_agent-companion_agent-bridge__companion_wait",
+        "reason": null,
+        "wake": "inbox_socket"
+      },
+      "effective_effort": null,
+      "effective_model": "fixture",
+      "job_id": "<job 2>",
+      "ok": true,
+      "permission_mode": "workspace-write",
+      "selected_effort": null,
+      "selected_model": null,
+      "status": "still_running",
+      "thread": "<thread 2>"
+    },
+    "notice": "agent-companion: codex finished thread <thread 2> · Run the upgrade fixture. (failed), job <job 2>. mcp__plugin_agent-companion_agent-bridge__companion_read({ thread: \"<thread 2>\", after: \"\" }) reads it.",
+    "result": {
+      "action": "wait",
+      "companion": "codex",
+      "content": "{\"error\":{\"message\":\"the fixture refuses the parent\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":null}}",
+      "job_id": "<job 2>",
+      "meta": {
+        "cause": "companion_error",
+        "digest_uri": "job-digest://<job 2>",
+        "effective_model": "fixture",
+        "stop_evidence": {
+          "cleanup_ms": "<ms>",
+          "gone": true,
+          "signals": "<count>",
+          "survivors": 0
+        },
+        "usage": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 0,
+          "input_tokens": 44,
+          "output_tokens": 28,
+          "reasoning_output_tokens": 0,
+          "source": "codex-app-server",
+          "total_tokens": 72
+        },
+        "work_summary": {
+          "commands": [
+            {
+              "command": [
+                "/bin/zsh",
+                "-lc",
+                "echo child-ok"
+              ],
+              "exitCode": 0,
+              "status": "completed"
+            }
+          ],
+          "commandsOmitted": 0,
+          "editsOmitted": 0,
+          "errors": [
+            {
+              "message": "{\"error\":{\"message\":\"the fixture refuses the parent\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":null}}",
+              "type": "other"
+            }
+          ],
+          "errorsOmitted": 0,
+          "transcript": {
+            "companion": "codex",
+            "path": "<root>/codex/home/.codex/sessions/<date>/rollout-<time>-<session 2>.jsonl",
+            "recognized": true,
+            "unrecognized": 0,
+            "version": "<version>"
+          },
+          "worktree": {
+            "available": true,
+            "filesOmitted": 0,
+            "note": "Includes changes by any writer between turn start and end; excludes ignored files."
+          }
+        }
+      },
+      "ok": true,
+      "status": "failed",
+      "thread": "<thread 2>"
+    },
+    "status": {
+      "action": "status",
+      "active_command": null,
+      "activity": null,
+      "cause": "companion_error",
+      "companion": "codex",
+      "cwd": "<root>/work",
+      "detail": null,
+      "digest_uri": "job-digest://<job 2>",
+      "effective_effort": null,
+      "effective_model": "fixture",
+      "interventions": {
+        "default": "steer",
+        "interrupt": false,
+        "queue": false,
+        "steer": false
+      },
+      "job_id": "<job 2>",
+      "last_native_activity": "<time>",
+      "native_turn_state": "failed",
+      "ok": true,
+      "permission_mode": "workspace-write",
+      "retry": null,
+      "selected_effort": null,
+      "selected_model": null,
+      "started_at": "<time>",
+      "status": "failed",
+      "terminal_at": "<time>",
+      "thread": "<thread 2>",
+      "transcript": {
+        "companion": "codex",
+        "kind": "jsonl",
+        "path": "<root>/codex/home/.codex/sessions/<date>/rollout-<time>-<session 2>.jsonl",
+        "session_id": "<session 2>"
+      },
+      "usage": {
+        "cache_write_input_tokens": 0,
+        "cached_input_tokens": 0,
+        "input_tokens": 44,
+        "output_tokens": 28,
+        "reasoning_output_tokens": 0,
+        "source": "codex-app-server",
+        "total_tokens": 72
+      }
+    }
+  },
+  {
+    "acknowledgement": {
+      "companion": "codex",
+      "delivery": {
+        "fallback": "mcp__plugin_agent-companion_agent-bridge__companion_wait",
+        "reason": null,
+        "wake": "inbox_socket"
+      },
+      "effective_effort": null,
+      "effective_model": "gpt-5.6-sol",
+      "job_id": "<job 3>",
+      "ok": true,
+      "permission_mode": "workspace-write",
+      "selected_effort": null,
+      "selected_model": "gpt-5.6-sol",
+      "status": "still_running",
+      "thread": "<thread 3>"
+    },
+    "notice": "agent-companion: codex finished thread <thread 3> · Run the upgrade fixture. (completed), job <job 3>. mcp__plugin_agent-companion_agent-bridge__companion_read({ thread: \"<thread 3>\", after: \"\" }) reads it.",
+    "result": {
+      "action": "wait",
+      "companion": "codex",
+      "content": "fixture-done",
+      "job_id": "<job 3>",
+      "meta": {
+        "cause": "native_complete",
+        "digest_uri": "job-digest://<job 3>",
+        "effective_model": "gpt-5.6-sol",
+        "selected_model": "gpt-5.6-sol",
+        "stop_evidence": {
+          "cleanup_ms": "<ms>",
+          "gone": true,
+          "signals": "<count>",
+          "survivors": 0
+        },
+        "usage": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 0,
+          "input_tokens": 88,
+          "output_tokens": 56,
+          "reasoning_output_tokens": 0,
+          "source": "codex-app-server",
+          "total_tokens": 144
+        },
+        "work_summary": {
+          "commands": [
+            {
+              "command": [
+                "/bin/zsh",
+                "-lc",
+                "echo child-ok"
+              ],
+              "exitCode": 0,
+              "status": "completed"
+            }
+          ],
+          "commandsOmitted": 0,
+          "editsOmitted": 0,
+          "errorsOmitted": 0,
+          "transcript": {
+            "companion": "codex",
+            "path": "<root>/codex/home/.codex/sessions/<date>/rollout-<time>-<session 3>.jsonl",
+            "recognized": true,
+            "unrecognized": 0,
+            "version": "<version>"
+          },
+          "worktree": {
+            "available": true,
+            "filesOmitted": 0,
+            "note": "Includes changes by any writer between turn start and end; excludes ignored files."
+          }
+        }
+      },
+      "ok": true,
+      "status": "completed",
+      "thread": "<thread 3>"
+    },
+    "status": {
+      "action": "status",
+      "active_command": null,
+      "activity": null,
+      "cause": "native_complete",
+      "companion": "codex",
+      "cwd": "<root>/work",
+      "detail": null,
+      "digest_uri": "job-digest://<job 3>",
+      "effective_effort": null,
+      "effective_model": "gpt-5.6-sol",
+      "interventions": {
+        "default": "steer",
+        "interrupt": false,
+        "queue": false,
+        "steer": false
+      },
+      "job_id": "<job 3>",
+      "last_native_activity": "<time>",
+      "native_turn_state": "completed",
+      "ok": true,
+      "permission_mode": "workspace-write",
+      "retry": null,
+      "selected_effort": null,
+      "selected_model": "gpt-5.6-sol",
+      "started_at": "<time>",
+      "status": "completed",
+      "terminal_at": "<time>",
+      "thread": "<thread 3>",
+      "transcript": {
+        "companion": "codex",
+        "kind": "jsonl",
+        "path": "<root>/codex/home/.codex/sessions/<date>/rollout-<time>-<session 3>.jsonl",
+        "session_id": "<session 3>"
+      },
+      "usage": {
+        "cache_write_input_tokens": 0,
+        "cached_input_tokens": 0,
+        "input_tokens": 88,
+        "output_tokens": 56,
+        "reasoning_output_tokens": 0,
+        "source": "codex-app-server",
+        "total_tokens": 144
+      }
+    }
+  }
+]

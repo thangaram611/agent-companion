@@ -6,8 +6,8 @@ undoes: 04d8062. Grok listed a command that a cancel had stopped as failed. Code
 diff --git a/lib/transcripts/codex.mjs b/lib/transcripts/codex.mjs
 --- a/lib/transcripts/codex.mjs
 +++ b/lib/transcripts/codex.mjs
-@@ -73,7 +73,7 @@ export function parse(r, c) {
-       const call = calls.get(p.call_id), id = `codex:${c.state.sessionId}:${c.turnId}:${p.call_id}`, open = OPEN.exec(text(p.output));
+@@ -110,7 +110,7 @@
+       const call = calls.get(p.call_id), id = own(p.call_id), open = OPEN.exec(text(p.output));
        if (call && REFUSED.test(text(p.output))) c.emit('tool', { ...call, ...(call.input.includes('*** Begin Patch') ? { name: 'apply_patch' } : {}), id, status: 'failed', ...output(p.output) });
        // The command's own record has the same id and comes later. A job's end often stops Codex before it writes one.
 -      else if (open && call?.name === 'exec_command') {
@@ -15,13 +15,13 @@ diff --git a/lib/transcripts/codex.mjs b/lib/transcripts/codex.mjs
          const { cmd, workdir } = JSON.parse(call.input);
          call.cmd = cmd;
          c.emit('command', { id, status: open[1] ? 'unfinished' : 'running', command: cmd, cwd: workdir ?? null, exitCode: null, output: '' });
-@@ -114,7 +114,7 @@ export function parse(r, c) {
+@@ -156,7 +156,7 @@
        else if (i.type === 'CommandExecution') {
          // Codex stops a command that outlives its turn, and records that as a failure with exit code -1. As that record
          // can be missing, the command keeps the words of its call.
--        const stopped = i.exit_code === -1 && c.state.ended?.has(c.turnId);
+-        const stopped = i.exit_code === -1 && s.ended?.has(s.turnId);
 +        const stopped = false;
-         c.emit('command', { ...fields, ...(stopped ? { status: 'unfinished' } : {}), command: (stopped && c.state.calls?.get(i.id)?.cmd) || i.command, cwd: i.cwd ?? null, exitCode: stopped ? null : exitCode(i.exit_code), ...output(i.aggregated_output) });
+         c.emit('command', { ...fields, ...(stopped ? { status: 'unfinished' } : {}), command: (stopped && s.calls?.get(i.id)?.cmd) || i.command, cwd: i.cwd ?? null, exitCode: stopped ? null : exitCode(i.exit_code), ...output(i.aggregated_output) });
        }
        else if (['McpToolCall', 'SubAgentActivity', 'CollabAgentToolCall'].includes(i.type)) {
 diff --git a/lib/transcripts/grok.mjs b/lib/transcripts/grok.mjs
