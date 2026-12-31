@@ -1,7 +1,7 @@
 scenario: refused-call
 tools: grok
 expect: companion_status shows no retry on the running job
-undoes: the news of a retry on Grok. Its `retry_state` was dropped, so a lead saw a job that ran for minutes and said nothing.
+undoes: 4ba0264. Its `retry_state` was dropped, so a lead saw a job that ran for minutes and said nothing.
 
 diff --git a/lib/companion-registry.mjs b/lib/companion-registry.mjs
 --- a/lib/companion-registry.mjs

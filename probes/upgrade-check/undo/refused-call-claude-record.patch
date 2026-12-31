@@ -1,7 +1,7 @@
 scenario: refused-call
 tools: claude
 expect: transcript not recognized
-undoes: the reading of Claude's `api_error` record. One retried call made a finished job's transcript unrecognized.
+undoes: 15edc84. One retried call made a finished job's transcript unrecognized.
 
 diff --git a/lib/transcripts/claude.mjs b/lib/transcripts/claude.mjs
 --- a/lib/transcripts/claude.mjs
