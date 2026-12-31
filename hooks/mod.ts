@@ -177,11 +177,9 @@ async function tick($: EngineInterface) {
   if (!pending) { timer?.cancel(); timer = undefined }
 }
 
-// The person's queued messages: held by the bridge until their turn, or in
-// the companion's own queue (delivered there) until it starts them.
+// The person's queued messages, which the bridge holds until their turn.
 function queued(record: any) {
-  return (record.interventions ?? []).filter((m: any) => m.from === 'user' && m.mode === 'queue'
-    && (m.state === 'accepted' || (m.state === 'delivered' && record.interventionModes.queue === 'native'))).length
+  return (record.interventions ?? []).filter((m: any) => m.from === 'user' && m.mode === 'queue' && m.state === 'accepted').length
 }
 // What a running job is doing, as the band and the card say it: the
 // person's queued messages, or the live view's in-flight line less its bullet.

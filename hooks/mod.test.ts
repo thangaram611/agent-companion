@@ -66,8 +66,8 @@ test("a send from the main conversation lists its thread above the prompt: title
 test("the person's queued message replaces the live line, titles line up, and an ended thread leaves the band", async ($, on) => {
   const files: Record<string, unknown> = {
     [`${DIR}/jobs/j3.json`]: record('j3', { companion: 'claude', effectiveModel: 'opus-5.5', text: 'Second opinion on schema\nwith detail',
-      interventionModes: { default: 'queue', steer: false, queue: 'native', interrupt: true },
-      interventions: [{ id: 'm1', from: 'user', mode: 'queue', state: 'delivered', text: 'also check the schema', at: START }],
+      interventionModes: { default: 'queue', steer: false, queue: 'bridge', interrupt: true },
+      interventions: [{ id: 'm1', from: 'user', mode: 'queue', state: 'accepted', text: 'also check the schema', at: START }],
       progress: { activity: 'thinking' } }),
     [`${DIR}/jobs/j4.json`]: record('j4', { companion: 'opencode', text: 'Probe', progress: { partialText: 'Reading' } }),
   }

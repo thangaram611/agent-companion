@@ -22,7 +22,7 @@ try {
   const claude = catalog.companions.find((companion) => companion.id === 'claude');
   assert.ok(claude, 'catalog must list claude');
   assert.deepEqual(claude.capabilities, {
-    interventions: { default: 'queue', steer: false, queue: 'native', interrupt: true },
+    interventions: { default: 'steer', steer: true, queue: 'bridge', interrupt: true },
     resume: true, cancel: true, modelSelection: true, effortSelection: true,
   });
   assert.equal(claude.readiness.ready, readiness.ready);

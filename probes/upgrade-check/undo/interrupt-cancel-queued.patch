@@ -1,13 +1,12 @@
-scenario: interventions
+scenario: interrupt
 tools: claude
-expect: the message behind the one that was cut off reached the model
-undoes: 13a8e92. A cancel cut the turn off and Claude started the queued message at once, while the result said that it was never delivered.
+expect: a message that waited behind the cancelled turn reached the model
+undoes: 13a8e92. A cancel cut the turn off and Claude started the message that it held at once, while the result said that it was never delivered.
 
 diff --git a/bridge-server/adapters/claude.mjs b/bridge-server/adapters/claude.mjs
-index 3c82f31..bb8f0c6 100644
 --- a/bridge-server/adapters/claude.mjs
 +++ b/bridge-server/adapters/claude.mjs
-@@ -139,7 +139,7 @@ export class ClaudeAdapter {
+@@ -146,7 +146,7 @@
        // Without cancel_queued Claude starts the messages it holds as soon as the turn is cut off (measured
        // 2026-12-31 on 2.1.358). The field is older than --permission-prompts, which every job passes.
        await this._write({ type: 'control_request', request_id, request: { subtype: 'interrupt',
@@ -17,10 +16,9 @@ index 3c82f31..bb8f0c6 100644
      } finally { this.pending.delete(request_id); }
    }
 diff --git a/bridge-server/controller/controller.mjs b/bridge-server/controller/controller.mjs
-index 484828b..2f79822 100644
 --- a/bridge-server/controller/controller.mjs
 +++ b/bridge-server/controller/controller.mjs
-@@ -152,7 +152,7 @@ export class Controller {
+@@ -152,7 +152,7 @@
            if (a.closed || a.handedOff) return;
            const input = a.record.interventions.find(input => input.id === id);
            // The companion started a message that the stop had counted as withdrawn.

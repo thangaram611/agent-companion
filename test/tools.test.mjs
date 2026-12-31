@@ -22,7 +22,7 @@ const main = { session: 'session-a', agent: null };
 const task = '  First line.\n\nSecond line: `quoted` — keep whitespace.  \n';
 
 function fixture(options = {}) {
-  const h = setupController({ companion: 'claude', capabilities: { interventions: { default: 'steer', steer: true, queue: 'native', interrupt: true } }, ...options });
+  const h = setupController({ companion: 'claude', capabilities: { interventions: { default: 'steer', steer: true, queue: 'bridge', interrupt: true } }, ...options });
   h.controller.env.AGENT_COMPANION_HOME = h.dir;
   const raw = (action, args = {}, lead = main, extra = {}) =>
     dispatch({ name: 'companion_' + action, arguments: { lead, ...args } },
@@ -246,7 +246,7 @@ const scenarios = {
       assert.equal(ack.mode, mode ?? 'steer');
       assert.equal(ack.job_id, sent.job_id);
       assert.equal(ack.thread, sent.thread);
-      assert.equal(ack.accepted, true);
+      assert.equal(ack.accepted, mode === 'queue' ? undefined : true);
       const input = h.records.readJob(ack.job_id).interventions.at(-1);
       assert.equal(input.id, ack.intervention_id);
       assert.equal(input.text, text);

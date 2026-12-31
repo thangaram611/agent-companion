@@ -263,8 +263,8 @@ saved `interventionModes.default`. Unavailable modes return `intervention_unavai
 { default, steer, queue, interrupt }`: the saved default and three booleans for
 modes usable now. All booleans are false after closure or when the bridge does
 not own the live job. Catalog reports the registry's
-`capabilities.interventions`: supported modes, with queue `false`, `bridge` or
-`native`. Job status reports whether those modes are usable now. Copilot's steer
+`capabilities.interventions`: supported modes, with queue `false` or
+`bridge`. Job status reports whether those modes are usable now. Copilot's steer
 is in the catalog, but a job has it only when its own Copilot advertised it.
 
 Terminal tool responses map stored outcomes to three statuses. `completed` stays
@@ -281,8 +281,10 @@ the job's input chain. The tool checks the caller's lead identity. The live view
 states are refused before recording input.
 
 After each native result, the controller settles accepted writes and continues
-while the adapter has pending input or the bridge holds messages. Claude handles queue natively
-and starts the queued message after the running turn ends. Bridge-held queues start the next turn on the same session.
+while the adapter has pending input or the bridge holds messages. The bridge holds every queued message
+and starts the next turn on the same session with it, one turn for each. Claude has a queue of its own, which the
+bridge does not use: Claude answered two waiting messages in one turn (4 of 4 runs on 2.1.358, 2026-12-31) and could
+start one after its job had ended, as described below.
 Interrupt ends the active turn natively, then sends the new text without the cut-off task, ahead
 of held queues. On Claude a steer that a running command still held back goes in the same request,
 ahead of the new text (6 of 6 on 2.1.358). A Copilot steer that finds the turn over also starts the next turn,
@@ -298,17 +300,25 @@ turn `answered`. Two states end a message without an answer:
   an interrupt, a failure or bridge loss, or no acknowledgement came. It may be in the
   companion's saved session, so a follow-up can still carry it.
 - `not_delivered`: the companion's model never had it. The bridge still held it, the
-  companion refused it, or the bridge withdrew it from Claude's own queue.
+  companion refused it, or the bridge withdrew a steer that Claude still held.
 
 The bridge resends neither. An adapter marks an error `notTaken` when the message was not
 written or the companion refused it.
 
-A cancel withdraws the messages Claude still holds. After a failed turn Claude starts the next one
-within about 1 ms, so the same request can only cut it off: on 2.1.358 its model call still went out
-in 1 of 18 runs, and none ran a command. A message that Claude started during the stop reads
-`unanswered`, because the model may have had it. After a bridge loss nobody withdraws them, so all
-of them read `unanswered`: Claude still starts one if the running command ends before the cleanup
-stops Claude (16 of 16 runs on 2.1.358).
+A queued message goes to the companion only as the next turn, so after a failure, a cancel or a bridge loss
+its model never gets one that still waited. Until 2026-12-31 the bridge wrote it to Claude's own queue at once: on 2.1.358
+Claude then started it after a closed and after a killed bridge in 36 of 36 runs. After a failed turn Claude had it in the
+saved session, and the thread's next job sent it to the model (4 of 4 runs). Held by the bridge it reached the
+model in 0 of 54 runs, 18 each after a failed turn, a closed and a killed bridge.
+
+A steer can still wait in Claude, for the end of a command or of an answer. A cancel withdraws it. After a failed turn
+Claude starts it within about 1 ms as a turn of its own and saves it like any prompt, before the same request can arrive.
+The request only cuts that turn off: on 2.1.358 its model call still went out in 3 of 76 runs, and none ran a command.
+The thread's next job has the steer in its history (25 of 25 runs), also when the bridge waits for Claude's `cancelled`
+report before it closes Claude (18 of 18). A steer that Claude started during the stop reads
+`unanswered`, because the model may have had it. After a bridge loss nobody withdraws it, so it always reads
+`unanswered`: Claude still gives it to the model if the running command or answer ends before the cleanup stops Claude
+(78 of 78 runs on 2.1.358).
 
 The result lists each turn's answer once, labelled with the message(s) it answers,
 and sums per-turn usage. The terminal envelope's optional `meta.interventions`
@@ -474,11 +484,12 @@ Interruption sends a stdin `control_request` with subtype `interrupt`; after an
 adapter-requested interrupt, `aborted_streaming` and `aborted_tools` map to
 `interrupted`. Measured 2026-11-23 with the bridge's own `claude -p` stream-json
 arguments, Claude Code 2.1.330 joined a user message with `priority: "next"`
-at the next tool boundary. Omitting priority did the same, so the bridge's
-former queue steered. The bridge now sends `next` for steer (the default) and
-`later` for queue. Claude waits for the turn to end before starting queued input.
-Interrupt still uses the `send_now` control request. A cancel sends `cancel_queued` instead:
-without it Claude starts the messages it holds as soon as the turn is cut off (measured
+at the next tool boundary. Omitting priority did the same. The bridge sends `next` for
+steer (the default). A queued message is an ordinary user message, written after the result.
+Its `started` lifecycle event acknowledges it: the init of a later turn comes only after the
+owner's prompt hooks, 3.6 s after the start behind a hook of 3 s (2.1.358).
+Interrupt uses the `send_now` control request. A cancel sends `cancel_queued` instead:
+without it Claude starts a steer it holds as soon as the turn is cut off (measured
 2026-12-31 on 2.1.358: the waiting message reached the model in 36 of 36 runs, and in 0 of 36
 with the field). Native UUID lifecycle
 events identify joined messages and pending turns.
@@ -539,9 +550,9 @@ processes. The provider factories create an adapter with this interface:
 | `observe({ next, onProgress, onInput })` | Resolve one native outcome (`completed`, `failed`, `interrupted`) with text, usage, native refs and cause. `next` observes an already queued native turn; `onInput` reports message lifecycle. Progress carries `lastActivityAt`, `activeCommand`, `retry`, `partialText` and optional `activity` (string or null). Transport loss throws `ProviderLost`. |
 | `interrupt({ drain } = {})` | Request native turn interruption; `drain: true` waits for the turn boundary before another prompt. Stop-time interruption acknowledges promptly. Never signal a process. |
 | `close()` | Close protocol channels; process termination belongs to the supervisor. |
-| `capabilities` | `{ followUp, modelSelection, loadsHistory, interventions }`; `interventions` references the companion registry's `{ default, steer, queue, interrupt }`, with queue `false`, `bridge` or `native`. After `start` it can offer less than the registry, never more. Unsupported history load refuses follow-up. |
+| `capabilities` | `{ followUp, modelSelection, loadsHistory, interventions }`; `interventions` references the companion registry's `{ default, steer, queue, interrupt }`, with queue `false` or `bridge`. After `start` it can offer less than the registry, never more. Unsupported history load refuses follow-up. |
 | `steer({ text, id })` | Supported by Codex, OpenCode, Antigravity and Copilot. Codex reports acceptance separately from observed confirmation. Copilot reports acceptance only. `{ nextPrompt: true }` means no turn was running and nothing was delivered; the controller sends the message as the next prompt. |
-| `intervene(input)`, `hasPendingInput()` | Native steer, queue and interrupt delivery and pending-turn observation, used for Claude. Other supported queues are held by the controller. |
+| `intervene(input)`, `hasPendingInput()` | Native steer and interrupt delivery and pending-turn observation, used for Claude. The controller holds every queued message. |
 
 The one startup exception is Claude: `start` receives the saved `historyId` so it
 can choose `--session-id` versus `--resume` at spawn. Other adapters ignore that

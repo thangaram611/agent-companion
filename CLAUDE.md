@@ -102,7 +102,8 @@ not there is reported as unavailable, never as a guessed path. The bridge delive
 2.x HTTP server, and Copilot, Antigravity and Grok use ACP. Claude Code uses its own `-p`
 stream-json protocol and resumes its saved session. Codex, OpenCode, Antigravity
 and Claude default to steer and support queue and interrupt. Measured 2026-11-23,
-Claude Code 2.1.330 steered with `priority: "next"` and queued with `"later"`.
+Claude Code 2.1.330 steered with `priority: "next"`. The bridge holds every queued message.
+Claude's own queue is not used: on 2.1.358 it started a waiting message after its bridge was lost.
 Copilot CLI 1.0.114 replayed saved history in a fresh process on local Ollama.
 The bridge requires replay, queues by default and supports interrupt. A second
 prompt cancels the running turn, so steer sends `_session/steering` and is

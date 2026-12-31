@@ -306,7 +306,7 @@ export class Controller {
     if (a.closing) return a.closing;
     a.stopping = true; a.stopCause = cause;
     this._pendingTurn(a);
-    discardInterventions(a.record, { withdrawn: true }); a.held.length = 0;
+    discardInterventions(a.record, { running: a.turn?.messages ?? [] }); a.held.length = 0;
     this.clock.clearTimeout(a.timer);
     a.record.state = 'stopping'; a.record.stopCause = cause; a.record.stopDecidedAt = this.clock.now();
     a.stopDecidedMono = this.clock.monotonic();
@@ -459,8 +459,8 @@ export class Controller {
     if (from === 'user') this._notifyUser(a);
     const operation = (a.inputTail ?? Promise.resolve()).then(async () => {
       if (a.stopping || a.handedOff || a.closed) return unavailable('state');
-      // A native-queue companion takes every mode itself and reports when a message joins a turn.
-      const native = a.adapter.capabilities.interventions.queue === 'native';
+      // Claude takes a steer and an interrupt itself and reports when the message joins a turn.
+      const native = mode !== 'queue' && a.adapter.intervene;
       const live = () => !a.stopping && !a.handedOff && !a.closed;
       try {
         let ack;

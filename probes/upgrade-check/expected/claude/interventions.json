@@ -154,7 +154,7 @@
     "result": {
       "action": "wait",
       "companion": "claude",
-      "content": "Task\n\ncommand-done\n\nCaller's message (queued): Then mind the queue.\n\nqueue-done",
+      "content": "Task\n\ncommand-done\n\nCaller's message (queued): Then mind the queue.\n\nqueue-done\n\nCaller's message (queued): Then mind the queue. And the next.\n\nqueue-done",
       "job_id": "<job 2>",
       "meta": {
         "cause": "native_complete",
@@ -163,6 +163,12 @@
         "interventions": [
           {
             "first_line": "Then mind the queue.",
+            "from": "caller",
+            "mode": "queue",
+            "state": "answered"
+          },
+          {
+            "first_line": "Then mind the queue. And the next.",
             "from": "caller",
             "mode": "queue",
             "state": "answered"
@@ -177,14 +183,14 @@
         "usage": {
           "cache_write_input_tokens": 0,
           "cached_input_tokens": 0,
-          "cost": 0.000552,
+          "cost": 0.0007359999999999999,
           "cost_unit": "usd",
-          "input_tokens": 33,
+          "input_tokens": 44,
           "model": "claude-opus-5-6",
-          "output_tokens": 21,
+          "output_tokens": 28,
           "reasoning_output_tokens": 0,
           "source": "claude-stream-json",
-          "total_tokens": 54
+          "total_tokens": 72
         },
         "work_summary": {
           "commands": [
@@ -253,14 +259,14 @@
       "usage": {
         "cache_write_input_tokens": 0,
         "cached_input_tokens": 0,
-        "cost": 0.000552,
+        "cost": 0.0007359999999999999,
         "cost_unit": "usd",
-        "input_tokens": 33,
+        "input_tokens": 44,
         "model": "claude-opus-5-6",
-        "output_tokens": 21,
+        "output_tokens": 28,
         "reasoning_output_tokens": 0,
         "source": "claude-stream-json",
-        "total_tokens": 54
+        "total_tokens": 72
       }
     }
   },

@@ -404,8 +404,8 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
   3. Confirm the Claude companion child inherits `CLAUDE_CODE_RETRY_WATCHDOG`.
   4. Vigil must count a running delegated job as work so a closed Mac stays awake
      for it; measured 2026-11-19 as only sometimes. Tracked in vigil's ROADMAP Open.
-  5. Check the Claude adapter's wait for a queued input's final lifecycle event
-     (`bridge-server/adapters/claude.mjs` ~116) for an unbounded wait.
+  5. Check the Claude adapter's wait for the final lifecycle event of a steer or an interrupt
+     (`hasPendingInput` in `bridge-server/adapters/claude.mjs`) for an unbounded wait.
 - Code Mode and browser parameters for companions (`code_mode`, `browser` on
   `companion_send`): researched and decided 2026-11-20, then parked to see whether
   Claude Code ships a browser for Code Mode. Decisions, measurements, open

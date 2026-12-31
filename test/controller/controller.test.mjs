@@ -493,10 +493,10 @@ test('startup recovery verifies absence without adopting live work or mutating s
 });
 
 // Nobody took back what a killed bridge had written, so only what it still held itself never reached the companion.
-for (const queue of ['bridge', 'native']) test(`startup recovery tells what became of each message of a killed bridge, ${queue} queue`, async () => {
+test('startup recovery tells what became of each message of a killed bridge', async () => {
   const h = setup(), root = { pid: 91001, pgid: 91001, birthTime: 'old' };
   const states = { accepted: 'not_delivered', unanswered: 'unanswered', delivered: 'unanswered', joined: 'unanswered', answered: 'answered', not_delivered: 'not_delivered' };
-  const job = h.records.begin({ thread: 'old', companion: 'fake', cwd: h.dir, text: 'work', jobId: 'old', interventionModes: { steer: true, queue }, now: h.clock.now() }, 0);
+  const job = h.records.begin({ thread: 'old', companion: 'fake', cwd: h.dir, text: 'work', jobId: 'old', interventionModes: { steer: true, queue: 'bridge' }, now: h.clock.now() }, 0);
   h.records.writeJob({ ...job, state: 'running', processes: { ...root, processes: [root] },
     interventions: Object.keys(states).map(state => ({ id: state, from: 'user', mode: 'queue', text: state, state })) });
   const fresh = new Controller({ records: h.records, clock: h.clock, createSupervisor: () => ({ verifyGone: async () => ({ gone: true, survivors: [] }) }) });

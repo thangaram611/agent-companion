@@ -118,8 +118,8 @@ test("the list: this session's threads as cards, the main conversation's include
     [`${DIR}/jobs/j1.json`]: record('j1', { effectiveModel: 'gpt-6-astra', progress: { activeCommand: ['/bin/zsh', '-lc', 'node --test opencode.test.mjs'] } }),
     [`${DIR}/jobs/j2.json`]: record('j2', { companion: 'opencode', startedAt: START + 100_000 }),
     [`${DIR}/results/j2.json`]: { jobId: 'j2', outcome: 'completed', finishedAt: START + 138_000 },
-    [`${DIR}/jobs/j3.json`]: record('j3', { companion: 'claude', startedAt: START + 275_000, interventionModes: { default: 'queue', queue: 'native', interrupt: true },
-      interventions: [{ id: 'm1', from: 'user', mode: 'queue', state: 'delivered', text: 'also check the schema', at: START }] }),
+    [`${DIR}/jobs/j3.json`]: record('j3', { companion: 'claude', startedAt: START + 275_000, interventionModes: { default: 'queue', queue: 'bridge', interrupt: true },
+      interventions: [{ id: 'm1', from: 'user', mode: 'queue', state: 'accepted', text: 'also check the schema', at: START }] }),
   }
   const seen = engine(on, files, { a2: 'j2', a1: 'j1', a3: 'j3' }, START + 400_000)
   const children = follows(on, {})
@@ -457,7 +457,7 @@ test('a refused message keeps its draft and says why once', async ($, on) => {
 })
 
 test("the mode cycles through the companion's own modes from its default; a bridge that does not answer is said", async ($, on) => {
-  const { seen, ui, last } = await boxed($, on, { companion: 'claude', interventionModes: { default: 'queue', steer: false, queue: 'native', interrupt: true } }, { outcome: null })
+  const { seen, ui, last } = await boxed($, on, { companion: 'claude', interventionModes: { default: 'queue', steer: false, queue: 'bridge', interrupt: true } }, { outcome: null })
   // The mode shows on the row under the box, the box's own hint leaving the field its room.
   expect((await ui.find({ key: 'message' }))?.props).toMatchObject({ placeholder: 'Message Claude Code…', submitLabel: 'send' })
   expect((await last(2))[0]).toBe('mode: queue ▸  runs after the current turn  cancel job  b: ← jobs')

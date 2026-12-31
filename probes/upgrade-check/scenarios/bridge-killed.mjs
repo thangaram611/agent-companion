@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { finalText, firstPrompt, followUp } from '../provider.mjs';
 
 // The CLIs that live on under a silent model when their bridge is killed. The others leave by themselves.
-const livesOn = ['claude', 'opencode'];
+const livesOn = ['claude', 'opencode'], waiting = 'Then mind the queue.';
 // The process groups in the bridge's record of the job. Nothing here is stopped: Grok's daemon has a group of its own,
 // where a script starts `sleep 99` when Grok goes and ends it with the daemon. Whoever kills that script leaves the
 // sleep behind. Signal 0 only asks whether a group is empty.
@@ -19,18 +19,22 @@ export default {
   async play({ tool, env, root, send, script, lose, reap, bridge, prompt, requests, signal }) {
     const model = { copilot: env.COPILOT_MODEL, opencode: 'fixture/fixture' }[tool];
     const turns = () => requests.filter(request => request.turn);
+    async function leaves(message) {
+      for (const limit = Date.now() + 30_000; ![...groups(root, job_id)].every(empty);) {
+        assert.ok(Date.now() < limit, message);
+        await delay(20, undefined, { signal });
+      }
+    }
 
-    script([{ hold: true }]);
+    // Claude has a queue of its own. Its first turn ends when no bridge is there, and it could then start what waits.
+    const answer = Promise.withResolvers();
+    script(tool === 'claude' ? request => { if (request.turn) return { text: finalText, after: answer.promise }; } : [{ hold: true }]);
     const lost = await send({ task: firstPrompt, model }), { thread, job_id } = lost;
     while (!turns().length) await delay(20, undefined, { signal });
-    // Claude keeps a queued message itself, so this one outlives the bridge, and nobody can tell whether Claude started it.
-    if (tool === 'claude') assert.ok((await send({ task: 'Then mind the queue.', thread, mode: 'queue' })).ok, 'the running job did not take a queued message');
+    if (tool === 'claude') assert.ok((await send({ task: waiting, thread, mode: 'queue' })).ok, 'the running job did not take a queued message');
     const lives = livesOn.includes(tool);
     await lose('SIGKILL', { orphans: lives });
-    for (const limit = Date.now() + 30_000; !lives && ![...groups(root, job_id)].every(empty);) {
-      assert.ok(Date.now() < limit, 'the CLI still runs 30 s after its bridge was killed, and it used to leave by itself');
-      await delay(20, undefined, { signal });
-    }
+    if (!lives) await leaves('the CLI still runs 30 s after its bridge was killed, and it used to leave by itself');
 
     const next = await bridge(), follow = { task: followUp, thread };
     if (lives) {
@@ -40,7 +44,11 @@ export default {
       }
       const early = await next.send(follow);
       assert.equal(early.code, 'previous_job_unverified', 'a follow-up beside the living CLI of the lost job got ' + JSON.stringify(early));
-      assert.ok((await reap()).length, 'the CLI of the lost job had gone by itself, so the refusals before prove nothing');
+      if (tool === 'claude') {
+        answer.resolve();
+        await leaves('Claude still runs 30 s after its model answered, and it used to leave at the end of its turn');
+        assert.ok(!requests.some(request => (request.began + request.text).includes(waiting)), 'the message that waited when the bridge was killed reached the model');
+      } else assert.ok((await reap()).length, 'the CLI of the lost job had gone by itself, so the refusals before prove nothing');
     } else {
       const { status } = await next.status({ job_id });
       assert.equal(status, 'cancelled', 'the lost job was gone when the new bridge started, and its status there is ' + status);
@@ -57,7 +65,7 @@ export default {
     assert.ok(turns()[1].began.includes(firstPrompt), 'the follow-up ran without the first task');
     if (lives) {
       const { result } = await next.end(lost, { status: 'cancelled', notices: 1 });
-      if (tool === 'claude') assert.equal(result.meta.interventions?.[0].state, 'unanswered', 'what the new bridge says of the message that Claude still held');
+      if (tool === 'claude') assert.equal(result.meta.interventions?.[0].state, 'not_delivered', 'what the new bridge says of the message that waited');
     }
   },
 };

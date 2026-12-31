@@ -75,11 +75,13 @@ export default {
 
     // The bridge gives up on a later prompt after 10 s without a receipt. The first one has 60 s.
     const behind = await start(queued, () => ({ text: 'queue-done', after: receipt ? slow() : undefined }));
-    await message(behind, 'queue', queued);
+    // Claude answers two messages of its own queue in one turn (2.1.358). The bridge holds them and gives each its turn.
+    const line = tool === 'claude' ? [queued, queued + ' And the next.'] : [queued];
+    for (const text of line) await message(behind, 'queue', text);
     release();
-    const done = await end(behind, { status: 'completed', text: `Task\n\ncommand-done\n\nCaller's message (queued): ${queued}\n\nqueue-done` });
-    told(done, [['queue', 'answered', queued]]);
-    assert.deepEqual(brought(queued), [2], 'the queued message must reach the model once, in a turn of its own after the first answer');
+    const done = await end(behind, { status: 'completed', text: ['Task\n\ncommand-done', ...line.map(text => `Caller's message (queued): ${text}\n\nqueue-done`)].join('\n\n') });
+    told(done, line.map(text => ['queue', 'answered', text]));
+    assert.deepEqual(brought(queued), line.map((_, i) => 2 + i), 'each queued message must reach the model once, in a turn of its own after the first answer');
     const calls = turns().length, { usage } = done.result.meta;
     assert.equal(usage.total_tokens, 18 * calls, `the model answered ${calls} calls of 18 tokens each, and the job's usage is ` + JSON.stringify(usage));
 

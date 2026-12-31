@@ -191,7 +191,7 @@ or name an id or alias. Effort accepts `low`, `medium`, `high`, `xhigh` or `max`
 Even from a Claude host, the child denies the bridge's tools to itself and disables
 background tasks. Your settings, hooks, plugins and CLAUDE.md still load. Installed runs used 2.1.319.
 Measured on 2.1.330 on 2026-11-23, steer (the default) joined the turn at its
-next tool boundary. Queue waited for the next turn.
+next tool boundary. The bridge holds a queued message and sends it as the next turn.
 Older versions are unverified. The `--permission-prompts` flag needs 2.1.259 or later. [Compatibility and release gates](docs/RELEASE_READINESS.md)
 
 ## Hosts

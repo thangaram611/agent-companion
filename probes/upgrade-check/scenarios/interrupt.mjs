@@ -1,9 +1,12 @@
 // The lead cancels two jobs: one while its model says nothing at all, one while a command of it runs.
+// On Claude, which has a queue of its own, a steer waits there and a queued message in the bridge. Neither may reach the model.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { firstPrompt } from '../provider.mjs';
+
+const waiting = { steer: 'Mind the steer.', queue: 'Then mind the queue.' };
 
 export default {
   tools: ['claude', 'codex', 'copilot', 'opencode', 'grok'],
@@ -18,7 +21,12 @@ export default {
       script([reply]);
       const sent = await send({ task: firstPrompt, model }), { job_id } = sent;
       while (!busy()) await delay(20, undefined, { signal });
-      const { status } = await end(sent, { status: 'cancelled', answer: await cancel({ job_id }) });
+      if (tool === 'claude') for (const [mode, task] of Object.entries(waiting)) assert.ok((await send({ task, thread: sent.thread, mode })).ok, `the running job did not take a ${mode} message`);
+      const { status, result } = await end(sent, { status: 'cancelled', answer: await cancel({ job_id }) });
+      if (tool === 'claude') {
+        assert.deepEqual(Object.values(waiting).filter(text => requests.some(request => (request.began + request.text).includes(text))), [], 'a message that waited behind the cancelled turn reached the model');
+        assert.deepEqual(result.meta.interventions.map(message => message.state), ['not_delivered', 'not_delivered'], 'what the cancelled job says of the messages that waited');
+      }
       assert.equal(status.active_command, null, 'companion_status still shows a command as active on the ended job: ' + status.active_command);
     }
   },

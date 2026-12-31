@@ -153,7 +153,7 @@
             "first_line": "Then mind the queue.",
             "from": "caller",
             "mode": "queue",
-            "state": "unanswered"
+            "state": "not_delivered"
           }
         ],
         "stop_evidence": {

@@ -7,13 +7,15 @@ import { Controller } from '../../bridge-server/controller/controller.mjs';
 import { Records, resultText, resultUsage } from '../../bridge-server/controller/records.mjs';
 import { fakeAdapter, setupController, deferred, waitForResult } from './helpers.mjs';
 
-function setup(t, interventions = { default: 'steer', steer: true, queue: 'bridge', interrupt: true }) {
+// `native` stands for Claude, which takes a steer and an interrupt itself.
+function setup(t, interventions = { default: 'steer', steer: true, queue: 'bridge', interrupt: true }, native = false) {
   const beforeSend = id => {
     if (id === records.readThread('child').jobId) return;
     assert.equal(records.readJob(records.readThread('child').jobId).interventions.find(i => i.id === id)?.state, 'unanswered', 'saved before the companion can have it');
   };
   const adapter = fakeAdapter({ capabilities: { interventions }, beforeSend, history: { historyId: 'same-session' },
     interruptResult: { outcome: 'interrupted', text: 'partial must disappear' } });
+  if (!native) delete adapter.intervene;
   const { controller, records, clock, send } = setupController({ adapter });
   t.after(() => { for (const a of controller.live.values()) clock.clearTimeout(a.timer); });
   const input = (jobId, mode, extra = {}) => controller.intervene({ jobId, from: 'user', mode, text: 'new text\nsecond line', ...extra });
@@ -26,9 +28,9 @@ function setup(t, interventions = { default: 'steer', steer: true, queue: 'bridg
     get calls() { return adapter.calls.map(([name, args]) => [name, args?.text]); } };
 }
 
-for (const steer of [false, true]) for (const queue of [false, 'native', 'bridge']) for (const interrupt of [false, true]) {
-  for (const mode of ['steer', 'queue', 'interrupt']) test(`mode ${mode}, capabilities ${JSON.stringify({ steer, queue, interrupt })}`, async t => {
-    const h = setup(t, { steer, queue, interrupt }), { jobId } = await h.send();
+for (const native of [false, true]) for (const steer of [false, true]) for (const queue of [false, 'bridge']) for (const interrupt of [false, true]) {
+  for (const mode of ['steer', 'queue', 'interrupt']) test(`mode ${mode}, capabilities ${JSON.stringify({ steer, queue, interrupt })}, native ${native}`, async t => {
+    const h = setup(t, { steer, queue, interrupt }, native), { jobId } = await h.send();
     const answer = await h.input(jobId, mode);
     if (!{ steer, queue, interrupt }[mode]) {
       assert.deepEqual(answer, { ok: false, status: 'intervention_unavailable', reason: 'capability' });
@@ -43,8 +45,8 @@ for (const steer of [false, true]) for (const queue of [false, 'native', 'bridge
   });
 }
 
-test('a native-queue companion takes steer through intervene and reports the join itself', async t => {
-  const h = setup(t, { default: 'steer', steer: true, queue: 'native', interrupt: true }), { jobId } = await h.send();
+test('a companion with intervene takes a steer through it and reports the join itself', async t => {
+  const h = setup(t, undefined, true), { jobId } = await h.send();
   assert.equal((await h.input(jobId, 'steer')).ok, true);
   const [input] = h.records.readJob(jobId).interventions;
   assert.equal(input.state, 'delivered', 'the companion, not the controller, reports the join');
@@ -261,12 +263,12 @@ test('explicit cancellation discards held user input', async t => {
   assert.equal(result.cause, 'owner_stop'); assert.equal(result.interventions[0].state, 'not_delivered');
 });
 
-for (const queue of ['bridge', 'native']) test(`${queue} pending input behind a failed turn is not delivered`, async t => {
-  const h = setup(t, { queue }), { jobId } = await h.send();
+for (const native of [false, true]) test(`a queued message behind a failed turn is not delivered, native ${native}`, async t => {
+  const h = setup(t, undefined, native), { jobId } = await h.send();
   await h.input(jobId, 'queue'); await h.finish('failed', 'failed answer');
   const result = await h.result(jobId);
   assert.equal(result.outcome, 'failed'); assert.equal(result.interventions[0].state, 'not_delivered');
-  assert.equal(h.calls.filter(c => c[0] === 'deliver').length, 1);
+  assert.deepEqual(h.calls.filter(c => ['deliver', 'queue'].includes(c[0])), [['deliver', 'original task']]);
 });
 
 test('interrupt ends the old turn and sends only the new message on the live session', async t => {
@@ -279,15 +281,19 @@ test('interrupt ends the old turn and sends only the new message on the live ses
   assert.deepEqual(h.calls.filter(c => c[0] === 'deliver'), [['deliver', 'original task'], ['deliver', 'new text\nsecond line']]);
 });
 
-test('native queued message keeps the job observing without a second delivery', async t => {
-  const h = setup(t, { queue: 'native' }), { jobId } = await h.send();
-  await h.input(jobId, 'queue'); const [input] = h.records.readJob(jobId).interventions;
+test('a steer that the companion starts as a turn of its own is not delivered again, and a queued message waits for the end of it', async t => {
+  const h = setup(t, undefined, true), { jobId } = await h.send();
+  await h.input(jobId, 'queue', { text: 'queued' }); await h.input(jobId, 'steer');
+  const [queued, steer] = h.records.readJob(jobId).interventions;
+  assert.deepEqual([queued.state, steer.state], ['accepted', 'delivered']);
   await h.finish('completed', 'first', [jobId], true);
-  assert.equal(h.records.readResult(jobId), null);
-  await h.finish('completed', 'second', [input.id]);
-  const result = await h.result(jobId);
-  assert.equal(result.turns.length, 2); assert.equal(result.interventions[0].state, 'answered');
   assert.equal(h.calls.filter(c => c[0] === 'deliver').length, 1);
+  await h.finish('completed', 'second', [steer.id]);
+  assert.deepEqual(h.calls.filter(c => c[0] === 'deliver').map(c => c[1]), ['original task', 'queued']);
+  await h.finish('completed', 'third');
+  const result = await h.result(jobId);
+  assert.deepEqual(result.turns.map(turn => turn.messages), [[jobId], [steer.id], [queued.id]]);
+  assert.deepEqual(result.interventions.map(i => i.state), ['answered', 'answered']);
 });
 
 for (const stop of ['cancel', 'bridgeLost']) test(`${stop} marks held messages not_delivered`, async t => {
@@ -297,12 +303,12 @@ for (const stop of ['cancel', 'bridgeLost']) test(`${stop} marks held messages n
   assert.equal(h.calls.filter(c => c[0] === 'deliver').length, 1);
 });
 
-test('a message that waits in the companion when the bridge goes is unanswered, because the companion can still start it', async t => {
-  const h = setup(t, { queue: 'native', steer: true }), { jobId } = await h.send();
+test('a steer that waits in the companion when the bridge goes is unanswered, because the companion can still start it, and a queued message is not', async t => {
+  const h = setup(t, undefined, true), { jobId } = await h.send();
   await h.input(jobId, 'steer'); await h.input(jobId, 'queue');
-  assert.deepEqual(h.records.readJob(jobId).interventions.map(i => i.state), ['delivered', 'delivered']);
+  assert.deepEqual(h.records.readJob(jobId).interventions.map(i => i.state), ['delivered', 'accepted']);
   await h.controller.bridgeLost();
-  assert.deepEqual(h.records.readJob(jobId).interventions.map(i => i.state), ['unanswered', 'unanswered']);
+  assert.deepEqual(h.records.readJob(jobId).interventions.map(i => i.state), ['unanswered', 'not_delivered']);
 });
 
 test('failed steered turn appears once and its steer is unanswered', async t => {
@@ -401,7 +407,7 @@ test('caller ownership and aborted requests are checked before accepting input',
 });
 
 test('a native message acknowledged after its deadline still joins the turn that answers it', async t => {
-  const h = setup(t, { queue: 'native', steer: true }), { jobId } = await h.send();
+  const h = setup(t, undefined, true), { jobId } = await h.send();
   h.adapter.intervene = () => new Promise(() => {});
   const refused = assert.rejects(h.input(jobId, 'steer'), { code: 'DeliveryUnknown' });
   await h.clock.flush(); await h.clock.advance(10_000); await refused;
@@ -414,10 +420,10 @@ test('a native message acknowledged after its deadline still joins the turn that
 });
 
 test('a failed native turn closes without waiting for an outstanding input acknowledgement', async t => {
-  const h = setup(t, { queue: 'native' }), { jobId } = await h.send(), receipt = deferred();
+  const h = setup(t, undefined, true), { jobId } = await h.send(), receipt = deferred();
   h.adapter.intervene = () => receipt.promise;
-  const input = h.input(jobId, 'queue'); await h.clock.flush();
-  await h.finish('failed', 'failed before queued input');
+  const input = h.input(jobId, 'steer'); await h.clock.flush();
+  await h.finish('failed', 'failed before the steer');
   const result = h.records.readResult(jobId);
   receipt.resolve({ accepted: true }); await input;
   assert.equal(result?.outcome, 'failed');
@@ -426,8 +432,8 @@ test('a failed native turn closes without waiting for an outstanding input ackno
 });
 
 test('stop preserves a native joined message in the interrupted turn without partial text', async t => {
-  const h = setup(t, { queue: 'native' }), { jobId } = await h.send();
-  await h.input(jobId, 'queue'); const [input] = h.records.readJob(jobId).interventions;
+  const h = setup(t, undefined, true), { jobId } = await h.send();
+  await h.input(jobId, 'steer'); const [input] = h.records.readJob(jobId).interventions;
   h.adapter.onInput({ id: input.id, state: 'joined', nativeTurnId: 'turn-1' });
   const result = await h.controller.cancel({ thread: 'child', jobId });
   assert.equal(result.turns.length, 1);
@@ -438,8 +444,8 @@ test('stop preserves a native joined message in the interrupted turn without par
 
 for (const end of ['cancel', 'failure']) for (const [lifecycle, state] of [['joined', 'unanswered'], ['not_delivered', 'not_delivered']])
   test(`a message that the companion still holds at a ${end} and then reports as ${lifecycle} ends as ${state}`, async t => {
-    const h = setup(t, { queue: 'native' }), { jobId } = await h.send();
-    await h.input(jobId, 'queue'); const [{ id }] = h.records.readJob(jobId).interventions;
+    const h = setup(t, undefined, true), { jobId } = await h.send();
+    await h.input(jobId, 'steer'); const [{ id }] = h.records.readJob(jobId).interventions;
     h.adapter.holdsInput = () => true;
     // The stop and the start of the message can cross, and the companion then answers the stop with both.
     h.adapter.interrupt = async () => { h.adapter.stopped = true; h.adapter.onInput({ id, state: lifecycle, nativeTurnId: id }); };

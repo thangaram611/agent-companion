@@ -1,18 +1,21 @@
 // The lead's session ends while two of its jobs run, and a new bridge starts on the same state. The lead must get the
 // true end of both and hear of each once. One thread goes on. The other lost its first job, so its follow-up must have
-// that first task, or be refused.
+// that first task, or be refused. On Claude, which has a queue of its own, a queued message waits behind the job of the
+// thread that goes on, and must never reach the model.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { finalText, firstPrompt, followUp } from '../provider.mjs';
 
+const waiting = 'Then mind the queue.';
 // The CLIs whose saved session can lack the first task: they save it only after the owner's hook for prompts has run
 // (Claude, Copilot 1.0.129, Grok 2.0.31). Here that hook hangs, and the stop signal does not end it, or Copilot would
-// still save the task. The others are lost under a silent model and have saved it.
+// still save the task. The others are lost under a silent model and have saved it. On Claude the hook lets the
+// waiting message through, or it would keep that one from the model by itself.
 const hanging = {
   claude: (env, command) => [join(env.CLAUDE_CONFIG_DIR, 'settings.json'),
-    { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command, timeout: 80 }] }] } }],
+    { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: `grep -q '${waiting}' && exit; ${command}`, timeout: 80 }] }] } }],
   copilot: (env, command) => [join(env.COPILOT_HOME, 'hooks/hang.json'),
     { version: 1, hooks: { userPromptSubmitted: [{ type: 'command', bash: command, timeoutSec: 80 }] } }],
   grok: (env, command) => [join(env.GROK_HOME, 'hooks/hang.json'),
@@ -29,10 +32,16 @@ export default {
     const first = await send({ task: firstPrompt, model });
     await end(first, { status: 'completed', text: finalText });
 
-    script(request => { if (request.turn) return { hold: true }; });
+    // Claude's turn ends when the bridge has just gone and the cleanup has yet to stop Claude, which could then start what waits.
+    const answer = Promise.withResolvers(), hold = request => { if (request.turn) return { hold: true }; };
+    script(tool === 'claude' ? [{ text: finalText, after: answer.promise }] : hold);
     let before = turns().length;
     const held = await send({ task: followUp, thread: first.thread });
     await until(() => turns().length > before);
+    if (tool === 'claude') {
+      script(hold);
+      assert.ok((await send({ task: waiting, thread: first.thread, mode: 'queue' })).ok, 'the running job did not take a queued message');
+    }
 
     const hangs = join(root, 'hook-hangs'), [file, hook] = hanging[tool]?.(env, `trap '' TERM; touch '${hangs}'; exec sleep 600`) ?? [];
     if (file) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify(hook)); }
@@ -46,6 +55,7 @@ export default {
       unsaid = { thread, job_id };
     }
     await lose('close');
+    answer.resolve();
     if (file) rmSync(file);
 
     const next = await bridge(), lost = [held, unsaid];
@@ -57,7 +67,12 @@ export default {
     const told = await prompt();
     for (const { job_id } of lost) assert.equal(told.split(job_id).length - 1, 1, `the lead's next prompt must name each lost job once: ${job_id} in ${JSON.stringify(told)}`);
     assert.equal(await prompt(), '', 'the lead heard of the lost jobs again at the prompt after that');
-    for (const sent of lost) await next.end(sent, { status: 'cancelled', notices: 0 });
+    const { result: cut } = await next.end(held, { status: 'cancelled', notices: 0 });
+    await next.end(unsaid, { status: 'cancelled', notices: 0 });
+    if (tool === 'claude') {
+      assert.ok(!requests.some(request => request.text.includes(waiting)), 'the message that waited when the bridge closed reached the model');
+      assert.equal(cut.meta.interventions?.[0].state, 'not_delivered', 'what the new bridge says of the message that waited');
+    }
 
     before = turns().length;
     script([{ run: 'echo third-ok' }, { text: finalText }]);

@@ -1,0 +1,29 @@
+scenario: bridge-lost
+tools: claude
+expect: the message that waited when the bridge closed reached the model
+undoes: this change. The bridge handed a queued message to Claude's own queue at once, and Claude started it after its bridge had closed.
+
+diff --git a/bridge-server/adapters/claude.mjs b/bridge-server/adapters/claude.mjs
+--- a/bridge-server/adapters/claude.mjs
++++ b/bridge-server/adapters/claude.mjs
+@@ -109,7 +109,7 @@
+     // Interrupt's send_now delivers the message itself.
+     try {
+       await this._write({ type: 'user', uuid: id, session_id: this.historyId,
+-        message: { role: 'user', content: text }, parent_tool_use_id: null, ...(mode === 'steer' && { priority: 'next' }) });
++        message: { role: 'user', content: text }, parent_tool_use_id: null, ...(mode !== 'interrupt' && { priority: mode === 'steer' ? 'next' : 'later' }) });
+       if (mode === 'interrupt') await this.interrupt({ messageId: id });
+       return { accepted: true };
+     } catch (err) {
+diff --git a/bridge-server/controller/controller.mjs b/bridge-server/controller/controller.mjs
+--- a/bridge-server/controller/controller.mjs
++++ b/bridge-server/controller/controller.mjs
+@@ -460,7 +460,7 @@
+     const operation = (a.inputTail ?? Promise.resolve()).then(async () => {
+       if (a.stopping || a.handedOff || a.closed) return unavailable('state');
+       // Claude takes a steer and an interrupt itself and reports when the message joins a turn.
+-      const native = mode !== 'queue' && a.adapter.intervene;
++      const native = a.adapter.intervene;
+       const live = () => !a.stopping && !a.handedOff && !a.closed;
+       try {
+         let ack;

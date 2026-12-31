@@ -100,8 +100,8 @@ test('start is silent; init acknowledges delivery without waiting for the three-
   assert.equal(history.historyId, adapter.historyId); assert.equal(history.effectiveModel, undefined);
   const ack = await adapter.deliver({ text: 'slow' });
   assert.ok(ack.nativeTurnId); assert.equal(adapter.initialized, true); assert.equal(adapter.terminal, undefined);
+  await assert.rejects(adapter.deliver({ text: 'never beside a running turn' }), { code: 'DeliveryUnknown' });
   assert.equal((await adapter.observe()).text, 'alpha');
-  await assert.rejects(adapter.deliver({ text: 'never resend' }), { code: 'DeliveryUnknown' });
   assert.equal(h.trace().filter((frame) => frame.type === 'user').length, 1);
 });
 
@@ -201,7 +201,7 @@ for (const scenario of ['interrupt', 'interrupt-tools']) {
   });
 }
 
-for (const [scenario, modes] of [['holds', ['steer', 'queue']], ['holds-refused', ['queue']]])
+for (const [scenario, modes] of [['holds', ['steer', 'queue']], ['holds-refused', ['queue', 'steer']]])
   test(`Claude starts no message that it still holds when a job ends: ${scenario}`, async t => {
     const h = setup(t, { scenario });
     const controller = new Controller({ env: h.env, records: new Records({ dir: join(h.dir, 'records') }), createSupervisor: h.createSupervisor,
@@ -212,6 +212,7 @@ for (const [scenario, modes] of [['holds', ['steer', 'queue']], ['holds-refused'
     const result = scenario === 'holds' ? await controller.cancel({ thread: 'child', jobId }) : await waitForResult(controller, { thread: 'child', jobId });
     assert.equal(result.outcome, scenario === 'holds' ? 'interrupted' : 'failed');
     assert.deepEqual(h.trace().filter(frame => frame.type === 'started'), []);
+    assert.deepEqual(h.trace().filter(frame => frame.type === 'user').map(frame => frame.message.content), ['long work', 'steer'], 'Claude got a message that the bridge holds');
     assert.deepEqual(h.trace().filter(frame => frame.type === 'control_request').map(frame => frame.request), [{ subtype: 'interrupt', cancel_queued: true }]);
     assert.deepEqual(result.interventions.map(input => input.state), modes.map(() => 'not_delivered'));
   });
@@ -373,10 +374,9 @@ test('m1 tool-time steer joins the answer; lifecycle completion before result is
   assert.ok(states.some(s => s.id === 'message' && s.state === 'joined'));
 });
 
-for (const buffered of [false, true]) test(`m1 final-text queue becomes the next turn, buffered=${buffered}`, async () => {
-  const { adapter, writes } = measuredAdapter();
-  await adapter.intervene({ id: 'message', mode: 'queue', text: 'B' });
-  assert.equal(writes[0].priority, 'later');
+for (const buffered of [false, true]) test(`m1 final-text steer becomes the next turn, buffered=${buffered}`, async () => {
+  const { adapter } = measuredAdapter();
+  await adapter.intervene({ id: 'message', mode: 'steer', text: 'B' });
   const boundary = measured.stream.findIndex(frame => frame.type === 'result');
   for (const frame of measured.stream.slice(0, boundary + 1)) adapter._message(frame);
   assert.equal(await adapter.hasPendingInput(), true);
@@ -413,7 +413,7 @@ for (const scenario of ['now', 'now-tool']) test(`m1 ${scenario}: message preced
 
 test('m1 cancellation drains pending input and reports not_delivered', async () => {
   const { adapter, states } = measuredAdapter();
-  await adapter.intervene({ id: 'message', mode: 'queue', text: 'B' });
+  await adapter.intervene({ id: 'message', mode: 'steer', text: 'B' });
   for (const frame of measured.cancel) adapter._message(frame);
   assert.equal((await adapter.observe()).outcome, 'completed');
   assert.equal(await adapter.hasPendingInput(), false);
@@ -432,7 +432,31 @@ for (const scenario of ['tool', 'stream', 'now', 'now-tool']) test(`controller w
     createSupervisor: () => ({ terminate: async () => ({ gone: true }) }) });
   t.after(() => { for (const a of controller.live.values()) clearTimeout(a.timer); });
   const { jobId } = await controller.send({ thread: 'child', companion: 'claude', cwd: dir, text: 'task' });
-  await controller.intervene({ jobId, from: 'user', mode: scenario.startsWith('now') ? 'interrupt' : scenario === 'tool' ? 'steer' : 'queue', text: 'B' });
+  await controller.intervene({ jobId, from: 'user', mode: scenario.startsWith('now') ? 'interrupt' : 'steer', text: 'B' });
+test('a message delivered after a result is the next turn, and its start acknowledges it before an init that waits for hooks', async () => {
+  const { adapter, writes } = measuredAdapter();
+  // The lifecycle of a message that came before the result, moved behind it.
+  const queued = measured.stream.find(frame => frame.state === 'queued' && frame.command_uuid === 'message');
+  const frames = measured.stream.filter(frame => frame !== queued), next = frames.findIndex(frame => frame.command_uuid === 'message');
+  const first = adapter.deliver({ messageId: 'task', text: 'A' });
+  for (const frame of frames.slice(0, next)) adapter._message(frame);
+  assert.equal((await first).nativeTurnId, 'task');
+  assert.deepEqual((await adapter.observe()).messages, ['task']);
+  assert.equal(await adapter.hasPendingInput(), false);
+  let acknowledged = false;
+  const second = adapter.deliver({ messageId: 'message', text: 'B' }).then(ack => { acknowledged = true; return ack; });
+  assert.deepEqual(writes[1], { type: 'user', uuid: 'message', session_id: 'session', message: { role: 'user', content: 'B' }, parent_tool_use_id: null });
+  adapter._message(queued); await new Promise(setImmediate);
+  assert.equal(acknowledged, false);
+  assert.equal(frames[next].state, 'started'); adapter._message(frames[next]);
+  assert.equal((await second).nativeTurnId, 'message');
+  const observed = adapter.observe();
+  for (const frame of frames.slice(next + 1)) adapter._message(frame);
+  const terminal = await observed;
+  assert.deepEqual([terminal.outcome, terminal.nativeTurnId, terminal.messages, terminal.text], ['completed', 'message', ['message'], frames.findLast(frame => frame.type === 'result').result]);
+  assert.equal(await adapter.hasPendingInput(), false);
+});
+
   const [input] = records.readJob(jobId).interventions;
   const id = uuid => uuid === 'task' ? jobId : uuid === 'message' ? input.id : uuid;
   // Both results can be in the same stdout chunk, before the loop resumes.

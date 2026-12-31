@@ -36,7 +36,7 @@ export class ClaudeAdapter {
 
   constructor({ env = process.env, clock = systemClock, transcriptExists = claudeTranscriptExists } = {}) {
     this.env = env; this.clock = clock; this.transcriptExists = transcriptExists;
-    this.reader = new LineReader(); this.init = deferred();
+    this.reader = new LineReader(); this.acknowledged = deferred();
     this.turns = [deferred()]; this.observedTurn = 0; this.resultCount = 0;
     this.inputs = new Map(); this.inputChanged = deferred();
     this.commands = new Map(); this.pending = new Map();
@@ -77,14 +77,15 @@ export class ClaudeAdapter {
   }
 
   async deliver({ text, messageId = randomUUID() }) {
-    if (this.deliveryStarted) throw failure('DeliveryUnknown');
+    if (this.deliveryStarted && !this.terminal) throw failure('DeliveryUnknown');
+    if (this.deliveryStarted) { this.observedTurn++; this.acknowledged = deferred(); this._begin(messageId); }
     this.deliveryStarted = true;
     this.nativeTurnId = messageId;
     try {
       if (this.lost || this.earlyError) throw this.lost || failure('DeliveryUnknown');
       await this._write({ type: 'user', uuid: this.nativeTurnId, session_id: this.historyId,
         message: { role: 'user', content: text }, parent_tool_use_id: null });
-      await this.init.promise;
+      await this.acknowledged.promise;
       if (this.closed) throw failure('DeliveryUnknown');
       return { nativeTurnId: this.nativeTurnId, effectiveModel: this.progress.effectiveModel };
     } catch (err) {
@@ -104,12 +105,11 @@ export class ClaudeAdapter {
 
   async intervene({ id, text, mode }) {
     this.inputs.set(id, { state: 'accepted', answered: false });
-    // Measured on 2.1.330: `next` (or no priority) joins the running turn at its next tool boundary;
-    // `later` waits for the turn to end. Interrupt's send_now delivers the message itself.
-    const priority = { steer: 'next', queue: 'later' }[mode];
+    // Measured on 2.1.330: `next` (or no priority) joins the running turn at its next tool boundary.
+    // Interrupt's send_now delivers the message itself.
     try {
       await this._write({ type: 'user', uuid: id, session_id: this.historyId,
-        message: { role: 'user', content: text }, parent_tool_use_id: null, ...(priority ? { priority } : {}) });
+        message: { role: 'user', content: text }, parent_tool_use_id: null, ...(mode === 'steer' && { priority: 'next' }) });
       if (mode === 'interrupt') await this.interrupt({ messageId: id });
       return { accepted: true };
     } catch (err) {
@@ -130,6 +130,12 @@ export class ClaudeAdapter {
   holdsInput() { return [...this.inputs.values()].some(input => !['completed', 'cancelled'].includes(input.state)); }
 
   _inputChanged() { this.inputChanged.resolve(); this.inputChanged = deferred(); }
+
+  _begin(nativeTurnId) {
+    this.terminal = undefined; this.nativeTurnId = nativeTurnId; this.interruptRequested = false;
+    this.commands.clear();
+    this.progress = { ...this.progress, partialText: '', activeCommand: null, retry: null, activity: null };
+  }
 
   async interrupt({ messageId } = {}) {
     if ((!messageId && this.terminal && !this.holdsInput()) || !this.runtime) return;
@@ -174,7 +180,7 @@ export class ClaudeAdapter {
   _lost(cause) {
     if (this.lost) return;
     this.lost = failure('ProviderLost', cause);
-    this.init.reject(this.lost);
+    this.acknowledged.reject(this.lost);
     for (const receipt of this.pending.values()) receipt.reject(this.lost);
     this.pending.clear();
     for (const turn of this.turns) turn.reject(this.lost);
@@ -190,15 +196,14 @@ export class ClaudeAdapter {
     if (this.lost) return;
     if (frame.type === 'command_lifecycle') {
       if (frame.session_id !== this.historyId) return;
+      // Init acknowledges the first message, because it confirms the session. A later message has started before the owner's
+      // prompt hooks run, and its init comes after them (2.1.358).
+      if (this.initialized && frame.command_uuid === this.nativeTurnId && frame.state === 'started') this.acknowledged.resolve();
       const input = this.inputs.get(frame.command_uuid);
       if (!input) return;
       input.state = frame.state;
       if (frame.state === 'started') {
-        if (this.terminal) {
-          this.terminal = undefined; this.nativeTurnId = frame.command_uuid; this.interruptRequested = false;
-          this.commands.clear();
-          this.progress = { ...this.progress, partialText: '', activeCommand: null, retry: null, activity: null };
-        }
+        if (this.terminal) this._begin(frame.command_uuid);
         this.onInput?.({ id: frame.command_uuid, state: 'joined', nativeTurnId: this.nativeTurnId });
       }
       if (frame.state === 'cancelled') this.onInput?.({ id: frame.command_uuid, state: 'not_delivered' });
@@ -210,14 +215,14 @@ export class ClaudeAdapter {
       // P3 has no session_id: preserve its early error for the history refusal.
       if (frame.session_id && frame.session_id !== this.historyId) return;
       this.earlyError = frame;
-      this.init.reject(failure('DeliveryUnknown'));
+      this.acknowledged.reject(failure('DeliveryUnknown'));
       if (!frame.session_id) { this._lost(new Error('Claude failed before init')); return; }
     }
     if (frame.type === 'system' && frame.subtype === 'init') {
       if (frame.session_id !== this.historyId) {
         this.identityError = true; this._lost(new Error('history mismatch')); return;
       }
-      this.initialized = true; this.progress.effectiveModel = frame.model; this.init.resolve();
+      this.initialized = true; this.progress.effectiveModel = frame.model; this.acknowledged.resolve();
     } else {
       if (frame.session_id !== this.historyId) return;
       if (frame.type === 'result') {
