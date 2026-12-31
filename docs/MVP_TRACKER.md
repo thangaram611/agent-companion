@@ -132,6 +132,9 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
 - In-flight survival across bridge replacement is deliberately given up.
   SIGINT/SIGTERM/EOF trigger watcher handoff; uncatchable bridge SIGKILL cannot
   execute that handoff. Startup never adopts a live/unverified tree.
+- A bridge killed inside a write of a thread's records leaves that thread's lock. Every later send on the thread is
+  refused with `RECORD_BUSY`, and its last job stays `job_not_controlled`. Start a new thread, or delete
+  `locks/<thread>.lock` in the state folder. Seen once, in a live pass under load (2026-12-31).
 - A steer that still waits in the companion when the bridge is lost can reach the model afterwards, and its
   commands can run until the cleanup stops the companion. On Claude a closing bridge withdraws it first and only a killed
   one cannot. On Codex, OpenCode and Copilot nothing withdraws it (2026-12-31).

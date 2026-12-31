@@ -680,6 +680,22 @@ for (const [name, wakes, line, options] of [
   assert.deepEqual(lines().filter(row => row.job === 'left').map(row => [row.event, row.reason]), [['job.end', 'completed'], line]);
 });
 
+test('a thread whose lock a killed bridge left does not keep the next bridge from starting', async t => {
+  const left = leftJob(t, { writer: 'controller' }), lock = join(left.records.dir, 'locks', 'child.lock');
+  const other = left.records.begin({ thread: 'other', lead: { host: 'claude', session: 'other', agent: null }, companion: 'claude', cwd: left.dir, text: 'work', jobId: 'saved', now: left.clock.now() }, 0);
+  left.records.writeResult({ ...other, outcome: 'completed', cause: 'native_complete', text: 'answer', stopEvidence: { gone: true }, finishedAt: left.clock.now() });
+  left.rows = [];
+  writeFileSync(lock, '');
+  const lines = newLines();
+  await recoverController(left.controller);
+  assert.deepEqual(lines().filter(row => row.event === 'startup.results'), [{ event: 'startup.results', found: 1, skipped: { claude: { no_startup_wake: 1 } }, locked: ['child'] }]);
+  assert.equal(left.records.readResult('left'), null);
+  assert.equal((await left.next()).code, 'RECORD_BUSY');
+  rmSync(lock);
+  await recoverController(left.controller);
+  assert.equal(left.records.readResult('left').cause, 'bridge_loss');
+});
+
 test('a start counts the saved results it leaves alone in one line, and a result it announces keeps its own', async t => {
   const h = fixture({ createController: createBridgeController });
   t.mock.method(HOSTS.opencode, 'wakeStatus', async lead =>

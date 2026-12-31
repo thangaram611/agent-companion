@@ -1,7 +1,8 @@
 // The bridge is killed while the first job of a thread runs, so nobody stops its CLI. A new bridge must not take that
 // job over while the CLI lives, must end it once the CLI is gone, tell the lead once and go on with the thread.
+// On Codex the killed bridge also leaves the thread's lock, as one killed inside a write does. A bridge must still start then.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { finalText, firstPrompt, followUp } from '../provider.mjs';
@@ -36,7 +37,17 @@ export default {
     await lose('SIGKILL', { orphans: lives });
     if (!lives) await leaves('the CLI still runs 30 s after its bridge was killed, and it used to leave by itself');
 
-    const next = await bridge(), follow = { task: followUp, thread };
+    const follow = { task: followUp, thread };
+    if (tool === 'codex') {
+      const lock = join(root, 'state/locks', thread + '.lock');
+      writeFileSync(lock, '');
+      // Without the lock this bridge would save the lost job's end at its start.
+      const locked = await bridge(), refused = await locked.send(follow);
+      assert.equal(refused.code, 'RECORD_BUSY', "a follow-up on a thread whose lock the killed bridge left got " + JSON.stringify(refused));
+      await locked.lose('close');
+      rmSync(lock);
+    }
+    const next = await bridge();
     if (lives) {
       for (const action of ['status', 'wait', 'cancel']) {
         const answer = await next[action]({ job_id });

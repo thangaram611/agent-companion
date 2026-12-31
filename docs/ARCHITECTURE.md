@@ -685,7 +685,7 @@ and `COPILOT_HOME` respectively when the bridge receives them.
 | `jobs/<id>.json` | `thread`, `jobId`, `companion`, task, interventions, turns, native references, snapshots, process identities with the owner's, progress and writer authority. |
 | `results/<id>.json` | `thread`, `jobId`, `companion`, immutable answer, outcome, usage, work summary and cleanup evidence. |
 | `reads/<thread>.json` | Last fully read job id and generation. A separate cursor under the thread lock survives controller rewrites of the thread record. |
-| `locks/<thread>.lock` | Exclusive lock for thread mutations. A second writer waits up to 200 ms for a live holder. A stale lock then fails closed with `RECORD_BUSY`. |
+| `locks/<thread>.lock` | Exclusive lock for thread mutations. A second writer waits up to 200 ms for a live holder. A stale lock then fails closed with `RECORD_BUSY`. A bridge killed inside a write leaves one. Nothing removes it: every later send on that thread is refused, its last job is never settled, and a starting bridge passes over the thread and names it as `locked` in its `startup.results` line. Until 2027-01-01 that bridge ended at its start instead, once the job's processes were gone. Deleting the file frees the thread. |
 | `inbox/<id>/<requestId>.json`, `<requestId>.outcome.json` | User input and its outcome. Closing the job removes its inbox. |
 | `intervention-notices/<id>.json` | User intervention ids already reported by waits. |
 | `results/<id>.json.delivery` | Exclusive receipt containing `tool` or `hook`, installed by the first claimant. |

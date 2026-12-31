@@ -1,0 +1,20 @@
+scenario: bridge-killed
+tools: codex
+expect: bridge closed
+undoes: this change. A thread whose lock a killed bridge had left ended every later bridge at its start, once that job's processes were gone.
+
+diff --git a/bridge-server/tools.mjs b/bridge-server/tools.mjs
+--- a/bridge-server/tools.mjs
++++ b/bridge-server/tools.mjs
+@@ -660,10 +660,7 @@
+     const job = active.records.readJob(id);
+     const threadRecord = active.records.readThread(job.thread);
+     if (threadRecord?.jobId === job.jobId && job.state !== 'closed') {
+-      // A bridge killed inside a write of this thread's records left its lock. The thread stays refused, and the
+-      // start goes on: without this no bridge started again once that job's processes were gone.
+-      try { await active.recover({ thread: job.thread }); }
+-      catch (err) { if (err.code !== 'RECORD_BUSY') throw err; locked.push(job.thread); continue; }
++      await active.recover({ thread: job.thread });
+     }
+     const result = active.records.readResult(job.jobId);
+     if (!result) {

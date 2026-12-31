@@ -651,7 +651,7 @@ function followHandoff(active, job, looks = 60) {
   }, 1000)?.unref?.();
 }
 export async function recoverController(active) {
-  const notices = new Map(), skipped = {};
+  const notices = new Map(), skipped = {}, locked = [];
   let found = 0;
   for (const id of active.records.ids('jobs')) {
     // A lead has had this result and its processes are gone: there is nothing to recover, publish or wake for.
@@ -660,7 +660,10 @@ export async function recoverController(active) {
     const job = active.records.readJob(id);
     const threadRecord = active.records.readThread(job.thread);
     if (threadRecord?.jobId === job.jobId && job.state !== 'closed') {
-      await active.recover({ thread: job.thread });
+      // A bridge killed inside a write of this thread's records left its lock. The thread stays refused, and the
+      // start goes on: without this no bridge started again once that job's processes were gone.
+      try { await active.recover({ thread: job.thread }); }
+      catch (err) { if (err.code !== 'RECORD_BUSY') throw err; locked.push(job.thread); continue; }
     }
     const result = active.records.readResult(job.jobId);
     if (!result) {
@@ -679,6 +682,6 @@ export async function recoverController(active) {
     notices.get(lead.session).jobs.push(job);
   }
   // A start finds the results without a receipt again each time. A line for each pushed the real events out of the log within a few starts.
-  log('INFO', { event: 'startup.results', found, skipped });
+  log('INFO', { event: 'startup.results', found, skipped, ...(locked.length && { locked }) });
   for (const { lead, jobs } of notices.values()) void wakeJobs(active.records, jobs, lead, active.env, true);
 }
