@@ -423,6 +423,14 @@ test('Copilot: every record of an ordinary job is known, a follow-up included, a
   assert.equal(next.format.recognized, false);
   assert.deepEqual(next.items.filter(i => i.kind === 'unrecognized').map(i => i.nativeType), ['session.future_event']);
 });
+// Recorded on 1.0.129 (2026-12-31): the lead cancelled the job while a subagent's command ran, then sent another.
+test('Copilot: a cancel ends the turn of a subagent too, and its record is known', async t => {
+  const { items, format } = (await api()).readTranscript(shapeFixture(t, 'copilot', 'cancelled-subagent.jsonl'));
+  assert.equal(format.recognized, true, JSON.stringify(items.filter(i => i.kind === 'unrecognized')));
+  assert.deepEqual(items.filter(i => i.kind === 'turn_end' && i.reason).map(i => [i.status, i.reason]), [['failed', 'user_abort'], ['failed', 'remote_command']]);
+  assert.deepEqual(items.filter(i => ['user', 'command', 'assistant'].includes(i.kind)).map(i => i.text ?? `${i.command} ${i.status}`),
+    ['JOB-CANCEL', 'echo started > marker; sleep 60 running', 'JOB-NEXT', 'after']);
+});
 for (const [name, { edits, failed, work }] of Object.entries(recordings)) test(`${name}: an edit that failed is a failed tool call with its reason, not an edit`, async t => {
   const { items, format } = (await api()).readTranscript(failedEdits(name, temp(t)).transcript);
   assert.equal(format.recognized, true, format.detail);
