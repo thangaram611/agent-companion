@@ -1,0 +1,17 @@
+scenario: edits
+tools: codex
+expect: 3 edits failed, and the job's transcript does not show each once as a failed call with its reason
+undoes: 58c80b7. A patch that Codex refused read as a completed call.
+
+diff --git a/lib/transcripts/codex.mjs b/lib/transcripts/codex.mjs
+--- a/lib/transcripts/codex.mjs
++++ b/lib/transcripts/codex.mjs
+@@ -83,7 +83,7 @@
+     } else if (p.type === 'custom_tool_call_output') {
+       const previous = calls.get(p.call_id);
+       if (!previous) { c.unknown(r); return; }
+-      c.emit('tool', { ...previous, nativeType: c.nativeType, ...output(p.output), ...(REFUSED.test(text(p.output)) || /^(?:Exit code: [1-9]|Script failed)/.test(text(p.output)) ? { status: 'failed' } : {}) });
++      c.emit('tool', { ...previous, nativeType: c.nativeType, ...output(p.output) });
+     } else if (p.type === 'agent_message') {
+       // Inter-agent communication is not a reply to the person. Show plaintext,
+       // keeping opaque encrypted content out of the normalized item.

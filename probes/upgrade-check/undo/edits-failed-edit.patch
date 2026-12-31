@@ -1,0 +1,28 @@
+scenario: edits
+tools: claude grok
+expect: the summary's edits are not the files that changed, each once: ["update kept.txt","add new.txt","update note.txt"]
+undoes: fc82cd4. An edit that Claude or Grok refused was listed as a change of its file.
+
+diff --git a/lib/transcripts/claude.mjs b/lib/transcripts/claude.mjs
+--- a/lib/transcripts/claude.mjs
++++ b/lib/transcripts/claude.mjs
+@@ -79,7 +79,6 @@
+         fields.patch = r.toolUseResult.structuredPatch;
+       }
+       // An edit that failed changed nothing. It is a failed tool call with its reason.
+-      if (previous.kind === 'edit' && b.is_error) { fields.kind = 'tool'; delete fields.paths; }
+       c.emit(fields.kind, fields);
+     } else c.unknown(b, c.nativeType, `:${index}`);
+   }
+diff --git a/lib/transcripts/grok.mjs b/lib/transcripts/grok.mjs
+--- a/lib/transcripts/grok.mjs
++++ b/lib/transcripts/grok.mjs
+@@ -118,7 +118,7 @@
+   }
+   const base = { name, input, status, ...output(finished?.detail ?? r.result) };
+   // An edit that failed changed nothing. It is a failed tool call with its reason.
+-  if (['Write', 'StrReplace', 'Delete'].includes(name) && status !== 'failed') {
++  if (['Write', 'StrReplace', 'Delete'].includes(name)) {
+     const change = name === 'Delete' ? 'delete' : name === 'Write' && digest?.success?.beforeFullFileContent === undefined ? 'add' : 'update';
+     return c.emit('edit', { ...base, paths: [{ path: input.path, change }] });
+   }

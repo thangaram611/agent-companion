@@ -1,0 +1,17 @@
+scenario: edits
+tools: codex
+expect: the summary's edits are not the files that changed, each once: ["add part.txt","add never.txt","add new.txt","update note.txt"]
+undoes: d0637e6. A line of a new file that looks like a patch header was read as one, so a patch that stopped partway listed a file it never wrote.
+
+diff --git a/lib/transcripts/common.mjs b/lib/transcripts/common.mjs
+--- a/lib/transcripts/common.mjs
++++ b/lib/transcripts/common.mjs
+@@ -23,7 +23,7 @@
+ export function patchFiles(text) {
+   return (text.match(/\*\*\* Begin Patch[^]*?(?:\*\*\* End Patch|$)/g) ?? [text]).flatMap(patch => {
+     const lines = /^\*\*\* Begin Patch *\\[nr]/.test(patch) ? patch.replace(/\\(.)/g, (_, char) => ESCAPED[char] ?? char) : patch;
+-    return [...lines.matchAll(/^\*\*\* (Add|Update|Delete) File: (.+)(?:\r?\n\*\*\* Move to: (.+))?/gm)].map(([, change, path, to]) => ({ path, change: change.toLowerCase(), to }));
++    return [...lines.matchAll(/\*\*\* (Add|Update|Delete) File: (.+)(?:\r?\n\*\*\* Move to: (.+))?/gm)].map(([, change, path, to]) => ({ path, change: change.toLowerCase(), to }));
+   });
+ }
+ export function exitCode(value) { return typeof value === 'number' && Number.isFinite(value) ? value : null; }

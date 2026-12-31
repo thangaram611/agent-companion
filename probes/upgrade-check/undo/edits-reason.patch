@@ -1,0 +1,17 @@
+scenario: edits
+tools: copilot
+expect: 2 edits failed, and the job's transcript does not show each once as a failed call with its reason
+undoes: 1eabfc5. An edit that Copilot refused was shown without the reason.
+
+diff --git a/lib/transcripts/copilot.mjs b/lib/transcripts/copilot.mjs
+--- a/lib/transcripts/copilot.mjs
++++ b/lib/transcripts/copilot.mjs
+@@ -90,7 +90,7 @@
+   if (r.type === 'tool.execution_complete') {
+     const previous = calls.get(d.toolCallId);
+     if (!previous) { c.unknown(r); return; }
+-    const fields = { ...previous, nativeType: c.nativeType, status: d.success === true ? 'completed' : d.success === false ? 'failed' : null, ...output(d.result?.content ?? d.error?.message) };
++    const fields = { ...previous, nativeType: c.nativeType, status: d.success === true ? 'completed' : d.success === false ? 'failed' : null, ...output(d.result?.content) };
+     const shellId = d.result?.structuredContent?.shellId;
+     // Only the text carries the exit code when Copilot reads a detached shell.
+     const exit = exitCode(d.shellExecution?.exitCode ?? Number(/completed with exit code (\d+)>$/.exec(d.result?.content)?.[1]));
