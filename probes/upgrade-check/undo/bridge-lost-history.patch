@@ -1,0 +1,17 @@
+scenario: bridge-lost
+tools: copilot
+expect: the follow-up ran without the first task
+undoes: 2c13772. Any replay counted as proof of a saved task, and Copilot replays the title of a session that never held one. Grok replays nothing then, so it refuses either way.
+
+diff --git a/bridge-server/adapters/acp.mjs b/bridge-server/adapters/acp.mjs
+--- a/bridge-server/adapters/acp.mjs
++++ b/bridge-server/adapters/acp.mjs
+@@ -119,7 +119,7 @@
+     if (msg.method === 'session/update') {
+       // Only the user's message shows that the task was saved. Without one, Copilot still
+       // replays the title, and a saved error as agent text (1.0.129, 2026-12-23).
+-      if (msg.params?.sessionId === this.awaitingReplayFor && msg.params.update?.sessionUpdate === 'user_message_chunk') this.awaitingReplayFor = null;
++      if (msg.params?.sessionId === this.awaitingReplayFor) this.awaitingReplayFor = null;
+       this.work?.notify(msg);
+       this.activity(msg.params);
+     } else if (this.work && msg.params?.sessionId === this.parentId && this.work.notify(msg, () => {

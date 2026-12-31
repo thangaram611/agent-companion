@@ -1,0 +1,22 @@
+scenario: bridge-killed
+tools: claude opencode
+expect: nothing of the lost job runs any more, and its thread still refuses a follow-up
+undoes: 247e937. Only a starting bridge checked the last job of a thread again, so a job whose processes were still there at that moment blocked its thread until the bridge restarted.
+
+diff --git a/bridge-server/controller/controller.mjs b/bridge-server/controller/controller.mjs
+--- a/bridge-server/controller/controller.mjs
++++ b/bridge-server/controller/controller.mjs
+@@ -59,13 +59,6 @@
+   }
+   async send({ thread, lead, title, companion, cwd, text, model, effort, savedEffortHint, hostSessionId }) {
+     this._requireThread(thread);
+-    // The last job may have been left unverified and be gone by now.
+-    const last = this.status({ thread });
+-    if (last && last.state !== 'closed') {
+-      const { job, result } = await this.recover({ thread });
+-      // An owner that finished during the check has published its own result.
+-      if (result?.cause === 'bridge_loss' && !last.result) this.onResult(job, result);
+-    }
+     if (this.lost) throw error('bridge_loss');
+     if (typeof cwd !== 'string' || !isAbsolute(cwd)) throw error('INVALID_CWD');
+     try { cwd = realpathSync(cwd); if (!statSync(cwd).isDirectory()) throw error('INVALID_CWD'); }

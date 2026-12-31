@@ -1,0 +1,17 @@
+scenario: bridge-lost
+tools: claude opencode
+expect: 15 s later the new bridge had not announced them
+undoes: fb9aac9. A bridge that started while the cleanup watcher still worked left the job to it, and nobody told the lead of the end. These two CLIs outlast the first stop signal by 2 s, so the new bridge starts before the end is saved.
+
+diff --git a/bridge-server/tools.mjs b/bridge-server/tools.mjs
+--- a/bridge-server/tools.mjs
++++ b/bridge-server/tools.mjs
+@@ -655,8 +655,6 @@
+     }
+     const result = active.records.readResult(job.jobId);
+     if (!result) {
+-      // A living bridge announces its own result. The job may have been handed off since it was listed.
+-      if (active.records.readJob(job.jobId).writer === 'watcher') followHandoff(active, job);
+       continue;
+     }
+     const lead = announceSaved(active, job, result);
