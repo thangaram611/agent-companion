@@ -821,7 +821,8 @@ means running, 3 done, 6 cancelled, 7 failed, 8 generating and 9 waiting for
 approval. A subagent has its own database, named by an id that the parent lists in
 `brain/<sessionId>/.system_generated/subagents/`. The reader adds its tool calls and
 errors after the call that started it (1.6.2, 2026-12-23). Its text is not the answer and
-its error does not end the job. A subagent that another subagent started is not read.
+its error does not end the job. One whose database cannot be read is an unrecognized record.
+A subagent that another subagent started is not read.
 
 For any companion, a native error marked as ending the turn changes a completed
 outcome to `failed` with cause `companion_error` and the native error type and

@@ -677,7 +677,7 @@ test("antigravity: a subagent's calls and errors join its parent's transcript, a
   const loc = saved(t, {
     parent: [launch, { text: 'Waiting.' }, run('call_1b', 'echo parent', { result: 'Command exited with code 0.\n' }), { error: 'UNAVAILABLE (code 503): parent' }],
     child: [{ text: 'Running it.' }, { error: 'UNAVAILABLE (code 503): child' }, run('call_2', 'echo child', { result: 'Command exited with code 3.\n' }), run('call_3', 'echo no', { refusal: 'user denied permission to run command' })],
-  }, ['child', 'gone']);
+  }, ['child']);
   const follower = followTranscript(loc), { items, format } = follower.read();
   assert.equal(format.recognized, true, format.detail);
   assert.equal(new Set(items.map(i => i.id)).size, items.length);
@@ -687,6 +687,17 @@ test("antigravity: a subagent's calls and errors join its parent's transcript, a
   assert.deepEqual(items.filter(i => i.kind === 'assistant').map(i => i.text), ['Waiting.']);
   assert.deepEqual(items.filter(i => i.kind === 'error').map(i => !!i.terminal), [false, true], "a child's error does not end the job");
   assert.deepEqual(follower.read().items, [], 'unchanged rows are not read twice');
+});
+
+test('antigravity: a subagent whose history is missing or cannot be read is reported in the job that started it', async t => {
+  const { readTranscript } = await api(), launch = (id, at) => ({ at, call: [id, 'invoke_subagent', {}], result: 'Created.' });
+  const loc = saved(t, { parent: [launch('call_1', 1000), run('call_2', 'echo parent', { at: 5000, result: 'Command exited with code 0.\n' })] }, ['gone', 'broken']);
+  writeFileSync(join(dirname(loc.path), 'broken.db'), 'not a database');
+  const { items, format } = readTranscript(loc), job = window => selectTurnItems(items, { companion: 'antigravity', ...window }).map(i => i.record?.agentId ?? i.command ?? i.name);
+  assert.deepEqual([format.recognized, format.detail], [false, '2 unrecognized native record(s)']);
+  assert.deepEqual(items.filter(i => i.kind === 'unrecognized').map(i => i.nativeType), ['subagent_history', 'subagent_history']);
+  assert.deepEqual(job({ startedAt: 0, finishedAt: 2000 }), ['invoke_subagent', 'broken', 'gone']);
+  assert.deepEqual(job({ startedAt: 4000 }), ['echo parent']);
 });
 
 // 1.6.2 puts the run time before the exit code of a command that outlasted its call.
