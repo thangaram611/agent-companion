@@ -11,6 +11,7 @@ import { selectTurnItems } from '../lib/work-summary.mjs';
 import { sweep } from './copilot-follow-up.mjs';
 import { saveConversation, saveSubagents } from './antigravity-store.mjs';
 import { failedEdits, recordings } from './failed-edits.mjs';
+import { jobs, savedSubagents } from './subagents.mjs';
 
 // Captured 2026-11-15: codex/claude runtime homes; Copilot/OpenCode turn-3
 // snapshots. Antigravity uses synthetic agy 1.5.13 steps. JSONL strings
@@ -114,12 +115,12 @@ for (const companion of ['codex', 'claude', 'copilot']) {
     const split = Math.floor(bytes.length / 2);
     writeFileSync(loc.path, bytes.subarray(0, split));
     const first = readTranscript(loc);
-    assert.equal(first.cursor, bytes.lastIndexOf(10, split - 1) + 1);
+    assert.deepEqual(first.cursor, { files: { [loc.path]: bytes.lastIndexOf(10, split - 1) + 1 } });
     appendFileSync(loc.path, bytes.subarray(split));
     const second = readTranscript(loc, { after: first.cursor });
     const merged = new Map([...first.items, ...second.items].map(i => [i.id, i]));
     assert.deepEqual([...merged.values()], expected.items);
-    assert.equal(second.cursor, bytes.length);
+    assert.deepEqual(second.cursor, { files: { [loc.path]: bytes.length } });
     assert.deepEqual(readTranscript(loc, { after: second.cursor }).items, []);
   });
 }
@@ -132,14 +133,14 @@ for (const companion of ['codex', 'claude', 'copilot']) {
     writeFileSync(loc.path, '');
     const follow = followTranscript(loc);
     const merged = new Map();
-    let cursor = 0;
+    let cursor;
     // Uneven chunks split lines mid-record, as a live writer does.
     for (let at = 0, step = 1; at < bytes.length; at += step, step = step * 3 % 997 + 1) {
       appendFileSync(loc.path, bytes.subarray(at, at + step));
       const expected = readTranscript(loc, { after: cursor });
       const got = follow.read();
       assert.equal(got.reset, false);
-      assert.equal(got.cursor, expected.cursor);
+      assert.deepEqual(got.cursor, expected.cursor);
       assert.deepEqual(got.items, expected.items);
       assert.deepEqual(got.format, expected.format);
       cursor = got.cursor;
@@ -158,13 +159,13 @@ test('follow reads only appended bytes and restarts on a replaced or shrunk file
   assert.ok(follow.read().items.length);
   const intact = { ...loc, path: loc.path + '.intact' };
   writeFileSync(intact.path, bytes);
-  const expected = readTranscript(intact, { after: half }).items;
+  const expected = readTranscript(intact, { after: { files: { [intact.path]: half } } }).items;
   // Blank the bytes already read, in place, then append: a replaying read loses
   // the session and turn context; follow never reads those bytes again.
   const damaged = Buffer.concat([Buffer.alloc(half, ' '), bytes.subarray(half)]);
   damaged[half - 1] = 10;
   writeFileSync(loc.path, damaged, { flag: 'r+' });
-  assert.notDeepEqual(readTranscript(loc, { after: half }).items, expected);
+  assert.notDeepEqual(readTranscript(loc, { after: { files: { [loc.path]: half } } }).items, expected);
   assert.deepEqual(follow.read().items, expected);
   renameSync(intact.path, loc.path);
   const replaced = follow.read();
@@ -834,7 +835,7 @@ test('Codex lists the commands that a cancel or an interrupt stopped as unfinish
 // Claude Code 2.1.358, recorded 2026-12-31 with a scripted model: a command that failed, one that could not start because
 // its folder was gone, one that Interrupt & Send stopped, then a turn with one that worked and one that the cancel stopped.
 test('Claude lists the commands that a cancel or an interrupt stopped as unfinished', async () => {
-  const path = new URL('claude/stopped-commands.jsonl', root);
+  const path = new URL('claude/stopped-commands.jsonl', root).pathname;
   const { items, format } = (await api()).readTranscript({ companion: 'claude', kind: 'jsonl', path, sessionId: 'saved' });
   assert.equal(format.recognized, true, format.detail);
   assert.deepEqual(items.filter(i => i.kind === 'command').map(i => [i.command, i.status, i.exitCode]), [
@@ -844,7 +845,7 @@ test('Claude lists the commands that a cancel or an interrupt stopped as unfinis
 });
 
 // Claude Code 2.1.358, recorded 2026-12-31 with a scripted model. One thread: a job whose calls were all refused, one that was cancelled, and a good one.
-const refusedThenCancelled = async () => (await api()).readTranscript({ companion: 'claude', kind: 'jsonl', path: new URL('claude/refused-then-cancelled.jsonl', root), sessionId: 'saved' });
+const refusedThenCancelled = async () => (await api()).readTranscript({ companion: 'claude', kind: 'jsonl', path: new URL('claude/refused-then-cancelled.jsonl', root).pathname, sessionId: 'saved' });
 test('Claude says in the words it saved that it switched to another model', async () => {
   const { items, format } = await refusedThenCancelled();
   assert.equal(format.recognized, true, format.detail);
@@ -861,7 +862,7 @@ test('Claude reports no usage for a message that it wrote itself', async () => {
 });
 // Claude Code 2.1.358, recorded 2026-12-31 with a scripted model that refused two calls after a command.
 test('Claude names each call that it retried, and a job that recovered has no errors', async () => {
-  const { items, format } = (await api()).readTranscript({ companion: 'claude', kind: 'jsonl', path: new URL('claude/recovered-after-retries.jsonl', root), sessionId: 'saved' });
+  const { items, format } = (await api()).readTranscript({ companion: 'claude', kind: 'jsonl', path: new URL('claude/recovered-after-retries.jsonl', root).pathname, sessionId: 'saved' });
   assert.equal(format.recognized, true, format.detail);
   assert.deepEqual(items.filter(i => i.nativeType === 'system/api_error').map(i => [i.kind, i.level, i.text, i.turnId === items[0].turnId]), [
     ['preamble', 'error', 'Retry 1 of 10: 503 the fixture refuses this call', true], ['preamble', 'error', 'Retry 2 of 10: 503 the fixture refuses this call', true]]);
@@ -928,7 +929,8 @@ test('Grok reads timed steps, edits and usage across a follow-up and a cold load
 test('Grok joins background exits and child answers to their calls and keeps wake prompts as preambles', async t => {
   const { readTranscript } = await api();
   const { items, format } = readTranscript(grokFixture(t, 'background').locator);
-  assert.equal(format.recognized, true, format.detail);
+  assert.equal(format.recognized, false);
+  assert.deepEqual(items.filter(i => i.kind === 'unrecognized').map(i => i.nativeType), ['subagent_history'], 'the recording holds only the parent session');
   assert.equal(items.filter(i => i.kind === 'user').length, 1);
   assert.deepEqual(items.filter(i => i.kind === 'preamble').map(i => i.text.split('\n')[0]),
     ['<system_notification>', '<system_notification>', '<system-reminder>']);
@@ -1038,4 +1040,75 @@ test('Grok reports an unfamiliar turn status and keeps the end time and usage', 
   assert.ok(items.some(i => i.kind === 'usage'));
   const end = items.find(i => i.kind === 'turn_end');
   assert.deepEqual([end.status, Date.parse(end.at)], [null, 1797664933304]);
+});
+
+// What an item says, in Claude's names for the tools.
+const said = i => [i.kind, { Shell: 'Bash', Task: 'Agent', StrReplace: 'Edit' }[i.name] ?? i.name, i.command ?? i.paths?.map(p => `${p.change} ${p.path.split('/').at(-1)}`).join()
+  ?? i.error?.message.match(/the fixture .*/)[0] ?? i.text, i.status].filter(Boolean).join(' ');
+for (const companion of ['claude', 'grok']) {
+  test(`${companion}: each job holds what its subagents did, once and in order, without what they were told or said`, async t => {
+    const { items, format } = (await api()).readTranscript(savedSubagents(companion, temp(t)).locator);
+    assert.equal(format.recognized, true, format.detail);
+    assert.equal(new Set(items.map(i => i.id)).size, items.length);
+    assert.ok(items.every(i => !i.terminal), "a subagent's error must not end the job");
+    const [one, two, three] = jobs[companion].map(job => selectTurnItems(items, { companion, ...job }).filter(i => !['preamble', 'usage', 'turn_end'].includes(i.kind)).map(said));
+    assert.deepEqual(one, ['user Job one.', 'command Bash echo parent-one completed',
+      'tool Agent completed', 'command Bash echo child-one completed', 'edit Write add child.txt completed', 'tool Edit failed',
+      'tool Agent completed', 'command Bash echo grand-ok completed', 'command Bash echo oops >&2; exit 3 failed',
+      'tool Agent failed', 'command Bash echo refused-one completed', 'error the fixture refuses the child failed',
+      ...companion === 'claude' ? ['tool Agent completed', 'command Bash echo fork-ok completed'] : [],
+      'command Bash echo parent-two completed', 'assistant one done']);
+    assert.deepEqual(two, ['user Job two.', 'tool Agent completed', 'command Bash echo child-b completed', 'assistant two done']);
+    assert.deepEqual(three.slice(0, 3), ['user Job three.', `tool Agent ${companion === 'claude' ? 'unfinished' : 'failed'}`, 'command Bash echo started > marker; sleep 60 unfinished']);
+  });
+}
+
+test('claude: a subagent whose file is missing or holds an unknown record is reported', async t => {
+  const { readTranscript } = await api(), { locator } = savedSubagents('claude', temp(t));
+  const file = join(dirname(locator.path), 'parent/subagents/agent-a0000000000000003.jsonl');
+  const unrecognized = () => { const { items, format } = readTranscript(locator); return [format.recognized, items.filter(i => i.kind === 'unrecognized').map(i => i.nativeType)]; };
+  appendFileSync(file, '{"type":"future.record","isSidechain":true}\n');
+  assert.deepEqual(unrecognized(), [false, ['future.record']]);
+  rmSync(file);
+  assert.deepEqual(unrecognized(), [false, ['subagent_history']]);
+});
+test('grok: a subagent whose session is missing or has an unfamiliar version is reported, and a call finds one that the folder does not list', async t => {
+  const { readTranscript } = await api(), { locator, sessions, home } = savedSubagents('grok', temp(t));
+  const session = name => join(home, 'sessions', sessions[name]);
+  const read = () => { const { items, format } = readTranscript(locator); return [format.recognized, items.filter(i => i.kind === 'unrecognized').map(i => i.nativeType), items.filter(i => i.kind === 'command').length]; };
+  assert.deepEqual(read(), [true, [], 8]);
+  const db = new DatabaseSync(join(session('second'), 'session.sqlite'));
+  db.exec("UPDATE ItemTable SET value=json_set(value,'$.manifestVersion',2) WHERE key='agentHost:sessionManifest'");
+  db.close();
+  assert.deepEqual(read(), [false, ['manifest'], 7]);
+  for (const name of ['second', 'cancelled']) rmSync(session(name), { recursive: true });
+  assert.deepEqual(read(), [false, ['subagent_history', 'subagent_history'], 6]);
+  // The call of a cancelled subagent does not name it, so without the folder's list it is not known.
+  rmSync(join(home, 'projects'), { recursive: true });
+  assert.deepEqual(read(), [false, ['subagent_history'], 6]);
+});
+test("claude: follow reads a subagent's file as it grows and restarts when it is replaced", async t => {
+  const { readTranscript, followTranscript } = await api(), saved = savedSubagents('claude', temp(t)).locator;
+  const loc = { ...saved, path: join(temp(t), 'parent.jsonl') }, from = dirname(saved.path), to = dirname(loc.path);
+  const files = readdirSync(from, { recursive: true }).filter(name => name.endsWith('.jsonl')).sort((a, b) => a.length - b.length);
+  mkdirSync(join(to, 'parent/subagents'), { recursive: true });
+  writeFileSync(loc.path, '');
+  // As a live job writes them. A record without a time follows the one before it.
+  const lines = files.flatMap(file => { let at; return readFileSync(join(from, file), 'utf8').trim().split('\n').map(line => ({ file, line, at: at = JSON.parse(line).timestamp ?? at ?? '' })); });
+  const follow = followTranscript(loc), merged = new Map();
+  let cursor;
+  for (const { file, line } of lines.sort((a, b) => a.at.localeCompare(b.at))) {
+    appendFileSync(join(to, file), line + '\n');
+    const expected = readTranscript(loc, { after: cursor }), got = follow.read();
+    assert.deepEqual([got.items, got.format, got.reset], [expected.items, expected.format, false]);
+    ({ cursor } = got);
+    for (const item of got.items) merged.set(item.id, item);
+  }
+  assert.deepEqual([...merged.values()], readTranscript(saved).items);
+  const child = join(to, files.at(-1));
+  writeFileSync(child + '.new', readFileSync(child));
+  renameSync(child + '.new', child);
+  const replaced = follow.read();
+  assert.equal(replaced.reset, true);
+  assert.deepEqual(replaced.items, readTranscript(loc).items);
 });

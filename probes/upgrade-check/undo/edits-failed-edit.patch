@@ -6,14 +6,14 @@ undoes: fc82cd4. An edit that Claude or Grok refused was listed as a change of i
 diff --git a/lib/transcripts/claude.mjs b/lib/transcripts/claude.mjs
 --- a/lib/transcripts/claude.mjs
 +++ b/lib/transcripts/claude.mjs
-@@ -79,7 +79,6 @@
+@@ -93,7 +93,6 @@
          fields.patch = r.toolUseResult.structuredPatch;
        }
        // An edit that failed changed nothing. It is a failed tool call with its reason.
 -      if (previous.kind === 'edit' && b.is_error) { fields.kind = 'tool'; delete fields.paths; }
        c.emit(fields.kind, fields);
-     } else c.unknown(b, c.nativeType, `:${index}`);
-   }
+       // The result names the subagent that answered. Its work is unknown without its records.
+       if (r.toolUseResult?.agentId && !agents.has(r.toolUseResult.agentId)) c.unknown({ agentId: r.toolUseResult.agentId }, 'subagent_history', ':subagent');
 diff --git a/lib/transcripts/grok.mjs b/lib/transcripts/grok.mjs
 --- a/lib/transcripts/grok.mjs
 +++ b/lib/transcripts/grok.mjs

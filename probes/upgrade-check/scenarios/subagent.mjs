@@ -1,10 +1,11 @@
 // The companion's model starts a subagent, which runs a command and answers. The lead must hear the parent alone: its
 // answer, its refusal after the subagent's answer, and the answer it gives once a background subagent has reported.
+// The work summary is the exception: it lists what the subagent did as the job's work.
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { finalText, firstPrompt } from '../provider.mjs';
 
-const childPrompt = 'Run the child fixture.', childText = 'child-said', interim = 'interim-answer', reason = 'the fixture refuses the parent';
+const childPrompt = 'Run the child fixture.', childText = 'child-said', childRun = 'echo child-ok', interim = 'interim-answer', reason = 'the fixture refuses the parent';
 const child = { description: 'fixture child', prompt: childPrompt };
 const agents = {
   // No background: the bridge turns it off for Claude, whose call then waits for the subagent even when asked not to.
@@ -23,7 +24,7 @@ export default {
       script(request => {
         if (!request.turn) return;
         const reply = !request.began.includes(childPrompt) ? parent.length > 1 ? parent.shift() : parent[0]
-          : request.result ? { text: childText, after: seen?.promise } : { run: 'echo child-ok' };
+          : request.result ? { text: childText, after: seen?.promise } : { run: childRun };
         if (!reply.status) answered++;
         return reply;
       });
@@ -37,9 +38,11 @@ export default {
       const heard = JSON.stringify([notice, result.content, ended]);
       for (const text of [childPrompt, childText]) assert.ok(!heard.includes(text), `the lead was told "${text}", which is between the companion and its subagent: ${heard}`);
       // Each answered call reports 18 tokens. A CLI that leaves the subagent's out must say so.
-      const { usage } = result.meta;
+      const { usage, work_summary: { commands = [], ...summary } } = result.meta;
       assert.ok(usage?.partial || usage?.total_tokens === 18 * answered,
         `the model answered ${answered} calls, ${18 * answered} tokens. The usage counts ${usage?.total_tokens} and does not say that it is incomplete: ${JSON.stringify(usage)}`);
+      assert.deepEqual(commands, [{ command: childRun, exitCode: 0, status: 'completed' }],
+        `the subagent ran "${childRun}" and nothing else ran. The job's work summary must list that command once. It lists ${JSON.stringify(commands)} and says ${JSON.stringify(summary.transcript)}`);
       return result;
     };
     const call = { name, args };

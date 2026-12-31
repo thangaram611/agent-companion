@@ -1,0 +1,31 @@
+scenario: subagent
+tools: claude
+expect: The job's work summary must list that command once. It lists []
+undoes: this change. The work summary of a Claude job left out what a subagent did and did not say so.
+
+diff --git a/lib/transcripts/claude.mjs b/lib/transcripts/claude.mjs
+--- a/lib/transcripts/claude.mjs
++++ b/lib/transcripts/claude.mjs
+@@ -17,13 +17,6 @@
+   return null;
+ }
+ 
+-// Each subagent has a file of its own (2.1.358), also one that a subagent started. A workflow's agents are a folder deeper.
+-export function children(path) {
+-  const dir = join(path.replace(/\.jsonl$/, ''), 'subagents');
+-  try { return readdirSync(dir, { recursive: true }).filter(name => /^agent-.*\.jsonl$/.test(basename(name))).sort().map(name => join(dir, name)); }
+-  catch { return []; } // No subagent ran.
+-}
+-
+ // call-started (2.1.357) repeats an edit, or a command that can write, as it starts.
+ // fork-context-ref (2.1.358) names the history that a forked subagent starts from.
+ const BOOKKEEPING = new Set(['api-request-route', 'api-request-shape', 'api-request-blob', 'api-request', 'queue-operation', 'last-prompt', 'tools-used', 'mode', 'atis-latch',
+@@ -95,8 +88,6 @@
+       // An edit that failed changed nothing. It is a failed tool call with its reason.
+       if (previous.kind === 'edit' && b.is_error) { fields.kind = 'tool'; delete fields.paths; }
+       c.emit(fields.kind, fields);
+-      // The result names the subagent that answered. Its work is unknown without its records.
+-      if (r.toolUseResult?.agentId && !agents.has(r.toolUseResult.agentId)) c.unknown({ agentId: r.toolUseResult.agentId }, 'subagent_history', ':subagent');
+     } else c.unknown(b, c.nativeType, `:${index}`);
+   }
+   // <synthetic> marks a message that Claude wrote itself: no model was asked.

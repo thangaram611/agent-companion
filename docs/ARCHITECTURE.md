@@ -807,7 +807,11 @@ Codex records a failed command with exit code -1, and the reader keeps it as one
 Grok selects the job's time window from
 `$GROK_HOME/agent-host/sessions/<sessionId>/session.sqlite` (`GROK_HOME`
 defaults to `~/.grok`). This includes parent wake answers. Grok's synthetic
-wake prompts are transcript preamble.
+wake prompts are transcript preamble. A subagent has a session of its own there. The result
+of the call that started it names it, and
+`agent-host/projects/<folder>/agent-transcripts/<sessionId>/subagents/` lists it, also when it
+was cancelled (2.0.31, 2026-12-31). Only that call says why a subagent failed, so the reader
+takes the error from there.
 
 Antigravity selects items from job start through finish (through the latest read for a running job). Its live view, work summary and digest read
 `~/.gemini/antigravity-cli/conversations/<sessionId>.db`, a SQLite database
@@ -832,6 +836,14 @@ subagent's work does not. A Copilot error without a message is an unrecognized r
 Claude keeps its own transcripts under `~/.claude/projects` (or
 `CLAUDE_CONFIG_DIR/projects`). The bridge stores only the native session id as
 `historyId`, not a copy of the transcript; it does not remove native transcripts.
+Each subagent has a file below `<sessionId>/subagents/` (2.1.358, 2026-12-31).
+
+On Claude and Grok the reader adds a subagent's tool calls and errors to the session's by
+time, and those of its own subagents too. Its prompt and text are left out and its error does
+not end the job. A subagent that the history names but whose own history is missing is an
+unrecognized record. Claude names only one that answered, and Grok's list has every one.
+The summaries, digests and live views of Codex (0.180.0) and OpenCode (2.5.1) leave out what a
+subagent did (2026-12-31).
 
 ### Live view
 

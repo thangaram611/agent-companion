@@ -46,6 +46,13 @@
           "total_tokens": 72
         },
         "work_summary": {
+          "commands": [
+            {
+              "command": "echo child-ok",
+              "exitCode": 0,
+              "status": "completed"
+            }
+          ],
           "commandsOmitted": 0,
           "editsOmitted": 0,
           "errorsOmitted": 0,
@@ -161,6 +168,13 @@
           "total_tokens": 54
         },
         "work_summary": {
+          "commands": [
+            {
+              "command": "echo child-ok",
+              "exitCode": 0,
+              "status": "completed"
+            }
+          ],
           "commandsOmitted": 0,
           "editsOmitted": 0,
           "errors": [
@@ -282,6 +296,13 @@
           "total_tokens": 54
         },
         "work_summary": {
+          "commands": [
+            {
+              "command": "echo child-ok",
+              "exitCode": 0,
+              "status": "completed"
+            }
+          ],
           "commandsOmitted": 0,
           "editsOmitted": 0,
           "errorsOmitted": 0,

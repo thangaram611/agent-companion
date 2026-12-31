@@ -1,0 +1,17 @@
+scenario: subagent
+tools: grok
+expect: The job's work summary must list that command once. It lists []
+undoes: this change. The work summary of a Grok job left out what a subagent did and did not say so.
+
+diff --git a/lib/transcripts/grok.mjs b/lib/transcripts/grok.mjs
+--- a/lib/transcripts/grok.mjs
++++ b/lib/transcripts/grok.mjs
+@@ -111,7 +111,7 @@
+         time_created: pending.providerOptions.cursor.pendingToolCallStartedAtMs, name: part.toolName, input: part.args });
+     }
+   }
+-  return [...byTime([rows, ...[...children].map(([id, at]) => childRows(home, id, at))], row => row.time_created)];
++  return rows;
+ }
+ 
+ export function parse(r, c) {
