@@ -139,13 +139,8 @@
         "work_summary": {
           "commands": [
             {
-              "command": [
-                "/bin/zsh",
-                "-lc",
-                "echo started > started; sleep 30"
-              ],
-              "exitCode": -1,
-              "status": "failed"
+              "command": "echo started > started; sleep 30",
+              "status": "unfinished"
             }
           ],
           "commandsOmitted": 0,

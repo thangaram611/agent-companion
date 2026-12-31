@@ -814,6 +814,7 @@ test('opencode: 2.4.0 synthetic shell output updates the running command across 
 // Codex 0.180.0, recorded 2026-12-31 with a scripted model: a command that could not start, one that ran on past its
 // call, one that Interrupt & Send stopped during its call, then the next turn. Codex writes a stopped command's record
 // after the turn's end, however the turn ended. A cancel often ends Codex first, so the test also drops those records.
+// The lead reads the same either way.
 test('Codex lists the commands that a cancel or an interrupt stopped as unfinished', async t => {
   const { readTranscript } = await api(), path = join(temp(t), 'rollout.jsonl');
   const { summarizeWork } = await import('../lib/work-summary.mjs');
@@ -824,10 +825,22 @@ test('Codex lists the commands that a cancel or an interrupt stopped as unfinish
     const locator = { companion: 'codex', kind: 'jsonl', path, sessionId: 'saved' }, transcript = readTranscript(locator);
     assert.equal(transcript.format.recognized, true, transcript.format.detail);
     const { commands } = summarizeWork({ locator, transcript, items: transcript.items, ended: true });
-    assert.deepEqual(commands.map(c => [[c.command].flat().at(-1), c.status, c.exitCode]), [
-      ['echo started > marker', 'failed', -1], ['echo started > first; sleep 60', 'unfinished', null],
-      ['echo started > marker; sleep 61', 'unfinished', null], ['echo fixture-ok', 'completed', 0]], `${end}, ${late} late records`);
+    assert.deepEqual(commands.map(c => [c.command, c.status, c.exitCode]), [
+      [['/bin/zsh', '-lc', 'echo started > marker'], 'failed', -1], ['echo started > first; sleep 60', 'unfinished', null],
+      ['echo started > marker; sleep 61', 'unfinished', null], [['/bin/zsh', '-lc', 'echo fixture-ok'], 'completed', 0]], `${end}, ${late} late records`);
   }
+});
+
+// Claude Code 2.1.358, recorded 2026-12-31 with a scripted model: a command that failed, one that could not start because
+// its folder was gone, one that Interrupt & Send stopped, then a turn with one that worked and one that the cancel stopped.
+test('Claude lists the commands that a cancel or an interrupt stopped as unfinished', async () => {
+  const path = new URL('claude/stopped-commands.jsonl', root);
+  const { items, format } = (await api()).readTranscript({ companion: 'claude', kind: 'jsonl', path, sessionId: 'saved' });
+  assert.equal(format.recognized, true, format.detail);
+  assert.deepEqual(items.filter(i => i.kind === 'command').map(i => [i.command, i.status, i.exitCode]), [
+    ['echo oops >&2; exit 1', 'failed', 1], ['echo never', 'failed', null],
+    ['echo started > /tmp/fixture/work/marker; sleep 60', 'unfinished', null], ['echo fixture-ok', 'completed', 0],
+    ['echo started > /tmp/fixture/work/second; sleep 61', 'unfinished', null]]);
 });
 
 // Grok Build 2.0.25, recorded 2026-12-19 with a scripted model.

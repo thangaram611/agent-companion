@@ -167,7 +167,7 @@
           "commands": [
             {
               "command": "echo started > started; sleep 30",
-              "status": "failed"
+              "status": "unfinished"
             }
           ],
           "commandsOmitted": 0,
