@@ -6,6 +6,7 @@ import { isModelAllowedFor } from '../../lib/state.mjs';
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, resolve } from 'node:path';
+import { firstTaskMissing } from '../provider-error.mjs';
 import { LineReader } from './codex-protocol.mjs';
 import { claudeArgs, claudeEnv, parseClaudeFrame, claudeTerminal } from './claude-protocol.mjs';
 import { systemClock } from '../controller/clock.mjs';
@@ -69,7 +70,7 @@ export class ClaudeAdapter {
   async openHistory({ historyId }) {
     try {
       if (this.closed || this.lost || this.earlyError) throw new Error('history unavailable');
-      if (this.resume && (historyId !== this.historyId || !await this.transcriptExists(historyId, this.env))) throw new Error('history not found');
+      if (this.resume && (historyId !== this.historyId || !await this.transcriptExists(historyId, this.env))) throw new Error(firstTaskMissing);
       if (this.lost || this.earlyError || this.runtime.exitCode !== null || this.runtime.signalCode !== null) throw new Error('history unavailable');
       return { historyId: this.historyId };
     } catch (err) { throw failure('HistoryUnavailable', this.earlyError ? new Error(claudeTerminal(this.earlyError).text) : this.lost || err); }

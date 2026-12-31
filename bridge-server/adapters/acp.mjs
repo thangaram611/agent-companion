@@ -2,7 +2,7 @@ import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync } fr
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { AcpConnection } from './acp-protocol.mjs';
-import { appendProviderError } from '../provider-error.mjs';
+import { appendProviderError, firstTaskMissing } from '../provider-error.mjs';
 import { systemClock, bounded } from '../controller/clock.mjs';
 import { sumUsage } from '../../lib/usage.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
@@ -97,7 +97,7 @@ class ProtocolConnection extends AcpConnection {
       this.pendingRequests.set(id, { receiptOnly: method === this.descriptor.acp.receiptMethod, reject, resolve: (result) => {
         // Check at the response frame. A later update in the same stdout chunk is not replay.
         if (method === 'session/load' && this.awaitingReplayFor === params.sessionId) {
-          return reject(new Error("The companion's saved session does not hold this thread's first task, so a follow-up would run without it. Start a new thread and include the context."));
+          return reject(new Error(firstTaskMissing));
         }
         if (['session/new', 'session/load'].includes(method)) {
           if (method === 'session/new') this.parentId = result?.sessionId;

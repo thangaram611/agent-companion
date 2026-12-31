@@ -289,7 +289,8 @@ test('resume checks transcript presence across projects, including the sandbox H
 test('missing resume transcript is refused before delivery and check is injectable', async (t) => {
   const h = setup(t), id = randomUUID(), seen = [];
   const { adapter } = await h.launch({ historyId: id, transcriptExists: (historyId, env) => { seen.push([historyId, env.CLAUDE_CONFIG_DIR]); return false; } });
-  await assert.rejects(adapter.openHistory({ historyId: id }), { code: 'HistoryUnavailable' });
+  await assert.rejects(adapter.openHistory({ historyId: id }), { code: 'HistoryUnavailable',
+    cause: new Error("The companion's saved session does not hold this thread's first task, so a follow-up would run without it. Start a new thread and include the context.") });
   assert.deepEqual(seen, [[id, h.env.CLAUDE_CONFIG_DIR]]);
   assert.equal(h.trace().some((frame) => frame.type === 'user'), false);
 });

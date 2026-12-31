@@ -9,10 +9,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { finalText, firstPrompt, followUp } from '../provider.mjs';
 
 // The CLIs whose saved session can lack the first task: they save it only after the owner's hook for prompts has run
-// (Copilot 1.0.129, Grok 2.0.31). Here that hook hangs, and the stop signal does not end it, or Copilot would still save
-// the task. The others are lost under a silent model and have saved it. Claude also lacks it under a hanging hook.
-// Its refusal says only "history not found" (2026-12-31).
+// (Claude, Copilot 1.0.129, Grok 2.0.31). Here that hook hangs, and the stop signal does not end it, or Copilot would
+// still save the task. The others are lost under a silent model and have saved it.
 const hanging = {
+  claude: (env, command) => [join(env.CLAUDE_CONFIG_DIR, 'settings.json'),
+    { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command, timeout: 80 }] }] } }],
   copilot: (env, command) => [join(env.COPILOT_HOME, 'hooks/hang.json'),
     { version: 1, hooks: { userPromptSubmitted: [{ type: 'command', bash: command, timeoutSec: 80 }] } }],
   grok: (env, command) => [join(env.GROK_HOME, 'hooks/hang.json'),
@@ -29,7 +30,7 @@ const prompted = ({ env, repo, cwd, signal }) => new Promise((resolve, reject) =
 export default {
   tools: ['claude', 'codex', 'copilot', 'opencode', 'grok'],
   async play(lead) {
-    const { tool, env, root, send, script, end, lose, bridge, requests, signal } = lead;
+    const { tool, env, root, send, status, script, end, lose, bridge, requests, signal } = lead;
     const model = { copilot: env.COPILOT_MODEL, opencode: 'fixture/fixture' }[tool];
     const until = async check => { while (!await check()) await delay(20, undefined, { signal }); };
     const turns = () => requests.filter(request => request.turn);
@@ -45,8 +46,14 @@ export default {
     const hangs = join(root, 'hook-hangs'), [file, hook] = hanging[tool]?.(env, `trap '' TERM; touch '${hangs}'; exec sleep 600`) ?? [];
     if (file) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify(hook)); }
     before = turns().length;
-    const unsaid = await send({ task: firstPrompt, model });
+    const sending = send({ task: firstPrompt, model });
+    // Claude acknowledges a task only after the hook, so this send never returns. Its lead has the thread from the list.
+    let unsaid = tool === 'claude' ? void sending.catch(() => {}) : await sending;
     await until(() => file ? existsSync(hangs) : turns().length > before);
+    if (!unsaid) {
+      const { thread, job_id } = (await status({})).threads.find(row => row.thread !== first.thread);
+      unsaid = { thread, job_id };
+    }
     await lose('close');
     if (file) rmSync(file);
 
