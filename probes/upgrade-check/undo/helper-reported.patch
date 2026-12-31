@@ -1,7 +1,7 @@
 scenario: helper
 tools: opencode
 expect: sleep 300
-undoes: the commit that records a job's process groups. The bridge forgot the pid that OpenCode reports for a command's shell when that shell had already exited, and missed the helper that it left. A listing that falls in the short life of the shell finds the helper without it.
+undoes: 68a78d1. The bridge forgot the pid that OpenCode reports for a command's shell when that shell had already exited, and missed the helper that it left. A listing that falls in the short life of the shell finds the helper without it.
 
 diff --git a/bridge-server/controller/process-supervisor.mjs b/bridge-server/controller/process-supervisor.mjs
 --- a/bridge-server/controller/process-supervisor.mjs

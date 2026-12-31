@@ -1,7 +1,7 @@
 scenario: helper
 tools: claude copilot
 expect: sleep 320
-undoes: the commit that records a job's process groups. The bridge reported a job's processes gone while a helper that a command had left in its shell's process group still ran.
+undoes: 68a78d1. The bridge reported a job's processes gone while a helper that a command had left in its shell's process group still ran.
 
 diff --git a/bridge-server/controller/process-supervisor.mjs b/bridge-server/controller/process-supervisor.mjs
 --- a/bridge-server/controller/process-supervisor.mjs
