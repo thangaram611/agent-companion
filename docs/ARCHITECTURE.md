@@ -743,7 +743,9 @@ The controller starts a bounded worktree snapshot alongside runtime startup and
 awaits it before delivery. It copies the worktree index and rounds the copy’s modification time
 down to the original index second so Git rechecks same-size files at the timestamp boundary.
 It stages changes in the temporary index and writes a tree. The real index, HEAD, refs
-and working files stay intact. Loose objects remain for git gc. After terminating the
+and working files stay intact. Loose objects remain for git gc. A snapshot's commands get 5 s together, counted in 100 ms ticks of
+the bridge's own loop: while something blocks the loop, a Git that has ended goes unseen, and that time does not count. A Git that hangs is
+killed after 5 s, and the summary says `timeout`. After terminating the
 provider tree, the controller takes the end snapshot and reads the native transcript.
 The summary's commands, edits and errors are that saved history, plus errors the
 history omits. The ACP adapter hands those over: Grok's refusal of the background wake
