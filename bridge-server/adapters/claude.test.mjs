@@ -174,6 +174,17 @@ for (const [scenario, outcome, model] of [['refused', 'failed', 'claude-haiku-5-
     assert.deepEqual([...seen], [...new Set(['claude-haiku-5-5', model])]);
   });
 
+for (const [scenario, outcome, input, output] of [['subagent', 'completed', 44, 28], ['subagent-refused', 'failed', 33, 21]])
+  test(`usage counts the calls of a subagent, and none of an earlier job: ${scenario}`, async t => {
+    const h = setup(t, { scenario }); h.transcript('saved');
+    const { adapter } = await h.launch({ historyId: 'saved' });
+    await adapter.openHistory({ historyId: 'saved' });
+    await adapter.deliver({ text: 'one task' });
+    const { outcome: ended, text, usage } = await adapter.observe();
+    assert.equal(ended, outcome); assert.doesNotMatch(text, /child-said/);
+    assert.deepEqual([usage.input_tokens, usage.output_tokens, usage.total_tokens, usage.model, usage.partial], [input, output, input + output, 'claude-haiku-5-5', undefined]);
+  });
+
 for (const scenario of ['interrupt', 'interrupt-tools']) {
   test(`control interrupt maps ${scenario} to interrupted and survives exit 1`, async (t) => {
     const h = setup(t, { scenario }), { adapter } = await h.launch();

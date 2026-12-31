@@ -476,7 +476,8 @@ loaded; `--bare` is never used. The adapter strips inherited `CLAUDECODE`,
 `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` and `PWD` to the requested cwd.
 `--permission-prompts none` disables prompts; the registry resolves
 `AGENT_COMPANION_CLAUDE_PERMISSION`, defaulting to `bypassPermissions`.
-Tokens come from per-turn `result.usage`; cumulative `modelUsage` is not used.
+Tokens come from `result.model_usage_since_last_result`, which includes a subagent's calls
+(measured on 2.1.358), else from per-turn `result.usage`; cumulative `modelUsage` is not used.
 `total_cost_usd` is included only for fresh history, never for resumed jobs.
 
 ## Routing Contract
@@ -1219,8 +1220,9 @@ on either host. Step 4 will publish the companion qualification report.
   `Agent(agent-companion)` was refused in the tool result while that field stayed
   empty; the agent also remained listed in init. Verify the tool result.
 - **Resumed `total_cost_usd` is not this turn's cost.** It includes the restored
-  conversation, as does `modelUsage`. Use per-turn `result.usage` tokens and
-  report cost only for fresh history.
+  conversation, as does `modelUsage`. Use `model_usage_since_last_result`, else
+  per-turn `result.usage`, which leaves out a subagent's calls, and report cost
+  only for fresh history.
 - **A terminal result is not process exit or necessarily success.** Background
   work kept the measured process alive after a result, and a logged-out result
   had `subtype: success` with `is_error: true`. Disable background tasks, honor

@@ -120,6 +120,17 @@ export function runFakeClaude() {
         says('<synthetic>', 'API Error: 400 no');
         return result({ is_error: true, terminal_reason: 'api_error', stop_reason: 'stop_sequence', result: 'API Error: 400 no', api_error_status: 400 });
       }
+      // A follow-up whose subagent made two calls (2.1.358): `usage` has the parent's calls alone, modelUsage those of the whole thread.
+      if (['subagent', 'subagent-refused'].includes(scenario)) {
+        const refused = scenario === 'subagent-refused';
+        const calls = n => ({ 'claude-haiku-5-5': { inputTokens: 11 * n, outputTokens: 7 * n, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, thinkingTokens: 0 } });
+        assistant([{ type: 'tool_use', id: 'agent-1', name: 'Agent', input: { prompt: 'child task' } }]);
+        assistant([{ type: 'text', text: 'child-said' }], { parent_tool_use_id: 'agent-1' });
+        if (!refused) assistant([{ type: 'text', text: 'alpha' }]);
+        return result({ usage: { input_tokens: refused ? 11 : 22, output_tokens: refused ? 7 : 14, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+          modelUsage: calls(refused ? 13 : 6), model_usage_since_last_result: calls(refused ? 3 : 4),
+          ...(refused ? { is_error: true, terminal_reason: 'api_error', result: 'API Error: 400 no' } : {}) });
+      }
       partial();
       assistant([{ type: 'text', text: 'nested secret' }], { parent_tool_use_id: 'nested' });
       event({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'nested delta' } }, { parent_tool_use_id: 'nested' });
