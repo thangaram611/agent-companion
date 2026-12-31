@@ -123,19 +123,23 @@ export class ClaudeAdapter {
       if (this.lost) throw this.lost;
       await this.inputChanged.promise;
     }
-    return this.resultCount > this.observedTurn + 1 || [...this.inputs.values()].some(input => !['completed', 'cancelled'].includes(input.state));
+    return this.resultCount > this.observedTurn + 1 || this.holdsInput();
   }
+
+  holdsInput() { return [...this.inputs.values()].some(input => !['completed', 'cancelled'].includes(input.state)); }
 
   _inputChanged() { this.inputChanged.resolve(); this.inputChanged = deferred(); }
 
   async interrupt({ messageId } = {}) {
-    if ((!messageId && this.terminal) || !this.runtime) return;
+    if ((!messageId && this.terminal && !this.holdsInput()) || !this.runtime) return;
     this.interruptRequested = true;
     const request_id = randomUUID(), receipt = deferred();
     this.pending.set(request_id, receipt);
     try {
+      // Without cancel_queued Claude starts the messages it holds as soon as the turn is cut off (measured
+      // 2026-12-31 on 2.1.358). The field is older than --permission-prompts, which every job passes.
       await this._write({ type: 'control_request', request_id, request: { subtype: 'interrupt',
-        ...(messageId ? { send_now: true, message_uuid: messageId } : {}) } });
+        ...(messageId ? { send_now: true, message_uuid: messageId } : { cancel_queued: true }) } });
       await receipt.promise;
     } finally { this.pending.delete(request_id); }
   }

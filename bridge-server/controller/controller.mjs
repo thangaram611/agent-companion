@@ -149,8 +149,10 @@ export class Controller {
         const terminal = await a.adapter.observe({ next, onProgress: (progress) => {
           if (!a.closed && !a.handedOff && !a.record.terminal) { a.record.progress = { ...a.record.progress, ...progress }; if (this._eventWrite(a)) this.onProgress(a.record); }
         }, onInput: ({ id, state, nativeTurnId }) => {
-          if (a.closed || a.handedOff || a.stopping) return;
+          if (a.closed || a.handedOff) return;
           const input = a.record.interventions.find(input => input.id === id);
+          // The companion started a message that the stop had counted as withdrawn.
+          if (a.stopping) { if (input && state === 'joined') input.state = 'unanswered'; return; }
           if (input && !['answered', 'not_delivered'].includes(input.state)) {
             input.state = state;
             if (state === 'joined') {
@@ -369,7 +371,8 @@ export class Controller {
   }
   async _finish(a, cause) {
     const protocol = [];
-    for (const method of [a.started && a.nativeActive !== false ? 'interrupt' : null, 'close'].filter(Boolean)) {
+    // After a failed turn no turn is active, but Claude would start a message it still holds.
+    for (const method of [a.started && (a.nativeActive !== false || a.adapter.holdsInput?.()) ? 'interrupt' : null, 'close'].filter(Boolean)) {
       try { await bounded(this.clock, () => a.adapter[method](), 500, `${method}_timeout`); protocol.push({ method, acknowledged: true }); }
       catch (err) { protocol.push({ method, acknowledged: false, error: err.code || err.name }); }
     }

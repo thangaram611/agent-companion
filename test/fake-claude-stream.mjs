@@ -37,7 +37,9 @@ export function runFakeClaude() {
     worker.on('message', (message) => process.send?.({ rows: [row, ...message.rows] }));
   } else process.send?.({ rows: [row] });
   let terminal = false, delivered = false, replayTimer;
+  const held = [];
   const scoped = (frame) => out({ session_id, parent_tool_use_id: null, ...frame });
+  const lifecycle = (state, uuids) => { for (const command_uuid of uuids) { trace({ type: state, uuid: command_uuid }); scoped({ type: 'command_lifecycle', command_uuid, state }); } };
   const result = (extra = {}) => {
     terminal = true;
     scoped({ type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed', stop_reason: 'end_turn',
@@ -67,18 +69,28 @@ export function runFakeClaude() {
     trace(frame);
     if (frame.type === 'control_request' && frame.request?.subtype === 'interrupt' && frame.request_id) {
       if (scenario === 'no-interrupt-ack') return;
-      out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: { still_queued: [] } } });
+      // As 2.1.358 does: without cancel_queued an interrupt ends the turn alone, and Claude starts what it holds.
+      const kept = frame.request.cancel_queued ? [] : held.splice(0), dropped = held.splice(0);
+      out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: { still_queued: kept, ...(dropped.length && { cancelled: dropped }) } } });
+      lifecycle('cancelled', dropped);
+      if (kept.length) setImmediate(() => lifecycle('started', kept));
       if (!terminal) {
-        if (scenario === 'interrupt-tools') {
+        if (['interrupt-tools', 'holds'].includes(scenario)) {
           scoped({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'bash-1',
             content: "The user doesn't want to proceed with this tool use... this call was stopped while running" }] } });
           scoped({ type: 'user', message: { role: 'user', content: '[Request interrupted by user for tool use]' } });
         }
         result({ subtype: 'error_during_execution', is_error: true, result: '',
-          terminal_reason: scenario === 'interrupt-tools' ? 'aborted_tools' : 'aborted_streaming',
+          terminal_reason: ['interrupt-tools', 'holds'].includes(scenario) ? 'aborted_tools' : 'aborted_streaming',
           num_turns: scenario === 'interrupt-tools' ? 3 : 1 });
         process.exitCode = 1;
       }
+      return;
+    }
+    // The command of the turn runs until the interrupt, or here until the model refuses the call after it.
+    if (['holds', 'holds-refused'].includes(scenario) && delivered && frame.type === 'user') {
+      held.push(frame.uuid);
+      if (scenario === 'holds-refused') result({ is_error: true, terminal_reason: 'api_error', result: 'API Error: 400 no' });
       return;
     }
     if (frame.type !== 'user' || delivered || !frame.uuid || frame.session_id !== session_id ||
@@ -103,9 +115,9 @@ export function runFakeClaude() {
     const answer = () => {
       scoped({ ...frame, isReplay: true });
       if (scenario === 'retry') scoped({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 3, retry_delay_ms: 25, error: 'busy' });
-      if (scenario === 'bash' || scenario === 'interrupt-tools') {
+      if (['bash', 'interrupt-tools', 'holds', 'holds-refused'].includes(scenario)) {
         assistant([{ type: 'tool_use', id: 'bash-1', name: 'Bash', input: { command: 'sleep 8 && echo slept' } }]);
-        if (scenario === 'interrupt-tools') return;
+        if (scenario !== 'bash') return;
         assistant([{ type: 'tool_use', id: 'bash-2', name: 'Bash', input: { command: 'echo second' } }]);
         scoped({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'bash-1', content: 'slept' }] } });
         scoped({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'bash-2', content: 'second' }] } });
@@ -152,6 +164,8 @@ export function runFakeClaude() {
     else answer();
   });
   process.stdin.on('end', () => {
+    // Claude starts it about 1 ms after the failed turn. The end of input stands for that, so no test races it.
+    lifecycle('started', held.splice(0));
     clearTimeout(replayTimer);
     if (scenario !== 'lingering' && process.connected) process.disconnect();
   });

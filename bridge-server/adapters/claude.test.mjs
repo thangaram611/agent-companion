@@ -195,11 +195,26 @@ for (const scenario of ['interrupt', 'interrupt-tools']) {
     const terminal = await observed;
     assert.equal(terminal.outcome, 'interrupted'); assert.equal(terminal.text, scenario === 'interrupt' ? 'alpha' : '');
     const controls = h.trace().filter((frame) => frame.type === 'control_request');
-    assert.equal(controls.length, 1); assert.deepEqual(controls[0].request, { subtype: 'interrupt' });
+    assert.equal(controls.length, 1); assert.deepEqual(controls[0].request, { subtype: 'interrupt', cancel_queued: true });
     await adapter.close(); await until(() => adapter.runtime.exitCode !== null, 'exit after interrupt');
     assert.equal(adapter.runtime.exitCode, 1); assert.equal(await adapter.observe(), terminal);
   });
 }
+
+for (const [scenario, modes] of [['holds', ['steer', 'queue']], ['holds-refused', ['queue']]])
+  test(`Claude starts no message that it still holds when a job ends: ${scenario}`, async t => {
+    const h = setup(t, { scenario });
+    const controller = new Controller({ env: h.env, records: new Records({ dir: join(h.dir, 'records') }), createSupervisor: h.createSupervisor,
+      providers: { claude: { enabled: true, ready: true, create: () => h.create() } } });
+    const { jobId } = await controller.send({ thread: 'child', companion: 'claude', cwd: h.dir, text: 'long work' });
+    await until(() => h.adapters[0].progress.activeCommand, 'the running command');
+    for (const mode of modes) await controller.intervene({ jobId, from: 'user', mode, text: mode });
+    const result = scenario === 'holds' ? await controller.cancel({ thread: 'child', jobId }) : await waitForResult(controller, { thread: 'child', jobId });
+    assert.equal(result.outcome, scenario === 'holds' ? 'interrupted' : 'failed');
+    assert.deepEqual(h.trace().filter(frame => frame.type === 'started'), []);
+    assert.deepEqual(h.trace().filter(frame => frame.type === 'control_request').map(frame => frame.request), [{ subtype: 'interrupt', cancel_queued: true }]);
+    assert.deepEqual(result.interventions.map(input => input.state), modes.map(() => 'not_delivered'));
+  });
 
 test('wrong init fails delivery with history_mismatch, without a second write', async (t) => {
   const h = setup(t, { scenario: 'mismatch' }), { adapter } = await h.launch();

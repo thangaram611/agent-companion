@@ -428,6 +428,19 @@ test('stop preserves a native joined message in the interrupted turn without par
   assert.equal(result.interventions[0].state, 'unanswered');
 });
 
+for (const end of ['cancel', 'failure']) for (const [lifecycle, state] of [['joined', 'unanswered'], ['not_delivered', 'not_delivered']])
+  test(`a message that the companion still holds at a ${end} and then reports as ${lifecycle} ends as ${state}`, async t => {
+    const h = setup(t, { queue: 'native' }), { jobId } = await h.send();
+    await h.input(jobId, 'queue'); const [{ id }] = h.records.readJob(jobId).interventions;
+    h.adapter.holdsInput = () => true;
+    // The stop and the start of the message can cross, and the companion then answers the stop with both.
+    h.adapter.interrupt = async () => { h.adapter.stopped = true; h.adapter.onInput({ id, state: lifecycle, nativeTurnId: id }); };
+    if (end === 'cancel') await h.controller.cancel({ thread: 'child', jobId }); else await h.finish('failed', 'refused');
+    const result = await h.result(jobId);
+    assert.equal(h.adapter.stopped, true, 'the companion was not told to stop');
+    assert.equal(result.interventions[0].state, state);
+  });
+
 test('result projections: one turn stays unlabelled; several are labelled for the caller with a short first line, and usage sums the turns', () => {
   const long = 'x'.repeat(120);
   const job = { jobId: 'job', terminal: { text: 'last', usage: { input_tokens: 5 } },

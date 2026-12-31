@@ -280,8 +280,9 @@ states are refused before recording input.
 After each native result, the controller settles accepted writes and continues
 while the adapter has pending input or the bridge holds messages. Claude handles queue natively
 and starts the queued message after the running turn ends. Bridge-held queues start the next turn on the same session.
-Interrupt ends the active turn natively, then sends only the new text, ahead
-of held queues. A Copilot steer that finds the turn over also starts the next turn,
+Interrupt ends the active turn natively, then sends the new text without the cut-off task, ahead
+of held queues. On Claude a steer that a running command still held back goes in the same request,
+ahead of the new text (6 of 6 on 2.1.358). A Copilot steer that finds the turn over also starts the next turn,
 after an interrupt and ahead of held queues. Its acknowledgement carries `nextPrompt: true`.
 Failure ends the job.
 
@@ -298,6 +299,12 @@ turn `answered`. Two states end a message without an answer:
 
 The bridge resends neither. An adapter marks an error `notTaken` when the message was not
 written or the companion refused it.
+
+A cancel withdraws the messages Claude still holds. After a failed turn Claude starts the next one
+within about 1 ms, so the same request can only cut it off: on 2.1.358 its model call still went out
+in 1 of 18 runs, and none ran a command. A message that Claude started during the stop reads
+`unanswered`, because the model may have had it.
+
 The result lists each turn's answer once, labelled with the message(s) it answers,
 and sums per-turn usage. The terminal envelope's optional `meta.interventions`
 contains `{ from, mode, state, first_line }` for each message; the first line is
@@ -465,7 +472,10 @@ arguments, Claude Code 2.1.330 joined a user message with `priority: "next"`
 at the next tool boundary. Omitting priority did the same, so the bridge's
 former queue steered. The bridge now sends `next` for steer (the default) and
 `later` for queue. Claude waits for the turn to end before starting queued input.
-Interrupt still uses the `send_now` control request. Native UUID lifecycle
+Interrupt still uses the `send_now` control request. A cancel sends `cancel_queued` instead:
+without it Claude starts the messages it holds as soon as the turn is cut off (measured
+2026-12-31 on 2.1.358: the waiting message reached the model in 36 of 36 runs, and in 0 of 36
+with the field). Native UUID lifecycle
 events identify joined messages and pending turns.
 
 The Claude companion denies
