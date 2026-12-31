@@ -1,7 +1,8 @@
-// A job while the owner has a saved automation that is overdue. An OpenCode server runs one the moment it gets
-// the automations lease at its start (2.5.1), so nothing here waits to see whether something does not happen.
+// The doctor and then a job, while the owner has a saved automation that is overdue. An OpenCode server runs one the
+// moment it gets the automations lease at its start (2.5.1), so nothing here waits to see whether something does not happen.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { finalText, firstPrompt } from '../provider.mjs';
@@ -40,6 +41,16 @@ async function withServer({ bin, env, repo, cwd, signal }, guarded, use) {
   }
 }
 
+// The doctor as a person runs it. It exits 1 when it finds something to fix, so its report decides. It gets a state
+// folder of its own: this home has no provider connection, and the bridge would refuse the job on that saved verdict.
+async function doctor({ env, repo, root, cwd, signal }) {
+  const [report, stderr] = await new Promise(done => execFile(process.execPath, [join(repo, 'scripts/doctor.mjs'), '--json'],
+    { cwd, env: { ...env, AGENT_COMPANION_HOME: join(root, 'doctor-state') }, signal, killSignal: 'SIGKILL' }, (_, ...output) => done(output)));
+  assert.ok(report, 'the doctor printed no report: ' + stderr);
+  // 'unknown' would mean that OpenCode's own command failed, so perhaps no server of it ran at all.
+  assert.equal(JSON.parse(report).companions.opencode.authenticated, false, 'the doctor got no answer from OpenCode about its provider connections');
+}
+
 async function neverRan(api, id, who) {
   const { status, runCount } = await api('/experimental/automation/' + id);
   assert.ok(status === 'active' && runCount === 0, `${who} ran a saved automation: status ${status}, run count ${runCount}`);
@@ -48,19 +59,27 @@ async function neverRan(api, id, who) {
 export default {
   tools: ['opencode'],
   async play(lead) {
-    const { cwd, signal, requests, send, end } = lead;
+    const { root, signal, requests, send, end } = lead;
     // The prompt of a request is not kept, so an automation shows only in how many there are. A turn makes two with
     // tools: one is answered with the command, one brings its output. A session's title is asked for without tools.
     const asked = () => requests.filter(request => request.tools.length).length;
 
+    // Not the work folder: a Git repository loads too slowly for the doctor's short-lived server, which then left an
+    // automation in one alone without any guard (0 of 12 runs, and 12 of 12 in a plain folder, 2026-12-31).
+    const directory = join(root, 'owner');
+    mkdirSync(directory);
     const id = await withServer(lead, true, async api => {
-      const { id: sessionID } = await api('/session', { location: { directory: cwd } });
+      const { id: sessionID } = await api('/session', { location: { directory } });
       const saved = await api('/experimental/automation', { sessionID, name: 'owner', trigger: { type: 'at', at: 'in 1 second' },
         action: { type: 'prompt', prompt: 'A saved automation ran.' } });
       while (Date.now() <= saved.nextDueAt) await delay(50, undefined, { signal });
       await neverRan(api, saved.id, "the probe's guarded server");
       return saved.id;
     });
+
+    await doctor(lead);
+    await withServer(lead, true, api => neverRan(api, id, 'the doctor'));
+    assert.equal(asked(), 0, `the model got ${asked()} requests with tools before the job: the doctor ran a saved automation`);
 
     await end(await send({ task: firstPrompt, model: 'fixture/fixture' }), { status: 'completed', text: finalText });
 

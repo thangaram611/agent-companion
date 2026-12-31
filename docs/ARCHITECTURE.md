@@ -356,7 +356,9 @@ projection is bounded by this job's admitted user message and idle outcome.
 OpenCode 1.x is dropped. Permissions follow OpenCode's own server configuration.
 The server shares the owner's database, so it has their logins and they can open
 its sessions. `opencode-guard.mjs` runs inside it before OpenCode and keeps it from
-taking the owner's saved automations. OpenCode's Node build does not load the guard, and
+taking the owner's saved automations. The doctor's sign-in check, `opencode auth list
+--standalone`, starts a server too; `automationsGuard` in `lib/opencode-cli.mjs` gives both
+the same guard. OpenCode's Node build does not load the guard, and
 in any other program the guard does nothing; see [Negative Results](#negative-results).
 
 Codex selects an executable/helper pair before each runtime starts, using
@@ -902,6 +904,18 @@ full measurements remain in [RELIABILITY_REMEDIATION.md](RELIABILITY_REMEDIATION
   program's own database (reproduced with stand-ins for both, not with OpenCode's Node
   build). Now the guard acts only in a process with the adapter's own `serve` arguments
   and elsewhere only deletes the variable. A test fails when the two files disagree.
+- **The doctor's sign-in check starts an OpenCode server too (2.5.1, 2026-12-31).**
+  `opencode auth list --standalone --format json` starts `opencode serve --stdio --port 0`.
+  That server took the automations lease, started an overdue automation in 5 of 5 runs and
+  was stopped with it midway; it was recorded as done. (One saved for a Git folder loaded too
+  slowly to start in time.) The doctor now passes the guard, which keeps the variable in that
+  one command and acts in its server. In 5 of 5 runs the automation was left alone, and the
+  owner's server then ran it. What did not fit:
+  - Asking a guarded server of our own. Its first answer listed no connection in 5 of 5 starts
+    that had one, and was right 0.1 s later, so the check would need polling of its own. The
+    command answered right each time.
+  - Counting rows in the database's `credential` table starts no process, but a provider key
+    from the environment is a connection too and has no row there.
 - **The shared launcher must ignore `AGENT_COMPANION_JOB` (2026-11-23).**
   Codex requires the bridge at startup. Exiting the launcher in a marked Codex
   companion would stop the job. OpenCode skips registration in its plugin, and

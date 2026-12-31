@@ -200,8 +200,10 @@ can still make that steer `answered`. `not_delivered` is one its model never had
 - **An OpenCode job must stay out of the owner's automations.** Any OpenCode server
   runs every automation in the shared database if it gets the lease first, and a job's
   end kills one midway. `opencode-guard.mjs` is loaded into the job's server through
-  `BUN_INSPECT_PRELOAD` and refuses the lease. It acts only in a process with the adapter's
-  own `serve` arguments, so change those in both files. OpenCode's Node build ignores
+  `BUN_INSPECT_PRELOAD` and refuses the lease. The doctor's sign-in check gets it too:
+  `opencode auth list --standalone` starts a server of its own, so in that command the guard
+  only passes the variable on, and it acts in the command's `serve --stdio --port 0`. It knows
+  all three by their exact arguments, so change those in both files. OpenCode's Node build ignores
   the variable. The guard fails silently if Bun or OpenCode
   changes, so run `node probes/upgrade-check/run.mjs --live opencode` after an upgrade.
   `automations: false` and a separate database are not substitutes: see Negative Results.

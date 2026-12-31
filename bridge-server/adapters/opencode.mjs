@@ -1,9 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { Agent, request } from 'node:http';
 import { isDeepStrictEqual } from 'node:util';
 import { delay } from '../controller/clock.mjs';
 import { createTurnAccumulator, parseOpenCodeModel } from './opencode-protocol.mjs';
-import { openCodeCliMajor } from '../../lib/opencode-cli.mjs';
+import { automationsGuard, openCodeCliMajor } from '../../lib/opencode-cli.mjs';
 import { getCompanionById } from '../../lib/companion-registry.mjs';
 import { companionReady } from '../../lib/companion-diagnostics.mjs';
 import { isModelAllowedFor } from '../../lib/state.mjs';
@@ -15,11 +14,8 @@ const capabilities = Object.freeze({ followUp: true, modelSelection: true, loads
 const failure = (code, cause) => Object.assign(new Error(code, { cause }), { name: code, code });
 const outcomes = { succeeded: 'completed', interrupted: 'interrupted', failed: 'failed' };
 
-// Keeps the owner's automations out of a job's server. OpenCode ends its own Bun
-// options with `--`, so BUN_OPTIONS cannot preload; this variable still does.
-// Sent as text because an upgrade can delete this install under a live bridge,
-// and Bun refuses to start without a preload file. Percent-encoding was ignored.
-const guard = 'data:text/javascript;base64,' + readFileSync(new URL('./opencode-guard.mjs', import.meta.url)).toString('base64');
+// Read once at startup: an upgrade can delete this install under a live bridge.
+const guard = automationsGuard();
 
 // The catalog accepts both a variant id and its reasoningEffort name.
 export function openCodeEffortVariant(entry, name, effort, preferred) {
@@ -66,7 +62,7 @@ class OpenCodeAdapter {
       const bin = String(this.env[this.companion.binaryEnv] || this.companion.binaryNames[0]).trim();
       // The guard knows its server by these arguments: change them in both files.
       this.child = await supervisor.spawn([bin, 'serve', '--hostname', '127.0.0.1', '--port', '0'], {
-        cwd, env: { ...this.env, PWD: cwd, BUN_INSPECT_PRELOAD: guard }, stdio: ['ignore', 'pipe', 'pipe'],
+        cwd, env: { ...this.env, PWD: cwd, ...guard }, stdio: ['ignore', 'pipe', 'pipe'],
       });
       this.child.once('exit', () => this.channel.abort(failure('ProviderLost')));
       this.child.once('error', () => this.channel.abort(failure('ProviderLost')));
