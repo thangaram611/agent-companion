@@ -811,11 +811,30 @@ test('opencode: 2.4.0 synthetic shell output updates the running command across 
   assert.equal(readTranscript(loc).counts.unrecognized, 1);
 });
 
+// Codex 0.180.0, recorded 2026-12-31 with a scripted model: a command that could not start, one that ran on past its
+// call, one that Interrupt & Send stopped during its call, then the next turn. Codex writes a stopped command's record
+// after the turn's end, however the turn ended. A cancel often ends Codex first, so the test also drops those records.
+test('Codex lists the commands that a cancel or an interrupt stopped as unfinished', async t => {
+  const { readTranscript } = await api(), path = join(temp(t), 'rollout.jsonl');
+  const { summarizeWork } = await import('../lib/work-summary.mjs');
+  const saved = readFileSync(new URL('codex/stopped-commands.jsonl', root), 'utf8');
+  for (const [end, late] of [['turn_aborted', 2], ['turn_aborted', 1], ['turn_aborted', 0], ['task_complete', 2]]) {
+    const lines = saved.replace('"turn_aborted"', `"${end}"`).trim().split('\n');
+    writeFileSync(path, lines.slice(0, lines.length - 2 + late).join('\n') + '\n');
+    const locator = { companion: 'codex', kind: 'jsonl', path, sessionId: 'saved' }, transcript = readTranscript(locator);
+    assert.equal(transcript.format.recognized, true, transcript.format.detail);
+    const { commands } = summarizeWork({ locator, transcript, items: transcript.items, ended: true });
+    assert.deepEqual(commands.map(c => [[c.command].flat().at(-1), c.status, c.exitCode]), [
+      ['echo started > marker', 'failed', -1], ['echo started > first; sleep 60', 'unfinished', null],
+      ['echo started > marker; sleep 61', 'unfinished', null], ['echo fixture-ok', 'completed', 0]], `${end}, ${late} late records`);
+  }
+});
+
 // Grok Build 2.0.25, recorded 2026-12-19 with a scripted model.
 function grokFixture(t, name) {
   const sessionId = { session: '073d115b-e991-4b48-8345-1d239fe2f15b', background: 'c13ce7e3-7aad-4a37-b539-78e53cc76c5a',
     running: '7727d4f7-e11f-4ef2-b9b7-17a54a4de946', cancelled: 'beed0631-c87d-4ecc-a26a-dca93e9a8e65',
-    'rate-limited': '1cdcb06c-5c3c-42e7-8bbf-aec60d12d320' }[name];
+    'rate-limited': '1cdcb06c-5c3c-42e7-8bbf-aec60d12d320', 'stopped-command': 'c2b06200-fdc8-4868-870b-62d480ceffa9' }[name];
   const env = { GROK_HOME: join(temp(t), 'custom') };
   const path = join(env.GROK_HOME, 'agent-host', 'sessions', sessionId, 'session.sqlite');
   mkdirSync(dirname(path), { recursive: true });
@@ -894,13 +913,22 @@ test('Grok shows finished steps once and the pending command before turn end', a
   assert.deepEqual([pending.command, pending.status, pending.exitCode, Date.parse(pending.at)], ['sleep 6', 'running', null, 1797664887355]);
 });
 
-test('Grok reports a spawn error and cancelled turn without inventing an exit code', async t => {
+test('Grok reports a cancelled turn and its stopped command without inventing an exit code', async t => {
   const { items, format } = (await api()).readTranscript(grokFixture(t, 'cancelled').locator);
   assert.equal(format.recognized, true, format.detail);
   const [, command, usage, end] = items;
-  assert.deepEqual([command.command, command.status, command.exitCode, command.output], ['sleep 15', 'failed', null, '']);
+  assert.deepEqual([command.command, command.status, command.exitCode, command.output], ['sleep 15', 'unfinished', null, 'Aborted']);
   assert.deepEqual([usage.usage.input_tokens, usage.usage.output_tokens], [11, 7]);
   assert.deepEqual([end.kind, end.status, end.reason, Date.parse(end.at)], ['turn_end', 'failed', 'cancelled', 1797664933304]);
+});
+
+// Grok saves both as a spawn error. Only its reason tells them apart.
+test('Grok tells a command that the cancel stopped from one that could not start', async t => {
+  const { items, format } = (await api()).readTranscript(grokFixture(t, 'stopped-command').locator);
+  assert.equal(format.recognized, true, format.detail);
+  assert.deepEqual(items.filter(i => i.kind === 'command').map(i => [i.command, i.status, i.exitCode, i.output]), [
+    ['echo started > marker', 'failed', null, 'working directory does not exist: /tmp/nope-missing; the command did not run'],
+    ['echo started > marker; sleep 60', 'unfinished', null, 'Aborted']]);
 });
 
 // Recorded 2026-12-23. A failed turn has no end; its reason is in the turn's metadata.
