@@ -1,6 +1,6 @@
 // Shared MCP client for hand-run, token-spending Phase 3 probes. Metadata here
 // simulates a native child; these probes do not qualify host hook attribution.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import { companionHomeDir, refuseRealHomeUnderTest } from '../../lib/hosts/index
 
 const repo = process.env.AGENT_COMPANION_REPO || fileURLToPath(new URL('../..', import.meta.url));
 export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const stopped = pid => new Promise(resolve => execFile('ps', ['-o', 'stat=', '-p', String(pid)], { timeout: 5000 }, (error, out) => resolve(String(out).includes('T'))));
 export function record(kind, id, dir = process.env.AGENT_COMPANION_HOME || companionHomeDir()) {
   try { return JSON.parse(readFileSync(join(refuseRealHomeUnderTest(dir, 'probe state'), kind, `${id}.json`), 'utf8')); }
   catch (err) { if (err.code === 'ENOENT') return null; throw err; }
@@ -83,8 +84,20 @@ export async function startBridge(session, { env = process.env, repo: root = rep
   } catch (err) { await stop(); throw err; }
   return { rpc, tool, stop, pid: child.pid,
     // Ends the bridge as a host or a crash does. Unlike stop(), nothing steps in when it does not go.
-    async lose(how) {
-      if (how === 'close') child.stdin.end(); else child.kill(how);
+    // `busy` picks the moment of a SIGKILL. The bridge is stopped first and killed only if `busy()` is then false, so it
+    // cannot change between the look and the kill. While it is true the bridge runs on for 5 ms at a time.
+    async lose(how, busy) {
+      if (how === 'close') child.stdin.end();
+      else {
+        while (busy) {
+          child.kill('SIGSTOP');
+          while (!exited && !await stopped(child.pid)) await pause(2);
+          if (exited || !busy()) break;
+          child.kill('SIGCONT');
+          await pause(5);
+        }
+        child.kill(how);
+      }
       await closed;
     },
     async readResource(uri) {

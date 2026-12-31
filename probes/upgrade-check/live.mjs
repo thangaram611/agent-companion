@@ -107,6 +107,7 @@
 //                           After 'close' and 'SIGTERM' the cleanup watcher stops the job's CLI and saves the end,
 //                           within about 3 s: `notices: 0`. Do not send on the thread before that.
 //                           After 'SIGKILL' nobody stops the CLI. Under a silent model Claude and OpenCode live on.
+//                           The kill never lands inside a record's write, which would leave the thread locked.
 //                           The others leave within 3 s, but a helper can stay longer. If all are gone
 //                           when the next bridge starts, that bridge saves the end: `notices: 0`. If not, the job
 //                           stays job_not_controlled, and a send on its thread gets previous_job_unverified until
@@ -412,7 +413,9 @@ async function playOnce({ tool, scenario, inHome, signal, start = startBridge, c
             async lose(how, { orphans = false } = {}) {
               // Only SIGKILL keeps a bridge from handing its job to the cleanup watcher.
               lost.push({ orphans: orphans && how === 'SIGKILL', rows: below(bridge.pid, await census()) });
-              await bridge.lose(how);
+              // A bridge killed inside a record's write leaves that thread's lock, and the thread answers RECORD_BUSY from
+              // then on. That is another case than the one a scenario asks for, so the kill waits for the write's end.
+              await bridge.lose(how, how === 'SIGKILL' ? () => existsSync(join(state, 'locks')) && readdirSync(join(state, 'locks')).length > 0 : undefined);
             } };
           return calls;
         };

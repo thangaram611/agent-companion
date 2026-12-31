@@ -500,6 +500,33 @@ for (const how of ['close', 'SIGTERM', 'SIGKILL']) test('a real bridge is lost b
   await bridge.stop();
 });
 
+test('a kill that the caller holds back finds the bridge stopped at each look and comes once the caller lets it', async t => {
+  const repo = mkdtempSync(join(tmpdir(), 'live-lose-')), ticks = join(repo, 'ticks'), looks = [];
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  mkdirSync(join(repo, 'bridge-server'));
+  writeFileSync(ticks, '0');
+  writeFileSync(join(repo, 'bridge-server/server.mjs'), `import { createInterface } from 'node:readline';
+    import { writeFileSync } from 'node:fs';
+    let ticks = 0;
+    setInterval(() => writeFileSync(${JSON.stringify(ticks)}, String(++ticks)), 1);
+    createInterface({ input: process.stdin }).on('line', line => {
+      const { id, method } = JSON.parse(line);
+      if (method === 'initialize') console.log(JSON.stringify({ id, result: {} }));
+    });`);
+  const bridge = await startBridge('fixture', { repo, env: { PATH: process.env.PATH } });
+  while (readFileSync(ticks, 'utf8') === '0') await delay(5);
+  // Each look lasts 30 ms, in which a running bridge would write about 30 times.
+  await bridge.lose('SIGKILL', () => {
+    const before = readFileSync(ticks, 'utf8');
+    for (const end = Date.now() + 30; Date.now() < end;);
+    looks.push(before === readFileSync(ticks, 'utf8'));
+    return looks.length < 3;
+  });
+  assert.deepEqual(looks, [true, true, true]);
+  assert.throws(() => process.kill(bridge.pid, 0), { code: 'ESRCH' });
+  await bridge.stop();
+});
+
 test('after a loss the next bridge ends the job once its end is saved, and goes on with the thread', async t => {
   const play = how => async ({ send, status, lose, bridge }) => {
     const sent = await send({ task: 'hold ' });
