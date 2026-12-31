@@ -774,6 +774,21 @@ test('ACP resets the usage window and collectors for each descriptor-enabled bri
 });
 
 const endTurn = { stopReason: 'end_turn' };
+for (const [usage, cancelled] of [['copilot', 0], ['copilot-1.0.113', undefined]]) test(`Copilot's growing counters count each prompt once, a cancelled one as ${cancelled}`, async t => {
+  const h = setup(t, { descriptor: getCompanionById('copilot'), env: { ACP_FIXTURE_USAGE: usage } });
+  const sent = await h.send({ text: 'sleep:60000' });
+  await input(h, sent, 'queue', 'sleep:60000');
+  endWork(h);
+  await until(() => h.records.readJob(sent.jobId).interventions[0].state === 'delivered');
+  await input(h, sent, 'interrupt', 'NOW');
+  const result = await h.finish(sent);
+  assert.deepEqual(result.turns.map(turn => [turn.outcome, turn.usage?.input_tokens]), [['completed', 1234], ['interrupted', cancelled], ['completed', 1234]]);
+  assert.deepEqual(result.usage, { source: 'copilot-acp', input_tokens: 2 * 1234, output_tokens: 2 * 56, cached_input_tokens: 2 * 100,
+    cache_write_input_tokens: null, reasoning_output_tokens: null, total_tokens: 2 * 1290 });
+  // A follow-up's process loads the session and counts from zero.
+  assert.equal((await h.finish(await h.send({ text: 'follow-up' }))).usage.input_tokens, 1234);
+});
+
 const usageUpdate = { sessionUpdate: 'usage_update', used: 123, size: 1000 };
 const message = text => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
 const command = (id, rawInput = {}) => ({ sessionUpdate: 'tool_call', kind: 'execute', title: 'run_command',

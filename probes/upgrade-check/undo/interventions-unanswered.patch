@@ -1,5 +1,5 @@
 scenario: interventions
-tools: codex opencode
+tools: codex copilot opencode
 expect: what became of each message: [["caller","steer","not_delivered"
 undoes: 7b279b3. A steer that the companion had read was reported as never delivered when a cancel cut its turn off.
 

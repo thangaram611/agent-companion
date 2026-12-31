@@ -361,7 +361,8 @@ export class AcpAdapter {
       .then(acknowledge, err => accepted.reject(failure('DeliveryUnknown', err)));
     response.then(async result => {
       acknowledge();
-      const usage = acp.usage({ result, sessionId, sinceMs: turn.sinceMs, paths: this.paths, readFile });
+      const usage = acp.usage({ result, earlier: conn.counted, sessionId, sinceMs: turn.sinceMs, paths: this.paths, readFile });
+      if (result?.usage) conn.counted = result.usage;
       turn.usage = turn.usage ? sumUsage([turn.usage, usage]) : usage;
       if (turn.promptId !== promptId) return;
       const outcome = turn.followOn ? await turn.followOn.promise

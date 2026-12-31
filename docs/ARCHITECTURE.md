@@ -836,7 +836,7 @@ includes cache reads. A result without counters can omit `usage` or carry
 | --- | --- |
 | Codex CLI | The difference from the thread's usage before the turn's first model call. A follow-up counts only its new work. |
 | OpenCode | Native turn events and messages supply tokens and cost when reported. |
-| GitHub Copilot CLI | Prompt counters take precedence over the prompt's OTEL span. Streamed `usage_update` measures context occupancy. |
+| GitHub Copilot CLI | Prompt counters take precedence over the prompt's OTEL span. They are totals of the process, so the adapter subtracts what the connection reported before (1.0.129, 2026-12-31). Streamed `usage_update` measures context occupancy. |
 | Google Antigravity | Sum the counters from the job's prompt responses. They leave out a subagent's tokens (1.6.2, 2026-12-23), and later streamed work can lack counters. Either marks usage `partial`. An upstream error can leave usage absent. |
 | Grok Build | Prompt counters come from `result._meta.usage`, or from a refused prompt's `error.data.promptUsage`, plus the counters each background wake carries in the `turn_completed` that ends it. The prompt counts a subagent its model waited for (2.0.25, 2026-12-24). Usage is `partial` after a background subagent, which Grok marks incomplete only while it runs, a refused call, which Grok marks, interrupted background work, or a wake that ended without counters. Grok's own side requests are in no counter and leave no mark. Whether input tokens include cache reads is unverified. |
 | Claude Code | Per-turn tokens and fresh-history cost follow the [companion protocol](#companion-matrix). |
@@ -1513,8 +1513,9 @@ These passive fixtures establish host signals, not the shipped cleanup implement
   (measured 2026-09-11). ACP uses `clientCapabilities`, not `capabilities`.
 - **Stream occupancy is not per-turn usage.** Copilot CLI 1.0.83's `usage_update`
   reports context occupancy (`used`/`size`). Its native prompt response on 1.0.94
-  supplies turn counters (measured 2026-10-09); the descriptor reads those through
-  `usageFromCopilotAcp`, with OTEL `invoke_agent` spans as fallback. Gemini 0.59.0
+  supplies counters (measured 2026-10-09), which are totals of the process: a later
+  prompt reports the earlier ones again (1.0.129, measured 2026-12-31). The descriptor
+  reads the difference through `usageFromAcp`, with OTEL `invoke_agent` spans as fallback. Gemini 0.59.0
   reports turn tokens under the response's `_meta.quota.token_count`, not an
   update. Google's agy_acp_server 1.1.1 reports neither: its response is only
   `{stopReason}` and internal usage frames appear on stderr, which the bridge

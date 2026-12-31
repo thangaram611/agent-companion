@@ -14,6 +14,7 @@ if (env.ACP_FIXTURE_TREE === '1') {
 appendFileSync(env.ACP_FIXTURE_ROWS, JSON.stringify(rows) + '\n');
 
 const write = process.stdout.write.bind(process.stdout);
+let answered = 0;
 process.stdout.write = (chunk, ...args) => {
   let frame;
   try { frame = JSON.parse(String(chunk)); } catch { return write(chunk, ...args); }
@@ -44,7 +45,13 @@ process.stdout.write = (chunk, ...args) => {
   if (frame.result?.configOptions && fault === 'wrong-model') frame.result.configOptions[0].currentValue = 'wrong-model';
   if (frame.result?.configOptions && fault === 'missing-model') frame.result = {};
   if (terminal && env.ACP_FIXTURE_STOP) frame.result.stopReason = env.ACP_FIXTURE_STOP;
-  if (terminal && env.ACP_FIXTURE_USAGE === 'copilot') frame.result.usage = { inputTokens: 1234, outputTokens: 56, cachedReadTokens: 100 };
+  if (terminal && env.ACP_FIXTURE_USAGE?.startsWith('copilot')) {
+    // Copilot's counters are totals of its process, also on a cancelled prompt (1.0.129, 2026-12-31), where 1.0.113 left them out.
+    if (terminal !== 'cancelled') answered++;
+    if (answered && !(terminal === 'cancelled' && env.ACP_FIXTURE_USAGE === 'copilot-1.0.113')) {
+      frame.result.usage = { inputTokens: 1234 * answered, outputTokens: 56 * answered, cachedReadTokens: 100 * answered };
+    }
+  }
   if (terminal && env.ACP_FIXTURE_USAGE === 'otel') {
     const now = Date.now();
     appendFileSync(env.COPILOT_OTEL_FILE_EXPORTER_PATH, JSON.stringify({ type: 'span', name: 'invoke_agent',

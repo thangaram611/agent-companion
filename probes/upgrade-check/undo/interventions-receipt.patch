@@ -1,10 +1,10 @@
 scenario: interventions
-tools: grok
+tools: copilot grok
 expect: companion_send came back only after the first word of the model
 undoes: 2f6d546. Without the receipt request only the first sign of the turn showed that Grok had read a prompt, so a slow first word held the send, and a queued message ended the job as delivery_unknown.
 
 diff --git a/bridge-server/adapters/acp.mjs b/bridge-server/adapters/acp.mjs
-index fc76e6a..a713e35 100644
+index 8525a4c..6fa724e 100644
 --- a/bridge-server/adapters/acp.mjs
 +++ b/bridge-server/adapters/acp.mjs
 @@ -357,8 +357,7 @@ export class AcpAdapter {
@@ -16,8 +16,8 @@ index fc76e6a..a713e35 100644
 +    turn.acknowledge = acknowledge;
      response.then(async result => {
        acknowledge();
-       const usage = acp.usage({ result, sessionId, sinceMs: turn.sinceMs, paths: this.paths, readFile });
-@@ -392,6 +391,7 @@ export class AcpAdapter {
+       const usage = acp.usage({ result, earlier: conn.counted, sessionId, sinceMs: turn.sinceMs, paths: this.paths, readFile });
+@@ -393,6 +392,7 @@ export class AcpAdapter {
    _activity(params) {
      const turn = this.turn;
      if (!turn || turn.finished || params?.sessionId !== this.sessionId) return;
