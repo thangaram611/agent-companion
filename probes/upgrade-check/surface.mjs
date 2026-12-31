@@ -33,7 +33,7 @@ export function claudeSurface(frames, paths) {
   const result = frames.find(f => f.type === 'result');
   const init = frames.find(f => f.type === 'system' && f.subtype === 'init');
   if (!init || !result || result.is_error !== false) throw new Error('Claude scripted turn did not succeed');
-  return { version: init.claude_code_version, surface: { argvAccepted: true, events, paths: sorted(paths),
+  return { version: init.claude_code_version, surface: { argvAccepted: true, capabilities: sorted(init.capabilities), events, paths: sorted(paths),
     usage: Object.keys(result.usage).sort(), is_error: result.is_error, num_turns: result.num_turns, text: result.result } };
 }
 

@@ -23,12 +23,13 @@ test('the recorded Copilot fixture opens with the handshake the pin accepts', ()
 });
 
 test('Claude pins observed key sets per event and stable result fields', () => {
-  const init = { type: 'system', subtype: 'init', claude_code_version: '1' };
+  const init = { type: 'system', subtype: 'init', claude_code_version: '1', capabilities: ['interrupt_receipt_v1', 'interrupt_cancel_queued_v1'] };
   const result = { type: 'result', is_error: false, result: 'done', num_turns: 2, usage: { output_tokens: 24 } };
   const { surface } = claudeSurface([init, { type: 'user', message: {} }, { type: 'user', uuid: 'volatile' }, result], ['/v1/messages']);
   assert.deepEqual(surface.events.user, ['message', 'type', 'uuid']);
   assert.deepEqual(surface.events['system/init'], Object.keys(init).sort());
   assert.deepEqual(surface.usage, ['output_tokens']);
+  assert.deepEqual(surface.capabilities, ['interrupt_cancel_queued_v1', 'interrupt_receipt_v1']);
   assert.equal(surface.text, 'done');
   assert.throws(() => claudeSurface([init], []));
 });
