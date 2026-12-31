@@ -77,8 +77,9 @@ scenario requires, the fixed rules and the expected file.
 | Scenario | CLIs | Required through the bridge |
 |---|---|---|
 | `command` | all five | The job completes with `fixture-done`. The model asked for `echo fixture-ok` in the CLI's own shell tool and got `fixture-ok` back. Copilot and OpenCode are sent a model by name. |
-| `cold-follow-up` | all five | A second job on the same thread, in a new process. The first request of its turn holds the first prompt and its answer before the new prompt. Its command runs too, and its summary lists that command alone. |
-| `interrupt` | all five | The lead cancels a busy job. On Grok, `companion_status` shows `sleep 15` as the active command first; for the others the model holds its answer. The cancel returns the job as `cancelled`, and its status then shows no active command. |
+| `cold-follow-up` | all five | A second job on the same thread, in a new process. The first request of its turn holds the first prompt and its answer before the new prompt. It runs `echo second-ok`, a command the first job did not run, and its summary lists that command alone. |
+| `interrupt` | all five | The lead cancels two jobs. In the first the model's answer stays empty, so there is nothing a CLI could count. In the second a command has written its marker file and still runs. Each cancel returns the job as `cancelled`, its status then shows no active command, and the summary lists the stopped command as `unfinished`. |
+| `after-failure` | all five | The model refuses the first job with HTTP 400. That job ends as `failed` with the model's reason. The second job on the thread has the first task in its history, completes with its own answer, lists its own command alone and carries none of the first job's error. |
 | `background` | Grok | A command outlives its turn, and the job lasts until Grok has woken the model with the command's result. The answer is `interim-answer` and `fixture-done` with a blank line between them, and the usage includes the wake. |
 | `http-500` | OpenCode | The model answers HTTP 500 and says not to retry. The job ends as `failed` by itself, its text is the model's message, and OpenCode asked once. |
 | `automations` | OpenCode | A saved automation is overdue and no other OpenCode runs. First the doctor and then a job leave it active with run count 0, and the model gets no request for it. An unguarded server then runs it within 30 seconds, which shows that both could have. |
@@ -155,7 +156,11 @@ still waited for a notice, names the job. Find the cause of a red row before you
 
 1. Write one file, `upgrade-check/scenarios/<name>.mjs`. The comment at the top of
    `live.mjs` is the interface. The file plays the lead and imports nothing from
-   `bridge-server/` or `lib/`; `live.test.mjs` checks the imports.
+   `bridge-server/` or `lib/`; `live.test.mjs` checks the imports. With `script` it says
+   what the model does in each of its turns: a text, a tool call, a command, a refusal
+   with an HTTP status, or silence until the scenario lets it answer. Wait for something
+   that must happen, such as a request the model received or a file a command wrote,
+   and never for a length of time.
 2. Record it with `--accept` for each CLI it names, and read each new file in full.
 3. Show that it can fail. Write `upgrade-check/undo/<name>.patch`, a diff that undoes the
    fix the scenario guards, or breaks the code it checks. The comment at the top of
