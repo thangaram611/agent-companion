@@ -295,7 +295,8 @@ can still make that steer `answered`. `not_delivered` is one its model never had
   continues accepted input or closes and verifies the owned tree. `subtype: success`
   with `is_error: true` is a failure (measured when not logged in). `--bare`
   skips OAuth/keychain, so the adapter never uses it. `total_cost_usd` is
-  cumulative on resume, so cost is reported only for fresh history. The child
+  cumulative on resume, so a follow-up job's cost is the sum of `costUSD` in `model_usage_since_last_result`
+  (2.1.358), and it has none when Claude does not send that. The child
   denies the bridge tool namespaces to prevent recursive
   delegation; user settings, hooks and plugins still load. These are protocol
   measurements on 2.1.319, not installed-host qualification.

@@ -234,6 +234,9 @@ export class ClaudeAdapter {
           this.terminal.usage = { ...this.terminal.usage, cost: total - (this.costSoFar ?? 0) };
           this.costSoFar = total;
         }
+        // On a resumed session the total has the earlier jobs in it. This record is the turn's own (2.1.358).
+        const costs = this.resume && this.terminal.usage ? Object.values(frame.model_usage_since_last_result ?? {}).map(calls => calls.costUSD) : [];
+        if (costs.length && costs.every(Number.isFinite)) this.terminal.usage = { ...this.terminal.usage, cost: costs.reduce((sum, cost) => sum + cost), cost_unit: 'usd' };
         this.terminal.messages = frame.user_message_uuids ?? [this.nativeTurnId];
         for (const id of this.terminal.messages) {
           const input = this.inputs.get(id);

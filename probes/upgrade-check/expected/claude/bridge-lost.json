@@ -305,6 +305,8 @@
         "usage": {
           "cache_write_input_tokens": 0,
           "cached_input_tokens": 0,
+          "cost": 0.00036799999999999995,
+          "cost_unit": "usd",
           "input_tokens": 22,
           "model": "claude-opus-5-6",
           "output_tokens": 14,
@@ -379,6 +381,8 @@
       "usage": {
         "cache_write_input_tokens": 0,
         "cached_input_tokens": 0,
+        "cost": 0.00036799999999999995,
+        "cost_unit": "usd",
         "input_tokens": 22,
         "model": "claude-opus-5-6",
         "output_tokens": 14,

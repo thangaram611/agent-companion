@@ -180,11 +180,14 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   Execution and result records have no one-hour expiry.
 - Esc, including stopping a background wait, leaves the job running. A hung
   turn continues until cancellation or bridge loss.
-- Claude reports cost only for fresh history; resumed native cost includes the
-  conversation total. Tokens are per turn. User hooks and plugins load in the
-  child; hooks and MCP servers that need over 60 s before the first answer fail the job.
-  Claude transcripts remain under `~/.claude/projects` (or the configured Claude
-  directory) without bridge cleanup, and follow-ups need those files.
+- A follow-up job on Claude reports its own cost only when Claude sends
+  `model_usage_since_last_result` (measured on 2.1.358, in the package since
+  2.1.309). Without it the job has no cost, because the native total includes
+  the earlier jobs. Tokens are per turn. User hooks and plugins load in the
+  child; hooks and MCP servers that need over 60 s before the first answer fail
+  the job. Claude transcripts remain under `~/.claude/projects` (or the
+  configured Claude directory) without bridge cleanup, and follow-ups need those
+  files.
 - Codex rollouts accumulate under `$CODEX_HOME/sessions` without automatic
   cleanup. Sandbox boundaries are in [Architecture](ARCHITECTURE.md#negative-results).
 - Antigravity open measurements (2026-11-22, agy 1.5.13, macOS):

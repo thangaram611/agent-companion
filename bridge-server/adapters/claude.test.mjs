@@ -361,6 +361,28 @@ function measuredAdapter() {
   return { adapter, writes, states };
 }
 
+// The costs that the adapter reports. `cost` changes the model's entry in the record, or drops the record.
+async function costs(frames, resume, cost = calls => calls) {
+  const { adapter } = measuredAdapter(), out = [];
+  adapter.resume = resume;
+  for (const { model_usage_since_last_result: record, ...frame } of frames) {
+    const calls = record && cost(Object.values(record)[0]);
+    if (frame.state === 'queued') adapter.deliver({ text: 'a turn', messageId: frame.command_uuid });
+    adapter._message({ ...frame, ...(calls && { model_usage_since_last_result: { 'claude-opus-5-6': calls } }) });
+    if (frame.type === 'result') out.push([adapter.terminal.usage.cost, adapter.terminal.usage.cost_unit]);
+  }
+  return out;
+}
+
+test('a resumed job reports the cost of its own turns, and none when Claude does not say it', async () => {
+  const { fresh, resumed } = JSON.parse(readFileSync(new URL('../../test/fixtures/claude-resumed-cost.json', import.meta.url)));
+  assert.deepEqual(resumed.filter(frame => frame.type === 'result').map(frame => frame.total_cost_usd), [0.0007359999999999999, 0.0009199999999999998]);
+  assert.deepEqual(await costs(resumed, true), [[0.00036799999999999995, 'usd'], [0.00018399999999999997, 'usd']]);
+  for (const absent of [() => undefined, ({ costUSD, ...calls }) => calls]) assert.deepEqual(await costs(resumed, true, absent), [[undefined, undefined], [undefined, undefined]]);
+  // A fresh job keeps the total, whatever the record says.
+  assert.deepEqual(await costs(fresh, false, calls => ({ ...calls, costUSD: 1 })), [[0.00036799999999999995, 'usd']]);
+});
+
 // The m1 frames were recorded with no priority, which joins at the next tool boundary exactly as `next` does (2.1.330).
 test('m1 tool-time steer joins the answer; lifecycle completion before result is retained', async () => {
   const { adapter, writes, states } = measuredAdapter();
@@ -411,28 +433,6 @@ for (const scenario of ['now', 'now-tool']) test(`m1 ${scenario}: message preced
   assert.equal(await adapter.hasPendingInput(), false);
 });
 
-test('m1 cancellation drains pending input and reports not_delivered', async () => {
-  const { adapter, states } = measuredAdapter();
-  await adapter.intervene({ id: 'message', mode: 'steer', text: 'B' });
-  for (const frame of measured.cancel) adapter._message(frame);
-  assert.equal((await adapter.observe()).outcome, 'completed');
-  assert.equal(await adapter.hasPendingInput(), false);
-  assert.ok(states.some(s => s.id === 'message' && s.state === 'not_delivered'));
-});
-
-for (const scenario of ['tool', 'stream', 'now', 'now-tool']) test(`controller with m1 ${scenario} frames publishes one attributed result`, async t => {
-  const { adapter } = measuredAdapter();
-  const dir = mkdtempSync(join(SANDBOX_HOME, 'claude-turns-')), records = new Records({ dir });
-  adapter.start = async () => {};
-  adapter.openHistory = async () => ({ historyId: 'session' });
-  adapter.deliver = async ({ messageId }) => { adapter.nativeTurnId = messageId; return { nativeTurnId: messageId }; };
-  adapter.close = async () => {};
-  const controller = new Controller({ records, env: {}, snapshot: async () => ({ available: false, reason: 'test' }),
-    providers: { claude: { enabled: true, ready: true, create: () => adapter } },
-    createSupervisor: () => ({ terminate: async () => ({ gone: true }) }) });
-  t.after(() => { for (const a of controller.live.values()) clearTimeout(a.timer); });
-  const { jobId } = await controller.send({ thread: 'child', companion: 'claude', cwd: dir, text: 'task' });
-  await controller.intervene({ jobId, from: 'user', mode: scenario.startsWith('now') ? 'interrupt' : 'steer', text: 'B' });
 test('a message delivered after a result is the next turn, and its start acknowledges it before an init that waits for hooks', async () => {
   const { adapter, writes } = measuredAdapter();
   // The lifecycle of a message that came before the result, moved behind it.
@@ -457,6 +457,28 @@ test('a message delivered after a result is the next turn, and its start acknowl
   assert.equal(await adapter.hasPendingInput(), false);
 });
 
+test('m1 cancellation drains pending input and reports not_delivered', async () => {
+  const { adapter, states } = measuredAdapter();
+  await adapter.intervene({ id: 'message', mode: 'steer', text: 'B' });
+  for (const frame of measured.cancel) adapter._message(frame);
+  assert.equal((await adapter.observe()).outcome, 'completed');
+  assert.equal(await adapter.hasPendingInput(), false);
+  assert.ok(states.some(s => s.id === 'message' && s.state === 'not_delivered'));
+});
+
+for (const scenario of ['tool', 'stream', 'now', 'now-tool']) test(`controller with m1 ${scenario} frames publishes one attributed result`, async t => {
+  const { adapter } = measuredAdapter();
+  const dir = mkdtempSync(join(SANDBOX_HOME, 'claude-turns-')), records = new Records({ dir });
+  adapter.start = async () => {};
+  adapter.openHistory = async () => ({ historyId: 'session' });
+  adapter.deliver = async ({ messageId }) => { adapter.nativeTurnId = messageId; return { nativeTurnId: messageId }; };
+  adapter.close = async () => {};
+  const controller = new Controller({ records, env: {}, snapshot: async () => ({ available: false, reason: 'test' }),
+    providers: { claude: { enabled: true, ready: true, create: () => adapter } },
+    createSupervisor: () => ({ terminate: async () => ({ gone: true }) }) });
+  t.after(() => { for (const a of controller.live.values()) clearTimeout(a.timer); });
+  const { jobId } = await controller.send({ thread: 'child', companion: 'claude', cwd: dir, text: 'task' });
+  await controller.intervene({ jobId, from: 'user', mode: scenario.startsWith('now') ? 'interrupt' : 'steer', text: 'B' });
   const [input] = records.readJob(jobId).interventions;
   const id = uuid => uuid === 'task' ? jobId : uuid === 'message' ? input.id : uuid;
   // Both results can be in the same stdout chunk, before the loop resumes.

@@ -504,7 +504,9 @@ loaded; `--bare` is never used. The adapter strips inherited `CLAUDECODE`,
 `AGENT_COMPANION_CLAUDE_PERMISSION`, defaulting to `bypassPermissions`.
 Tokens come from `result.model_usage_since_last_result`, which includes a subagent's calls
 (measured on 2.1.358), else from per-turn `result.usage`; cumulative `modelUsage` is not used.
-`total_cost_usd` is included only for fresh history, never for resumed jobs.
+The cost of a job on fresh history comes from `total_cost_usd`. A job on resumed history adds up `costUSD` in
+`model_usage_since_last_result` (measured on 2.1.358, 2026-12-31; the published package names it since 2.1.309), and
+reports no cost when Claude does not send it.
 
 ## Routing Contract
 
@@ -1278,8 +1280,8 @@ on either host. Step 4 will publish the companion qualification report.
   empty; the agent also remained listed in init. Verify the tool result.
 - **Resumed `total_cost_usd` is not this turn's cost.** It includes the restored
   conversation, as does `modelUsage`. Use `model_usage_since_last_result`, else
-  per-turn `result.usage`, which leaves out a subagent's calls, and report cost
-  only for fresh history.
+  per-turn `result.usage`, which leaves out a subagent's calls. That record also has
+  the turn's own cost; without it, report no cost on resumed history.
 - **A terminal result is not process exit or necessarily success.** Background
   work kept the measured process alive after a result, and a logged-out result
   had `subtype: success` with `is_error: true`. Disable background tasks, honor
