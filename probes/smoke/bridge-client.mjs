@@ -82,6 +82,11 @@ export async function startBridge(session, { env = process.env, repo: root = rep
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
   } catch (err) { await stop(); throw err; }
   return { rpc, tool, stop, pid: child.pid,
+    // Ends the bridge as a host or a crash does. Unlike stop(), nothing steps in when it does not go.
+    async lose(how) {
+      if (how === 'close') child.stdin.end(); else child.kill(how);
+      await closed;
+    },
     async readResource(uri) {
       const response = await rpc('resources/read', { uri });
       return response.contents.map(content => content.text).join('\n');

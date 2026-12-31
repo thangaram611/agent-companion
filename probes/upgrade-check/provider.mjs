@@ -95,12 +95,12 @@ const wires = { '/v1/messages': messages, '/v1/responses': responses, '/v1/chat/
 // The error types of https://platform.claude.com/docs/en/api/errors. OpenAI's body has no type of its own around it.
 const refusals = { 401: 'authentication_error', 402: 'billing_error', 403: 'permission_error', 404: 'not_found_error', 413: 'request_too_large',
   429: 'rate_limit_error', 504: 'timeout_error', 529: 'overloaded_error' };
-function refuse(res, path, { status, message = 'fixture failure', headers }) {
-  const body = path === '/v1/messages'
+function refuse(res, path, { status, message = 'fixture failure', headers, body }) {
+  body ??= path === '/v1/messages'
     ? { type: 'error', error: { type: refusals[status] ?? (status < 500 ? 'invalid_request_error' : 'api_error'), message }, request_id: 'req_' + randomUUID() }
     : { error: { message, type: status === 429 ? 'rate_limit_error' : status < 500 ? 'invalid_request_error' : 'server_error', param: null, code: null } };
   res.writeHead(status, { 'content-type': 'application/json', ...headers });
-  res.end(JSON.stringify(body));
+  res.end(written(body));
 }
 
 // Inspect only native tool results and visible message text. Never retain request bodies.

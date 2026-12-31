@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { HOSTS } from '../../lib/hosts/index.mjs';
+import { startBridge } from '../smoke/bridge-client.mjs';
 import { scriptedProvider, firstPrompt, followUp, finalText } from './provider.mjs';
 import { mask, processes, runLive, startBystander } from './live.mjs';
 
@@ -186,6 +187,15 @@ for (const [path, wire] of Object.entries(wires)) {
     assert.deepEqual([headers.get('x-should-retry'), headers.get('retry-after')], ['false', '2']);
   });
 
+  test(path + ': a refusal with a `body` sends that body and nothing of its own', async t => {
+    const { ask, set } = await talk(t);
+    for (const [body, sent] of [[{ code: 'used-up', error: 'No allowance.' }, '{"code":"used-up","error":"No allowance."}'], ['upstream timeout', 'upstream timeout']]) {
+      set({ status: 403, body, message: 'not this' });
+      const refused = await ask();
+      assert.deepEqual([refused.status, await refused.text()], [403, sent]);
+    }
+  });
+
   test(path + ': a reply object says a text, calls a tool, or both in that order', async t => {
     const { say } = await talk(t), args = { file_path: 'a', old_string: 'b' };
     assert.deepEqual(await say({ text: 'said' }), { text: 'said', end: ends[path], order: [[0, kinds[path][0]]], call: undefined });
@@ -278,16 +288,18 @@ test('a custom tool gets its plain text on the two wires that have them', async 
 });
 
 const row = (pid, ppid, pgid, command, born = 'then') => ({ pid, ppid, pgid, born, stat: 'S', command });
-const people = [row(10, 1, 10, 'bridge'), row(99, 1, 99, 'bystander')];
+const people = [row(10, 1, 10, 'bridge'), row(99, 1, 99, 'bystander'), row(11, 1, 10, 'second bridge')];
 const command = { tools: ['claude'], async play({ send, end }) { await end(await send({ task: firstPrompt }), { status: 'completed', text: finalText }); } };
 
 // The runner with a bridge that saves the records and sends the notices a real one does. `change` edits a
 // job's end, `rows` is what ps lists on its nth call, `told` how often the lead hears of a job.
 // A task that starts with `open ` ends inside the call that returns its result, so no notice follows.
-async function simulate(t, { scenarios = { command }, tools = ['claude'], change = () => {}, rows = () => people, told = 1, atStop, dir, ...options } = {}) {
-  const base = mkdtempSync(join(tmpdir(), 'live-test-')), lines = [], calls = [], stopped = [];
+// One that starts with `hold ` loses its bridge: its end is saved at the third look at its status, and no notice
+// follows. All bridges of one home answer for the same jobs.
+async function simulate(t, { scenarios = { command }, tools = ['claude'], change = () => {}, rows = () => people, told = 1, atStart, atStop, dir, ...options } = {}) {
+  const base = mkdtempSync(join(tmpdir(), 'live-test-')), lines = [], calls = [], stopped = [], lost = [], homes = new Map();
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  let looks = 0, bridges = 0;
+  let looks = 0, bridges = 0, bystanders = 0;
   async function inHome(tool, url, exercise) {
     const root = mkdtempSync(join(base, 'r-')), cwd = join(root, 'work');
     mkdirSync(cwd);
@@ -295,15 +307,17 @@ async function simulate(t, { scenarios = { command }, tools = ['claude'], change
     finally { rmSync(root, { recursive: true }); }
   }
   async function start(session, { env }) {
-    const n = ++bridges, jobs = new Map();
-    let last = '';
+    const n = ++bridges, home = homes.get(env.HOME) ?? { jobs: new Map(), pid: 10 }, { jobs } = home, pid = home.pid++;
+    homes.set(env.HOME, home);
+    let last = '', gone = false;
+    atStart?.(env);
     const tell = (id, after) => HOSTS.claude.wake({ session, agent: null }, `finished, job ${id}. read({ after: "${after}" })`, env);
-    const save = id => {
-      mkdirSync(join(env.AGENT_COMPANION_HOME, 'jobs'), { recursive: true });
-      writeFileSync(join(env.AGENT_COMPANION_HOME, 'jobs', id + '.json'),
-        JSON.stringify({ jobId: id, processes: { pgid: 20, processes: [{ pid: 20, pgid: 20 }, { pid: 22, pgid: 22 }] }, cleanup: { gone: true } }));
+    const save = (kind, id, record) => {
+      mkdirSync(join(env.AGENT_COMPANION_HOME, kind), { recursive: true });
+      writeFileSync(join(env.AGENT_COMPANION_HOME, kind, id + '.json'), JSON.stringify({ jobId: id, ...record }));
     };
-    return { pid: 10, async stop() { stopped.push('bridge'); await atStop?.({ env, tell: () => tell(last, '') }); }, async tool(name, { lead, ...args }) {
+    return { pid, async stop() { stopped.push('bridge'); await atStop?.({ env, tell: () => tell(last, '') }); }, async lose(how) { lost.push(how); gone = true; }, async tool(name, { lead, ...args }) {
+      if (gone) throw new Error('bridge stopped');
       calls.push([name, args]);
       assert.deepEqual(lead, { session });
       if (name === 'companion_send') {
@@ -312,22 +326,31 @@ async function simulate(t, { scenarios = { command }, tools = ['claude'], change
           stop_evidence: { gone: true, survivors: 0, signals: n, cleanup_ms: n }, work_summary: { transcript: { recognized: true, unrecognized: 0, path: env.HOME } } } };
         change(end, n);
         jobs.set(id, end);
-        save(id);
-        if (!args.task.startsWith('open ')) for (let i = 0; i < told; i++) await tell(id, last);
+        const held = args.task.startsWith('hold ');
+        save('jobs', id, held ? { processes: { pid: 40, processes: [] } }
+          : { processes: { pgid: 20, processes: [{ pid: 20, pgid: 20 }, { pid: 22, pgid: 22 }] }, cleanup: { gone: true } });
+        if (held) {
+          Object.assign(end, { status: 'cancelled', content: '', looks: 0 });
+          Object.assign(end.meta, { cause: 'bridge_loss', work_summary: undefined });
+        } else if (!args.task.startsWith('open ')) for (let i = 0; i < told; i++) await tell(id, last);
         last = id;
         return { ok: true, status: 'still_running', thread, job_id: id };
       }
-      const { status, thread, ...rest } = jobs.get(args.job_id);
+      const job = jobs.get(args.job_id);
+      if (job.looks < 3 && (name !== 'companion_status' || ++job.looks < 3)) return { ok: false, status: 'job_not_controlled' };
+      if (job.looks) save('results', args.job_id, { stopEvidence: { gone: true } });
+      const { status, thread, looks, ...rest } = job;
       return name === 'companion_status' ? { status, thread, job_id: args.job_id, started_at: n, transcript: { session_id: 'session-' + n } }
         : { action: name.slice(10), status, thread, ...rest };
     } };
   }
   const expected = dir ?? join(base, 'expected');
   const code = await runLive(tools, inHome, new AbortController().signal, { scenarios, expected, start, settleMs: 0, print: line => lines.push(line),
-    census: async () => rows(++looks), bystand: async () => ({ pid: 99, async stop() { stopped.push('bystander'); } }), ...options });
+    census: async () => rows(++looks), bystand: async () => { bystanders++; return { pid: 99, async stop() { stopped.push('bystander'); } }; }, ...options });
   assert.deepEqual(readdirSync(base).filter(name => name.startsWith('r-')), [], 'a root was left behind');
-  assert.equal(stopped.filter(name => name === 'bystander').length, stopped.filter(name => name === 'bridge').length);
-  return { code, lines, text: lines.join('\n'), calls, expected };
+  // Every one that started, a lost bridge too: nothing else knows that it is really gone.
+  assert.deepEqual(['bystander', 'bridge'].map(kind => stopped.filter(name => name === kind).length), [bystanders, bridges]);
+  return { code, lines, text: lines.join('\n'), calls, expected, lost, bridges };
 }
 
 for (const [rule, reason, fault] of [
@@ -356,6 +379,9 @@ for (const [rule, reason, fault] of [
   ['a job without the standard ending', /no standard ending for job id-1-1$/m, { scenarios: { command: { tools: ['claude'], play: ({ send }) => send({ task: firstPrompt }) } } }],
   ['a caught failure', /no standard ending for job id-1-1$/m, { change: end => { end.status = 'failed'; },
     scenarios: { command: { tools: ['claude'], play: lead => command.play(lead).catch(() => {}) } } }],
+  ['a lost bridge that the scenario does not name', /cause bridge_loss: `notices` goes with/, { change: end => { end.meta.cause = 'bridge_loss'; } }],
+  ['`notices` for a job that kept its bridge', /cause native_complete: `notices` goes with/, { change: end => { end.meta.cause = 'native_complete'; },
+    scenarios: { command: { tools: ['claude'], play: async ({ send, end }) => end(await send({ task: firstPrompt }), { status: 'completed', text: finalText, notices: 0 }) } } }],
   ['a refused send', /no job was started: .*RECURSION_REFUSED/, { scenarios: { command: { tools: ['claude'], play: ({ end }) => end({ ok: false, code: 'RECURSION_REFUSED' }, { status: 'completed' }) } } }],
 ]) test('--accept cannot let through ' + rule, async t => {
   const { code, lines, text, expected } = await simulate(t, { accept: true, ...fault });
@@ -421,6 +447,145 @@ test('a follow-up, an open wait and a cancel each end with the notices the bridg
   const [first, next] = calls.filter(([name]) => name === 'companion_send').map(([, args]) => args);
   assert.deepEqual(Object.keys(first), ['companion', 'cwd', 'task']);
   assert.deepEqual(next, { task: followUp, thread: 'th-1' });
+});
+
+test('`prepare` changes what every bridge starts with, before anything has started', async t => {
+  const seen = [];
+  const prepare = ({ env, ...home }) => {
+    seen.push([Object.keys(home), home.bin, existsSync(join(home.cwd, '.git')), existsSync(join(home.root, 'inbox'))]);
+    env.CLAUDE_BIN = 'slow';
+  };
+  const play = async lead => {
+    await lead.bridge();
+    await command.play(lead);
+    assert.deepEqual([lead.bin, lead.env.CLAUDE_BIN], ['/bin/claude', 'slow']);
+  };
+  const { code, text } = await simulate(t, { accept: true, scenarios: { command: { ...command, prepare, play } }, atStart: env => seen.push(env.CLAUDE_BIN) });
+  assert.equal(code, 0, text);
+  assert.deepEqual(seen.slice(0, 3), [[['tool', 'bin', 'root', 'cwd', 'url'], '/bin/claude', true, false], 'slow', 'slow']);
+});
+
+for (const how of ['close', 'SIGTERM', 'SIGKILL']) test('a real bridge is lost by ' + how + ' and rejects its open and its later calls', async t => {
+  const repo = mkdtempSync(join(tmpdir(), 'live-lose-')), saw = join(repo, 'saw');
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  mkdirSync(join(repo, 'bridge-server'));
+  writeFileSync(join(repo, 'bridge-server/server.mjs'), `import { createInterface } from 'node:readline';
+    import { writeFileSync } from 'node:fs';
+    const end = how => { writeFileSync(${JSON.stringify(saw)}, how); process.exit(); };
+    process.on('SIGTERM', () => end('SIGTERM'));
+    createInterface({ input: process.stdin }).on('close', () => end('close')).on('line', line => {
+      const { id, method } = JSON.parse(line);
+      if (method === 'initialize') console.log(JSON.stringify({ id, result: {} }));
+    });`);
+  const bridge = await startBridge('fixture', { repo, env: { PATH: process.env.PATH } });
+  await Promise.all([assert.rejects(bridge.tool('companion_wait', {}), /^Error: bridge closed$/), bridge.lose(how)]);
+  assert.throws(() => process.kill(bridge.pid, 0), { code: 'ESRCH' });
+  assert.equal(existsSync(saw) && readFileSync(saw, 'utf8'), how === 'SIGKILL' ? false : how);
+  await assert.rejects(bridge.tool('companion_status', {}), /^Error: bridge stopped$/);
+  await bridge.stop();
+});
+
+test('after a loss the next bridge ends the job once its end is saved, and goes on with the thread', async t => {
+  const play = how => async ({ send, status, lose, bridge }) => {
+    const sent = await send({ task: 'hold ' });
+    await lose(how);
+    await assert.rejects(status({ job_id: sent.job_id }), /bridge stopped/);
+    const next = await bridge();
+    const { notice, result } = await next.end(sent, { status: 'cancelled', notices: 0 });
+    assert.deepEqual([notice, result.meta.cause], [null, 'bridge_loss']);
+    await next.end(await next.send({ task: followUp, thread: sent.thread }), { status: 'completed', text: finalText });
+  };
+  const hows = ['SIGKILL', 'SIGTERM', 'close'];
+  const { code, text, lost, bridges } = await simulate(t, { accept: true, scenarios: Object.fromEntries(hows.map(how => [how, { tools: ['claude'], play: play(how) }])) });
+  assert.equal(code, 0, text);
+  assert.deepEqual([lost, bridges], [hows.flatMap(how => [how, how, how]), 18]);
+  // What the companion had answered before the loss is kept. The end that a later send saves is told to the inbox.
+  const answered = await simulate(t, { accept: true, change: end => { end.meta.cause = 'bridge_loss'; delete end.meta.work_summary; }, scenarios: { command: { tools: ['claude'],
+    play: async ({ send, end }) => end(await send({ task: firstPrompt }), { status: 'completed', text: finalText, notices: 1 }) } } });
+  assert.equal(answered.code, 0, answered.text);
+});
+
+test('an end that nobody saves after a loss fails the scenario with that reason', async t => {
+  const play = async ({ send, lose, bridge }) => {
+    const sent = await send({ task: 'hold ' });
+    await lose('close');
+    const { end } = await bridge();
+    await end(sent, { status: 'cancelled', notices: 0 });
+  };
+  const { lines } = await simulate(t, { scenarios: { lost: { tools: ['claude'], play } }, deadlineMs: 250 });
+  assert.match(lines[0], /not finished after 0.25 s and no saved end of job id-1-1; process tree cleanup unverified: no verified end of job id-1-1$/);
+});
+
+test('a second bridge ends a job of the first, and a child left under either one fails it', async t => {
+  const play = async ({ send, bridge }) => {
+    const second = await bridge();
+    await second.end(await send({ task: firstPrompt }), { status: 'completed', text: finalText });
+  };
+  const scenarios = { two: { tools: ['claude'], play } };
+  const { code, text } = await simulate(t, { accept: true, scenarios });
+  assert.equal(code, 0, text);
+  for (const parent of [10, 11]) {
+    const { lines } = await simulate(t, { scenarios, rows: () => [...people, row(50, parent, 50, 'helper')] });
+    assert.match(lines[0], /left under the bridge: 50 helper/);
+  }
+});
+
+// A killed bridge with a CLI of its own group, a git in the bridge's group, and what the CLI started after the loss.
+function orphans() {
+  const [cli, git] = [row(40, 10, 40, 'cli'), row(41, 10, 10, 'git')], killed = [];
+  let table = people;
+  return { killed, rows: () => table, kill(pid, signal) { killed.push([pid, signal]); table = table.filter(row => row.pid !== pid); },
+    async lost({ send, lose }, ...how) {
+      const sent = await send({ task: 'hold ' });
+      table = [...people, cli, git];
+      await lose(...how);
+      table = [...people, { ...cli, ppid: 1 }, { ...git, ppid: 1 }, row(42, 40, 42, 'tool'), row(43, 1, 43, 'stranger')];
+      return sent;
+    } };
+}
+
+test('what ran under a lost bridge must be gone, though no record names it', async t => {
+  const { lost, rows } = orphans();
+  const play = async lead => {
+    const sent = await lost(lead, 'SIGKILL'), next = await lead.bridge();
+    await next.end(sent, { status: 'cancelled', notices: 0 });
+  };
+  const { lines } = await simulate(t, { rows, scenarios: { one: { tools: ['claude'], play } } });
+  assert.match(lines[0], /ms left in the job's process group: 40 cli; process tree cleanup unverified: 40 cli, 41 git$/);
+});
+
+test('the runner stops what a scenario left on purpose, and nothing that it did not name', async t => {
+  const scenario = (left, how) => ({ tools: ['claude'], async play(lead) { await left.lost(lead, ...how); throw new Error('stop here'); } });
+  for (const how of [['SIGKILL'], ['close', { orphans: true }]]) {
+    const left = orphans(), { lines } = await simulate(t, { rows: left.rows, kill: left.kill, scenarios: { one: scenario(left, how), two: command } });
+    assert.match(lines[0], /ms stop here; process tree cleanup unverified: 40 cli, 41 git$/);
+    assert.match(lines.at(-1), /^claude two fail \d+ms previous cleanup unverified$/);
+    assert.deepEqual(left.killed, []);
+  }
+  const left = orphans(), { lines, text } = await simulate(t, { rows: left.rows, kill: left.kill, scenarios: { one: scenario(left, ['SIGKILL', { orphans: true }]), two: command } });
+  assert.match(lines[0], /^claude one fail \d+ms stop here$/);
+  assert.match(text, /^claude two fail \d+ms no expected file/m);
+  assert.deepEqual(left.killed, [[40, 'SIGKILL'], [42, 'SIGKILL'], [41, 'SIGKILL']]);
+});
+
+test('`reap` stops what was left on purpose at once, and says what still ran', async t => {
+  const { lost, rows, kill, killed } = orphans();
+  const play = async lead => {
+    const sent = await lost(lead, 'SIGKILL', { orphans: true });
+    assert.deepEqual([await lead.reap(), await lead.reap()], [['cli', 'tool', 'git'], []]);
+    await (await lead.bridge()).end(sent, { status: 'cancelled', notices: 0 });
+  };
+  const { code, text } = await simulate(t, { accept: true, rows, kill, scenarios: { one: { tools: ['claude'], play } } });
+  assert.equal(code, 0, text);
+  assert.equal(killed.length, 9);
+});
+
+test('every bridge is stopped when `play` throws, also one that is starting and one beside another that will not go', async t => {
+  let stops = 0;
+  const play = async ({ bridge }) => { await bridge(); void bridge(); throw new Error('stop here'); };
+  const { lines, bridges } = await simulate(t, { scenarios: { one: { tools: ['claude'], play } }, atStop: () => { if (!stops++) throw new Error('bridge exit unverified'); } });
+  assert.match(lines[0], /^claude one fail \d+ms stop here; bridge exit unverified$/);
+  assert.equal(bridges, 3);
 });
 
 test("an unverified cleanup stops the CLI's other scenarios and no other CLI's", async t => {

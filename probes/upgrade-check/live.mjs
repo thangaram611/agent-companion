@@ -5,10 +5,19 @@
 // A scenario is one file, scenarios/<name>.mjs. It imports nothing from bridge-server/ or lib/; it may
 // import the texts in ../provider.mjs and node: modules. The runner finds the file by itself.
 //
-//   export default { tools: ['claude', 'grok'], async play(lead) { ... } };
+//   export default { tools: ['claude', 'grok'], prepare(home) { ... }, async play(lead) { ... } };
 //
 // `tools` names the CLIs it applies to, out of claude, codex, copilot, opencode and grok. `play` runs once
 // per CLI (three times under --accept), each time with a new home, model, bridge and inbox. Throwing fails it.
+//
+// `prepare` is optional. It runs before each `play`, when the home and the work folder are ready and nothing has been
+// started. `home` is { tool, bin, env, root, cwd, url }, as described for `lead`. Every bridge of the run starts with
+// `env`, so a change to it is how to slow or gate a program: a wrapper script as env.CODEX_BIN (<CLI>_BIN), or a
+// folder with a `git` or `ps` of its own first in env.PATH. What it returns is not used. A wrapper must not wait for
+// ever: one that still runs at the end fails the scenario. A wrapper of Codex passes `--version` on at once, because
+// the bridge gives that call 5 s, and has an executable file codex-code-mode-host beside it, no link: a script that
+// runs the one beside the real path of `bin`.
+//
 // `lead` has:
 //
 //   send({ task, ... })     companion_send. A new thread gets this CLI and the work folder. With `thread` it is a
@@ -40,10 +49,11 @@
 //                             { run }         The model runs this command with whatever shell tool the CLI has, again
 //                                             with `text` first if given. For more arguments (a background command)
 //                                             use `call` with request.shell.
-//                             { status, message, headers }
+//                             { status, message, headers, body }
 //                                             The call is refused with this HTTP status, in the wire's own error
-//                                             shape. Most CLIs retry some of them. No header says whether to, unless
-//                                             `headers` does: { 'x-should-retry': 'false' }.
+//                                             shape, or with `body` (an object, or a string) as it is. Most CLIs
+//                                             retry some of them. No header says whether to, unless `headers`
+//                                             does: { 'x-should-retry': 'false' }.
 //                             { hold: true }  The answer is opened and stays empty until the CLI goes away. (The
 //                                             mode 'hold' sends one event and drops the connection after 20 s.)
 //                           and with any of them, or alone for the default answer:
@@ -71,7 +81,7 @@
 //                                             For the default answer and the modes: the shell tool it may call, that
 //                                             the request brought `fixture-ok` back, that it holds the first prompt,
 //                                             its answer and the follow-up, that it answers the mode's background call.
-//   end(sent, { status, text, answer })
+//   end(sent, { status, text, answer, notices })
 //                           The standard ending. Every job the scenario starts must go through it once, before or
 //                           after the job ends. `sent` is the acknowledgement of the send that started the job,
 //                           `status` is completed, failed or cancelled, and `text` the exact answer (required for
@@ -83,8 +93,37 @@
 //                           ended. The bridge sends no notice of such a job, so end() expects none.
 //                           A wait() called after the end is not covered: leave its answer out.
 //                           One job at a time: a second one still running counts as left under the bridge.
+//                           Pass `notices` for a job that lost its bridge, and for no other: how often the inbox
+//                           hears of its end, 0 or 1 (see `lose`). Its cause must be bridge_loss. With 0, end() first
+//                           waits until the end is saved. Until then the job's status is job_not_controlled.
+//   lose(how, { orphans })  Ends this bridge and resolves when its process is gone. `how` is 'close' (its stdin
+//                           closes, as when a host's session ends), 'SIGTERM' or 'SIGKILL'. Open calls are rejected
+//                           with "bridge closed", later ones with "bridge stopped".
+//                           After 'close' and 'SIGTERM' the cleanup watcher stops the job's CLI and saves the end,
+//                           within about 3 s: `notices: 0`. Do not send on the thread before that.
+//                           After 'SIGKILL' nobody stops the CLI. Under a silent model Claude and OpenCode live on.
+//                           The others leave within 3 s, but a helper can stay longer (Codex's git). If all are gone
+//                           when the next bridge starts, that bridge saves the end: `notices: 0`. If not, the job
+//                           stays job_not_controlled, and a send on its thread gets previous_job_unverified until
+//                           one finds them gone. That send saves the end, tells the inbox (`notices: 1`) and
+//                           starts its own job.
+//                           When the inbox hears nothing, the lead's next prompt tells it: the next bridge makes the
+//                           file runtime/news/live-lead in `root`, within about 1 s of the saved end. It is there
+//                           until hooks/hook.sh of `repo`, a wait or a cancel has returned the end.
+//                           `orphans: true` says that what a SIGKILL leaves running is left on purpose. The runner
+//                           stops it after `play`, also when that throws. Whatever else is left fails the scenario
+//                           and is not stopped.
+//   reap()                  Stops now what `orphans: true` is about. Resolves when it is gone, to the command lines
+//                           of what still ran.
+//   bridge()                Starts one more bridge with the same environment, state, inbox and session: after `lose`
+//                           the reconnected one, before it a second one beside the first. Resolves when it answers,
+//                           which is after its startup check of saved jobs, to { send, wait, status, cancel, read,
+//                           end, lose } of its own. Those of `lead` stay with the first bridge.
+//                           `end` asks the bridge it belongs to, which must live. It need not be the one that ran
+//                           the job: the rules are the same, and no living bridge may have a child left.
+//                           The runner stops every bridge after `play`.
 //   tool, bin, env, repo, root, cwd, url, signal
-//                           The CLI's name, its executable, the environment the bridge runs with, the checkout
+//                           The CLI's name, its real executable, the environment the bridge runs with, the checkout
 //                           whose bridge runs, the throwaway root, the work folder (a Git repository with one
 //                           commit), the scripted model's address without /v1, and a signal that aborts at the
 //                           scenario's deadline (90 s) or on Ctrl-C.
@@ -92,8 +131,11 @@
 // The fixed rules, for every job, whatever the expected file says: the named status and the exact answer; its
 // processes gone, by its own evidence and by an outside ps, and no child of the bridge left; the bystander
 // (a process that belongs to no job) alive; the lead told exactly once; and for a completed job usage above
-// zero and a saved transcript with nothing unrecognized. Then the record of all jobs, in the order they went
-// through end(), must equal expected/<tool>/<scenario>.json outside the fields in `masks`.
+// zero and a saved transcript with nothing unrecognized. A job that lost its bridge has the evidence of the cleanup
+// watcher or of the bridge that saved its end, `notices` in place of once, and no work summary, so no transcript
+// rule. What ran under a lost bridge must be gone, also when the job's record does not name it. Then the record of
+// all jobs, in the order they went through end(), must equal expected/<tool>/<scenario>.json outside the fields in
+// `masks`.
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -243,20 +285,37 @@ export function differences(expected, got, path = '') {
 
 const tail = file => { try { return readFileSync(file, 'utf8').split('\n').filter(Boolean).slice(-15); } catch { return []; } };
 
+// What was under a bridge when it went and still lives. A job's record may lack a process that had just started.
+const remains = (lost, table) => table.filter(row => lost.some(({ rows }) => rows.some(({ pid, born }) => pid === row.pid && born === row.born)));
+
+// Stops what killed bridges left running with the scenario's word that this is meant, and what that has started since.
+async function reap(lost, census, kill) {
+  const stopped = new Map();
+  for (const end = performance.now() + 5000; ; await delay(50)) {
+    const table = await census(), alive = remains(lost.filter(({ orphans }) => orphans), table);
+    if (!alive.length) return [...stopped.values()];
+    if (performance.now() > end) throw new Error('could not stop ' + named(alive));
+    for (const { pid, command } of alive.flatMap(row => [row, ...below(row.pid, table)])) {
+      stopped.set(pid, command);
+      try { kill(pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+    }
+  }
+}
+
 // A scenario that failed midway leaves its job to the bridge's cleanup watcher, so this waits for the end to be saved.
-async function leftBehind(state, census, settleMs) {
+// Nobody saves the end of a job that was orphaned on purpose until a bridge looks at it again.
+async function leftBehind(state, census, settleMs, lost) {
+  const orphaned = job => lost.some(({ orphans, rows }) => orphans && rows.some(row => row.pid === job.processes?.pid));
   for (const end = performance.now() + settleMs; ; await delay(250)) {
-    const results = saved(state, 'results'), table = await census();
-    const left = saved(state, 'jobs').flatMap(job => {
-      const alive = inGroups(job, table);
-      if (alive.length) return named(alive);
-      return job.cleanup?.gone || results.some(result => result.jobId === job.jobId && result.stopEvidence?.gone) ? [] : 'no verified end of job ' + job.jobId;
-    });
+    const results = saved(state, 'results'), table = await census(), jobs = saved(state, 'jobs');
+    const alive = new Set([...remains(lost, table), ...jobs.flatMap(job => inGroups(job, table))]);
+    const left = alive.size ? [named([...alive])] : jobs.filter(job => !(job.cleanup?.gone || orphaned(job)
+      || results.some(result => result.jobId === job.jobId && result.stopEvidence?.gone))).map(job => 'no verified end of job ' + job.jobId);
     if (!left.length || performance.now() > end) return left;
   }
 }
 
-async function playOnce({ tool, scenario, inHome, signal, start = startBridge, census = processes, bystand = startBystander, deadlineMs = 90_000, settleMs = 15_000 }) {
+async function playOnce({ tool, scenario, inHome, signal, start = startBridge, census = processes, bystand = startBystander, kill = process.kill, deadlineMs = 90_000, settleMs = 15_000 }) {
   const requests = [], outcome = { notes: [], unverified: false };
   const fail = message => { outcome.failure = outcome.failure ? outcome.failure + '; ' + message : message; };
   let respond;
@@ -279,13 +338,14 @@ async function playOnce({ tool, scenario, inHome, signal, start = startBridge, c
       const env = { ...home.env, AGENT_COMPANION_HOST: 'claude', AGENT_COMPANION_HOME: state, AGENT_RUNTIME_DIR: runtime,
         CLAUDE_CODE_MESSAGING_SOCKET: socket, CLAUDE_CODE_MESSAGING_TOKEN: token };
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
-      const ended = new Map(), record = [];
-      let inbox, bystander, bridge, missing = '';
+      const ended = new Map(), record = [], bridges = [], lost = [];
+      let inbox, bystander, missing = '';
       try {
         configure(tool, env, url);
         for (const args of [['init', '-q'], ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'fixture']]) {
           execFileSync('git', args, { cwd, env });
         }
+        await scenario.prepare?.({ tool, bin, env, root, cwd, url });
         // What the lead's SessionStart hook saves.
         const registered = HOSTS.claude.sessionFile(env);
         mkdirSync(dirname(registered), { recursive: true, mode: 0o700 });
@@ -293,47 +353,67 @@ async function playOnce({ tool, scenario, inHome, signal, start = startBridge, c
         inbox = await openInbox(socket, token);
         bystander = await bystand(cwd);
         const { born } = (await census()).find(row => row.pid === bystander.pid);
-        bridge = await start(session, { env, repo, signal: deadline, stderr: log });
-        const call = action => args => bridge.tool('companion_' + action, { ...args, lead: { session } });
-        const lead = { tool, bin, env, repo, root, cwd, url, signal: deadline, requests,
+        const notice = async id => {
+          missing = ' and no notice of job ' + id;
+          while (!inbox.about(id).length) await delay(20, undefined, { signal: deadline });
+          missing = '';
+          return inbox.about(id)[0].text;
+        };
+        const end = async (bridge, calls, sent, { status, text, answer, notices }) => {
+          const { job_id } = sent, told = notices ?? (answer ? 0 : 1);
+          if (!job_id) throw new Error('no job was started: ' + JSON.stringify(sent));
+          const heard = told ? await notice(job_id) : null;
+          if (!answer && !told) {
+            missing = ' and no saved end of job ' + job_id;
+            while ((await calls.status({ job_id })).status === 'job_not_controlled') await delay(100, undefined, { signal: deadline });
+            missing = '';
+          }
+          const result = answer ?? await calls.wait({ job_id });
+          const job = { acknowledgement: sent, notice: heard, result, status: await calls.status({ job_id }) };
+          const table = await census(), children = (await Promise.all(bridges)).flatMap(({ pid }) => below(pid, table));
+          // The helpers of every bridge (git, ps) are in the bridge's own group and end by themselves.
+          const { pgid } = table.find(row => row.pid === bridge.pid), left = remains(lost, table).filter(row => row.pgid !== pgid);
+          const alive = [...new Set([...inGroups(saved(state, 'jobs').find(row => row.jobId === job_id), table), ...left])];
+          const { cause, stop_evidence: stopped, usage, work_summary: work } = result.meta ?? {};
+          const broken = [
+            [result.status === status && job.status.status === status, `status ${result.status} (${job.status.status} in companion_status), expected ${status}`],
+            [result.content === text || status !== 'completed' && text === undefined, `answer ${JSON.stringify(result.content)}, expected ${JSON.stringify(text)}`],
+            [(notices === undefined) === (cause !== 'bridge_loss'), `cause ${cause}: \`notices\` goes with a job whose bridge was lost, and with no other`],
+            [stopped?.gone === true && stopped.survivors === 0, 'the bridge did not see the job stop: ' + JSON.stringify(stopped)],
+            [!alive.length, "left in the job's process group: " + named(alive)],
+            [!children.length, 'left under the bridge: ' + named(children)],
+            [table.some(row => row.pid === bystander.pid && row.born === born), 'the bystander process is gone'],
+            ...(status === 'completed' ? [
+              [usage?.total_tokens > 0, 'no usage: ' + JSON.stringify(usage)],
+              // Only the job's own bridge writes a work summary.
+              [notices !== undefined || work?.transcript?.recognized === true && work.transcript.unrecognized === 0, 'transcript not recognized: ' + JSON.stringify(work?.transcript)],
+            ] : []),
+          ].filter(([ok]) => !ok).map(([, message]) => message);
+          if (broken.length) throw new Error(broken.join('; '));
+          ended.set(job_id, told);
+          record.push(job);
+          return job;
+        };
+        const connect = async () => {
+          const starting = start(session, { env, repo, signal: deadline, stderr: log });
+          bridges.push(starting);
+          const bridge = await starting, call = action => args => bridge.tool('companion_' + action, { ...args, lead: { session } });
+          const calls = { wait: call('wait'), status: call('status'), cancel: call('cancel'), read: call('read'),
+            send: args => call('send')({ ...(!args.thread && { companion: tool, cwd }), ...args }),
+            end: (sent, expected) => end(bridge, calls, sent, expected),
+            async lose(how, { orphans = false } = {}) {
+              // Only SIGKILL keeps a bridge from handing its job to the cleanup watcher.
+              lost.push({ orphans: orphans && how === 'SIGKILL', rows: below(bridge.pid, await census()) });
+              await bridge.lose(how);
+            } };
+          return calls;
+        };
+        const lead = { ...await connect(), tool, bin, env, repo, root, cwd, url, signal: deadline, requests, notice, bridge: connect,
+          reap: () => reap(lost, census, kill),
           script(next) {
             if (!Array.isArray(next)) { respond = next; return; }
             const replies = [...next];
             respond = request => request.turn ? replies.shift() ?? { status: 400, message: 'the scenario scripted no further reply' } : undefined;
-          },
-          send: args => call('send')({ ...(!args.thread && { companion: tool, cwd }), ...args }),
-          wait: call('wait'), status: call('status'), cancel: call('cancel'), read: call('read'),
-          async notice(id) {
-            missing = ' and no notice of job ' + id;
-            while (!inbox.about(id).length) await delay(20, undefined, { signal: deadline });
-            missing = '';
-            return inbox.about(id)[0].text;
-          },
-          async end(sent, { status, text, answer }) {
-            const { job_id } = sent, told = answer ? 0 : 1;
-            if (!job_id) throw new Error('no job was started: ' + JSON.stringify(sent));
-            const notice = told ? await lead.notice(job_id) : null;
-            const result = answer ?? await lead.wait({ job_id });
-            const job = { acknowledgement: sent, notice, result, status: await lead.status({ job_id }) };
-            const table = await census(), children = below(bridge.pid, table);
-            const alive = inGroups(saved(state, 'jobs').find(row => row.jobId === job_id), table);
-            const { stop_evidence: stopped, usage, work_summary: work } = result.meta ?? {};
-            const broken = [
-              [result.status === status && job.status.status === status, `status ${result.status} (${job.status.status} in companion_status), expected ${status}`],
-              [result.content === text || status !== 'completed' && text === undefined, `answer ${JSON.stringify(result.content)}, expected ${JSON.stringify(text)}`],
-              [stopped?.gone === true && stopped.survivors === 0, 'the bridge did not see the job stop: ' + JSON.stringify(stopped)],
-              [!alive.length, "left in the job's process group: " + named(alive)],
-              [!children.length, 'left under the bridge: ' + named(children)],
-              [table.some(row => row.pid === bystander.pid && row.born === born), 'the bystander process is gone'],
-              ...(status === 'completed' ? [
-                [usage?.total_tokens > 0, 'no usage: ' + JSON.stringify(usage)],
-                [work?.transcript?.recognized === true && work.transcript.unrecognized === 0, 'transcript not recognized: ' + JSON.stringify(work?.transcript)],
-              ] : []),
-            ].filter(([ok]) => !ok).map(([, message]) => message);
-            if (broken.length) throw new Error(broken.join('; '));
-            ended.set(job_id, told);
-            record.push(job);
-            return job;
           } };
         await Promise.race([once(deadline, 'abort').then(() => deadline.throwIfAborted()), broken.promise, scenario.play(lead)]);
         const skipped = saved(state, 'jobs').filter(job => !ended.has(job.jobId));
@@ -341,8 +421,14 @@ async function playOnce({ tool, scenario, inHome, signal, start = startBridge, c
       } catch (error) { fail(signal.aborted ? 'probe interrupted' : deadline.aborted ? `not finished after ${deadlineMs / 1000} s${missing}` : error.message); }
       finally {
         try {
-          await bridge?.stop();
-          const left = await leftBehind(state, census, settleMs);
+          // One that never started has stopped itself.
+          const started = (await Promise.allSettled(bridges)).flatMap(({ value }) => value ?? []);
+          const stops = await Promise.allSettled(started.map(async bridge => {
+            try { lost.push({ rows: below(bridge.pid, await census()) }); } finally { await bridge.stop(); }
+          }));
+          await reap(lost, census, kill);
+          for (const { reason } of stops) if (reason) throw reason;
+          const left = await leftBehind(state, census, settleMs, lost);
           if (left.length) throw new Error('process tree cleanup unverified: ' + left.join('; '));
         } catch (error) { outcome.unverified = true; fail(error.message); }
         await bystander?.stop();
@@ -392,7 +478,7 @@ async function load(only) {
     .map(async name => [name, (await import(join(dir, name + '.mjs'))).default])));
 }
 
-// `seams` are for the runner's own tests: start, census, bystand, deadlineMs and settleMs of playOnce.
+// `seams` are for the runner's own tests: start, census, bystand, kill, deadlineMs and settleMs of playOnce.
 export async function runLive(selected, inHome, signal, { only, accept = false, print = console.log, scenarios, expected = join(import.meta.dirname, 'expected'), ...seams } = {}) {
   scenarios ??= await load(only);
   const due = selected.flatMap(tool => Object.keys(scenarios).filter(name => scenarios[name].tools.includes(tool)).map(name => ({ tool, name })));
