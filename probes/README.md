@@ -46,8 +46,8 @@ node probes/upgrade-check/run.mjs --live grok
 The live pass sends jobs to the installed CLIs through one real bridge, the way a
 lead does. A scripted model answers, so it costs nothing. When the static surface
 changes, run it for the changed CLI. Run it after every OpenCode upgrade: the guard that
-keeps a job out of the owner's automations fails silently. Before a release, run all
-five. From the repository root:
+keeps a job out of the owner's automations fails silently. `scripts/release.mjs` runs all
+five before a release. From the repository root:
 
 ```sh
 node probes/upgrade-check/run.mjs --live
@@ -408,7 +408,7 @@ a live provider run.
 
 | script | asserts |
 |---|---|
-| `front-door.mjs [companion] [task] [expected] [model]` | The path a person takes: the doctor's check of all six companions on the real profile, then the real bridge and `companion_send`. If one is not ready, it names it and sends no job. The defaults send `/usage` to a signed-in Antigravity, which `agy` answers without a model call, so they cost nothing. The release gate's second line runs a real turn on OpenCode's free model and saves one session in the real OpenCode profile. `AGENT_COMPANION_REPO` selects another copy, such as an installed one. The bridge's state is throwaway. |
+| `front-door.mjs [companion] [task] [expected] [model]` | The path a person takes: the doctor's check of all six companions on the real profile, then the real bridge and `companion_send`. If one is not ready, it names it and sends no job. The defaults send `/usage` to a signed-in Antigravity, which `agy` answers without a model call, so they cost nothing. The release gate's second line runs a real turn on OpenCode's free model and saves one session in the real OpenCode profile. `AGENT_COMPANION_REPO` selects another copy, such as an installed one. Any checkout can run it: its bridge has a job's marker, so it leaves `~/.local/bin/agent-companion` alone. The bridge's state is throwaway. |
 | `smoke.mjs` | Six MCP tools, invalid-model refusal, real Codex app-server work, persisted history and turn ids, native usage, digest content and verified runtime exit. Spends one turn. |
 | `orphan.mjs` | Bridge EOF hands work to the cleanup watcher; verified stopped result survives restart, and status preserves the digest and result. Spends one Codex turn. Does not test uncatchable SIGKILL. |
 | `acp-grok.mjs <model> [effort]` | Five jobs check README recall and digest, cold memory, a background wake, cancel during a command and confirmed model/effort. Prints whether the model waited or the bridge held the job. Requires a signed-in `grok` CLI and an available model id; Grok keeps its own login, and the probe never reads it. |
