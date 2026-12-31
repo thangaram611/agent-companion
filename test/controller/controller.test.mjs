@@ -249,6 +249,40 @@ test('retry progress stays nonterminal and fresh activity is persisted as provid
   assert.equal((await h.finish(sent.jobId, { outcome: 'completed', text: 'recovered' })).text, 'recovered');
 });
 
+test('a job stopped while its companion asks a refused call again lists that refusal once', async () => {
+  // Codex, whose message only counts the attempts, OpenCode and Grok, and Claude, which names only the class.
+  const refusals = [[{ willRetry: true, message: 'Reconnecting... 1/5', additionalDetails: 'no capacity' }, 'no capacity'],
+    [{ attempt: 2, error: { type: 'api', message: 'no capacity' } }, 'no capacity'], [{ attempt: 2, error: 'server_error' }, 'server_error']];
+  const passed = [[null, null], [undefined, null]];
+  for (const [retry, message] of [...refusals, ...passed]) for (const by of ['lead', 'user']) for (const outcome of ['stopped', 'interrupted']) {
+    // The turn that the stop cuts off reports no retry any more, and its end before the controller's limit or not at all.
+    const h = setup({ interrupt() {
+      adapter.progress({ retry: null });
+      if (outcome === 'interrupted') adapter.terminal.resolve({ outcome, text: '' });
+    } });
+    const { jobId } = await h.send(), [adapter] = h.adapters;
+    if (!message) adapter.progress({ retry: refusals[0][0] });
+    adapter.progress({ retry });
+    if (by === 'lead') await h.controller.cancel({ thread: 'child', jobId });
+    else {
+      const inbox = h.records.inboxPath(jobId);
+      mkdirSync(inbox, { recursive: true });
+      writeFileSync(join(inbox, 'stop.json'), JSON.stringify({ requestId: 'stop', jobId, mode: 'cancel', at: 1 }));
+      await h.clock.advance(1000);
+    }
+    const result = await h.done(jobId);
+    assert.deepEqual([result.outcome, result.cause, result.text], [outcome, by === 'lead' ? 'owner_stop' : 'user_cancel', '']);
+    assert.deepEqual(result.workSummary.errors, message ? [{ type: 'retrying', message }] : []);
+  }
+});
+
+test('a job that failed after its retries lists no retry beside the failure', async () => {
+  const h = setup(), { jobId } = await h.send();
+  h.adapters[0].progress({ retry: { attempt: 2, error: { message: 'no capacity' } } });
+  const result = await h.finish(jobId, { outcome: 'failed', error: 'no capacity', unsavedError: { type: 'api', message: 'no capacity' } });
+  assert.deepEqual([result.outcome, result.workSummary.errors], ['failed', [{ type: 'api', message: 'no capacity' }]]);
+});
+
 test('cold follow-up loads saved history, retains explicit model and omits inherited model keys', async () => {
   const h = setup(); const first = await h.send();
   assert.equal(Object.hasOwn(calls(h.adapters[0], 'start')[0][1], 'model'), false);

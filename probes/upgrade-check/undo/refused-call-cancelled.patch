@@ -1,0 +1,16 @@
+scenario: refused-call
+tools: claude codex opencode grok
+expect: its summary does not name that refusal once
+undoes: this change. A job cancelled while its CLI asked a refused call again named no error, so the lead could not tell why it had hung.
+
+diff --git a/bridge-server/controller/controller.mjs b/bridge-server/controller/controller.mjs
+--- a/bridge-server/controller/controller.mjs
++++ b/bridge-server/controller/controller.mjs
+@@ -305,7 +305,6 @@
+   _close(a, cause) {
+     if (a.closing) return a.closing;
+     a.stopping = true; a.stopCause = cause;
+-    a.retry = a.record.progress?.retry; // The stop ends it, and the adapter then reports none.
+     this._pendingTurn(a);
+     discardInterventions(a.record, { running: a.turn?.messages ?? [] }); a.held.length = 0;
+     this.clock.clearTimeout(a.timer);

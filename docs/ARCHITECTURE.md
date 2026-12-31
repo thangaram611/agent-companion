@@ -766,7 +766,14 @@ provider tree, the controller takes the end snapshot and reads the native transc
 The summary's commands, edits and errors are that saved history, plus errors the
 history omits. The ACP adapter hands those over: Grok's refusal of the background wake
 that failed the job, and each Antigravity request the bridge denied that no saved
-command shows.
+command shows. The controller adds one: a job cancelled while its companion asked a refused
+call again lists that refusal once, as an error of type `retrying`. It did not end the
+job. The message comes from the `retry` that `companion_status` showed: the
+provider's reason on Codex, OpenCode and Grok, and on Claude only a class such as
+`server_error`, with the reason left in its saved history. Copilot reports no `retry`, so
+its cancelled job names nothing, and neither does a Codex job cancelled before the fifth refused call, the
+first that Codex reports. A retry that had succeeded before the cancel is not listed (2026-12-31,
+Claude Code 2.1.358, Codex 0.180.0, OpenCode 2.5.1, Grok 2.0.31, Copilot 1.0.129).
 It records a locator after acknowledgement, retrying at terminal if none was found.
 Terminal envelopes expose the immutable result's `workSummary` as `meta.work_summary` with empty collections and null values omitted,
 including after hook delivery. Commands (20), deduplicated
@@ -775,7 +782,8 @@ characters as a whole, so a heredoc cannot fill the lead's context; the native t
 have `binary: true` and null line counts. The diff includes changes by any writer
 between snapshots and excludes ignored files. Read/snapshot failures produce
 unavailable sections. Unverified cleanup produces no end snapshot. The bridge-loss
-watcher does not compute a summary.
+watcher does not compute a summary, so a job lost while its companion asked a refused call again names no
+error. `companion_status` showed the retry until the loss.
 
 Codex and OpenCode items are selected by native turn ID. Claude also includes joined input IDs.
 Copilot saves every job of a thread in one session, so its items are selected by the job's

@@ -255,7 +255,8 @@ nothing in the store. One refused after an answered call leaves its text and
 command there, but no end or reason. A monitor's wakes behave the same. The job
 waits for the other background work. The last wake to end decides: a refused one
 fails the job with Grok's reason, which the work summary lists as an error, and an
-answered one completes it without reporting an earlier refusal.
+answered one completes it without reporting an earlier refusal. A job cancelled while Grok
+asks a refused call again lists the reason as a `retrying` error (2.0.31, 2026-12-31).
 
 Each command that ends with `will_wake: true` holds the job until its wake runs, also when
 it ended during a prompt or another wake (2026-12-30, 2.0.25 and 2.0.31). The hold also ends

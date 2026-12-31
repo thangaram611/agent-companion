@@ -120,7 +120,7 @@ If you asked for tests, check the commands and exit codes. Ask the lead to cance
 | Claude Code `/clear` | Old jobs keep running and remain in the terminal live view. The new lead sees only its own threads and wakes. |
 | Codex `/new` or `/quit` | Codex keeps the old conversation loaded until idle for `thread_unload_delay_secs` (default 60 seconds). A wake can reach it unseen and restart the delay. Unloading stops any job still running. Resume the old conversation for unread results at the first prompt. Its threads stay in the live view. |
 | Host exits and its bridge closes | The cleanup watcher stops the companion processes and records the outcome. |
-| You or the lead cancel | The job stops. Its thread remains available for supported follow-ups. |
+| You or the lead cancel | The job stops. Its thread remains available for supported follow-ups. If its companion was asking a refused model call again, the result's errors name the refusal, with type `retrying`. Copilot does not report such retries. |
 
 <details>
 <summary>Earlier subagent design (recording)</summary>

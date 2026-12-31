@@ -305,6 +305,7 @@ export class Controller {
   _close(a, cause) {
     if (a.closing) return a.closing;
     a.stopping = true; a.stopCause = cause;
+    a.retry = a.record.progress?.retry; // The stop ends it, and the adapter then reports none.
     this._pendingTurn(a);
     discardInterventions(a.record, { running: a.turn?.messages ?? [] }); a.held.length = 0;
     this.clock.clearTimeout(a.timer);
@@ -365,6 +366,12 @@ export class Controller {
     const errors = denied.filter(call => !items.some(item => item.kind === 'command' && item.denied && item.toolCallId === call.toolCallId))
       .map(({ policy, kind, title }) => ({ type: 'permission_denied', message: `The "${policy}" permission policy denied ${kind}: ${title}` }));
     if (unsavedError) errors.push(unsavedError);
+    // The saved history has no error for a call that the companion was still asking again at the stop. Claude names only
+    // the class of the refusal, and Codex's message only counts the attempts.
+    if (a.retry && ['interrupted', undefined].includes(a.record.terminal?.outcome)) {
+      const { error, additionalDetails, message } = a.retry;
+      errors.push({ type: 'retrying', message: [error?.message, error?.type, error, additionalDetails, message].find(said => typeof said === 'string') });
+    }
     const listed = [...items, ...errors.map(error => ({ kind: 'error', error }))];
     return { summary: summarizeWork({ locator: a.record.transcript, transcript, items: listed, worktree, ended: true }),
       nativeError: items.find(item => item.kind === 'error' && item.terminal === true)?.error };

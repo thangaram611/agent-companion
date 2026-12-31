@@ -93,7 +93,8 @@ homes for it. Send acknowledgements expose the job, thread, companion,
 selected/effective model and effort, resolved permission mode and which wake is
 armed, with `default_saved` carrying the companion ID when a first named send saves the default; effective effort is null unless the companion reports it. Status adds
 activity (thinking, responding, running a command or retrying for Claude)
-without retaining thinking content. For a thread or job it also returns
+without retaining thinking content. A job cancelled during a `retry` lists that refusal in its work
+summary as an error of type `retrying`; Copilot reports no retry. For a thread or job it also returns
 `transcript`, the companion's native history location (`kind` `jsonl` or
 `sqlite`, `path`, `session_id`), while the job runs and after; a file that is
 not there is reported as unavailable, never as a guessed path. The bridge delivers task text verbatim.
