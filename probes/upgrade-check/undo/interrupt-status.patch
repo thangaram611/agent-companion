@@ -1,6 +1,6 @@
 scenario: interrupt
 tools: grok
-expect: companion_status still shows a command as active on the ended job: sleep 15
+expect: companion_status still shows a command as active on the ended job
 undoes: 0a30467. The status of an ended job returned the last active command on its record, so a cancelled job read as running it.
 
 diff --git a/bridge-server/tools.mjs b/bridge-server/tools.mjs
