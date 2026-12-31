@@ -859,6 +859,15 @@ test('Claude reports no usage for a message that it wrote itself', async () => {
   assert.deepEqual(items.filter(i => i.kind === 'usage' && i.scope === 'message').map(i => [i.usage.model, i.usage.total_tokens]),
     [['claude-opus-5-6', 18], ['claude-opus-5-6', 18]]);
 });
+// Claude Code 2.1.358, recorded 2026-12-31 with a scripted model that refused two calls after a command.
+test('Claude names each call that it retried, and a job that recovered has no errors', async () => {
+  const { items, format } = (await api()).readTranscript({ companion: 'claude', kind: 'jsonl', path: new URL('claude/recovered-after-retries.jsonl', root), sessionId: 'saved' });
+  assert.equal(format.recognized, true, format.detail);
+  assert.deepEqual(items.filter(i => i.nativeType === 'system/api_error').map(i => [i.kind, i.level, i.text, i.turnId === items[0].turnId]), [
+    ['preamble', 'error', 'Retry 1 of 10: 503 the fixture refuses this call', true], ['preamble', 'error', 'Retry 2 of 10: 503 the fixture refuses this call', true]]);
+  const { commands, errors } = (await import('../lib/work-summary.mjs')).summarizeWork({ items, ended: true });
+  assert.deepEqual([commands.map(c => [c.command, c.status]), errors], [[['echo work-done', 'completed']], []]);
+});
 
 // Grok Build 2.0.25, recorded 2026-12-19 with a scripted model.
 function grokFixture(t, name) {
