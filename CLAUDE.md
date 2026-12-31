@@ -219,10 +219,14 @@ can still make that steer `answered`. `not_delivered` is one its model never had
   models and a different default, for about half a second. The adapter reads
   them through `_readCatalog`, which waits until the answer stops changing.
   A new catalog read goes through it too.
-- **OpenCode can finish a turn while its shell is still running.** On 2.4.0
+- **OpenCode can finish a turn while its shell or subagent is still running.** On 2.4.0
   both explicit background and timed-out foreground calls report tool success
   with running metadata. Use the original shell input to decide which holds the
-  job. Cancelling a held shell wakes a continuation that Interrupt & Send must drain.
+  job. A `subagent` call always returns at once, and the job holds until each report reaches
+  the model. A subagent's own timed-out command holds too, because it wakes the subagent for
+  another report. The result's `state` is no guide: one read `completed` with that command
+  still running (2.5.1). Results can arrive inside the turn that started the work.
+  Cancelling a held shell wakes a continuation that Interrupt & Send must drain.
 - **An open OpenCode TUI can lose its bridge.** After `experimental.location_idle_timeout`
   without session activity, the directory's services unload. No supported keep-alive
   worked: metadata PATCHes, session views and a held `/api/shell` command all

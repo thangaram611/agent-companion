@@ -662,7 +662,7 @@ test('OpenCode interrupt waits for native idle before sending only the replaceme
 });
 
 const background = JSON.parse(readFileSync(new URL('../../test/fixtures/opencode-background-2.4.0.json', import.meta.url)));
-async function backgroundJob(t, mode = 'timeout', { early = false, secondShell = false, omitted = false } = {}) {
+async function backgroundJob(t, mode = 'timeout', { early = false, secondShell = false, omitted = false, inTurn = false } = {}) {
   const h = setup(t, { FAKE_OPENCODE_MODE: 'background', FAKE_OPENCODE_CAPTURE: mode });
   const sent = await h.send(), adapter = h.adapters[0];
   const { events, messages } = background[mode];
@@ -682,6 +682,8 @@ async function backgroundJob(t, mode = 'timeout', { early = false, secondShell =
     first.splice(tool + 1, 0, ...calls);
   }
   if (early) first.splice(tool, 0, synthetic);
+  // The turn still ran as the command ended (seen on 2.5.1, 2026-12-31).
+  if (inTurn) first.splice(tool + 2, 0, synthetic, { type: 'session.inbox.delivered', data: { inboxID: synthetic.data.inboxID } });
   const replay = (events, messages) => adapter._request('/fixture/replay', { method: 'POST', body: { events, messages } });
   // The explicit shell may already have continued by the time the store GET arrives.
   await replay(first, mode === 'explicit' ? messages : messages.slice(messages.findIndex(m => m.type === 'synthetic') + 1));
@@ -716,6 +718,70 @@ test('OpenCode explicit background completes at the first end and its owned shel
   const owned = h.supervisors[0].serialize().processes;
   assert.equal(owned.length, 2);
   assert.ok(owned.every(p => !pidAlive(p.pid)));
+});
+
+test('OpenCode ends the turn in which the result of a held command arrives', async t => {
+  const h = await backgroundJob(t, 'timeout', { inTurn: true });
+  assert.equal((await h.finish(h.sent)).text, 'WAITING');
+});
+
+// A subagent whose command outlasts its timeout: the companion answers `interim` while the subagent works, `second` when it
+// first reports, with the command still running, and `final` when it reports again.
+const { subagent } = JSON.parse(readFileSync(new URL('../../test/fixtures/opencode-subagent-2.5.1.json', import.meta.url)));
+async function subagentJob(t, ends) {
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'background', FAKE_OPENCODE_CAPTURE: 'subagent' });
+  const sent = await h.send(), adapter = h.adapters[0], { child, messages } = subagent;
+  const own = e => e.data.sessionID !== child, parentEnds = subagent.events.flatMap((e, i) => own(e) && e.type === 'session.execution.succeeded' ? [i + 1] : []);
+  const replay = (events, messages) => adapter._request('/fixture/replay', { method: 'POST', body: { events, messages } });
+  // The events up to the parent's given end, and the messages saved by then.
+  const play = async (to, from = 0) => {
+    await replay(subagent.events.slice(parentEnds[from - 1] ?? 0, parentEnds[to - 1]), messages.slice(messages.length - [4, 7, 10][to - 1]));
+    await until(() => adapter.acc.terminal && adapter.acc.snapshot().message === ['interim', 'second', 'final'][to - 1], 'the end of turn ' + to);
+  };
+  await play(ends);
+  const paths = end => h.requests().map(r => r.path).filter(path => path?.endsWith(end));
+  return { ...h, sent, adapter, child, own, play, replay, parentEnds, messages, paths };
+}
+
+test('a job holds while its subagent works, also after a report that leaves a command of it running, and counts its tokens', async t => {
+  const h = await subagentJob(t, 1);
+  assert.equal(h.records.readResult(h.sent.jobId), null);
+  await assert.rejects(intervene(h, h.sent, 'steer', 'late steer'), { code: 'TurnEnded' });
+  await h.play(2, 1);
+  assert.equal(h.records.readResult(h.sent.jobId), null);
+  assert.equal(h.adapter.progress.activeCommand, 'sleep 2; echo late-ok');
+  assert.equal(h.supervisors[0].serialize().processes.length, 2, "the subagent's command is the job's");
+  await h.replay(subagent.events.slice(h.parentEnds[1]), h.messages);
+  const { text, usage } = await h.finish(h.sent);
+  assert.deepEqual([text, usage.total_tokens, usage.partial], ['final', 7 * 18, undefined]);
+});
+
+for (const [how, spent] of [['cancel', 2], ['failure', 1]]) test(`a job that ends by ${how} while its subagent works says that its usage is incomplete`, async t => {
+  const h = await subagentJob(t, 1), work = subagent.events.slice(h.parentEnds[0]);
+  if (how === 'cancel') {
+    await h.replay(work.slice(0, work.findIndex(e => e.type === 'session.tool.called') + 1));
+    await until(() => [...h.adapter.sessions.values()].at(-1).uncounted);
+    await h.settle(cancel(h, h.sent));
+  } else await h.replay([{ type: 'session.execution.started', data: {} }, { type: 'session.execution.failed', data: { error: { type: 'provider.error', message: 'no more' } } }],
+    [{ id: 'failed', type: 'idle', outcome: 'failed', error: { type: 'provider.error', message: 'no more' } }, ...h.messages.slice(-4)]);
+  const { usage } = await h.finish(h.sent);
+  assert.deepEqual([usage.total_tokens, usage.partial], [2 * 18, true]);
+});
+
+test('Interrupt & Send stops a subagent through its session, also one that its own cancelled command has woken', async t => {
+  const h = await subagentJob(t, 2), { child } = h;
+  await intervene(h, h.sent, 'interrupt', 'replacement');
+  assert.equal(h.paths('/cancel').length, 1, 'only the command has a job');
+  const rest = subagent.events.slice(h.parentEnds[1]), wake = rest.findIndex(e => e.type === 'session.execution.started');
+  await h.replay(rest.slice(0, wake + 2));
+  await until(() => h.paths('/interrupt').length === 1);
+  assert.deepEqual(h.paths('/interrupt'), [`/api/session/${child}/interrupt`]);
+  const report = rest.findIndex(e => h.own(e));
+  await h.replay([{ type: 'session.execution.interrupted', data: { sessionID: child } }, ...rest.slice(report, report + 3)]);
+  await until(() => h.paths('/interrupt').length === 2);
+  assert.equal(prompts(h).length, 1);
+  await h.replay([{ type: 'session.execution.interrupted', data: {} }], [{ id: 'stopped', type: 'idle', outcome: 'interrupted' }, ...h.messages.slice(-7)]);
+  assert.equal((await h.finish(h.sent)).turns.at(-1).text, 'answer: replacement');
 });
 
 test('OpenCode queue during a shell hold delivers after the continuation', async t => {
@@ -824,14 +890,16 @@ test('OpenCode waits for the last of two timeout shells and reports its continua
 test('OpenCode interrupt resumes a second cancelled result parked behind the first continuation', async t => {
   const h = await backgroundJob(t, 'timeout', { secondShell: true });
   await intervene(h, h.sent, 'interrupt', 'replacement');
-  const [, start] = h.continuation;
-  await h.replay([cancelledShell(h.shellID), start, cancelledShell(h.shellID + '-second')]);
+  const [, start] = h.continuation, results = [cancelledShell(h.shellID), cancelledShell(h.shellID + '-second')];
+  // OpenCode names each result it gives the model, right after the start of the execution that takes it (2.4.0 and 2.5.1).
+  const delivered = results.map(({ data }) => ({ type: 'session.inbox.delivered', data: { inboxID: data.inboxID } }));
+  await h.replay([results[0], start, delivered[0], results[1]]);
   const interrupts = () => h.requests().filter(r => r.path?.endsWith('/interrupt'));
   await until(() => interrupts().length > 0);
   assert.equal(interrupts()[0].query, '?resume=true');
   const end = { type: 'session.execution.interrupted', data: start.data };
   const idle = { id: 'first-interrupt', type: 'idle', outcome: 'interrupted' };
-  await h.replay([end, start], [idle, ...h.messages.slice(3)]);
+  await h.replay([end, start, delivered[1]], [idle, ...h.messages.slice(3)]);
   await until(() => interrupts().length === 2);
   assert.equal(prompts(h).length, 1);
   assert.equal(interrupts()[1].query, '');

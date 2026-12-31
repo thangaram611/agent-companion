@@ -142,7 +142,7 @@ test('used operations match every adapter request path and method', () => {
     let expr = line.split('this._request(')[1].split(/, \{|\)\)\.data|\);$/)[0];
     if (expr === 'path') expr = interrupt;
     expr = expr.replace('this.sessionPath', session)
-      .replaceAll(/encodeURIComponent\((this\.sessionId|historyId)\)/g, "'{sessionID}'")
+      .replaceAll(/encodeURIComponent\((this\.sessionId|sessionId|historyId)\)/g, "'{sessionID}'")
       .replaceAll(/encodeURIComponent\((id|shellID)\)/g, "'{id}'")
       .replace(/ \+ (query|this\.locationQuery|\(resume \?.*)$/, '')
       .replace(/\?directory=.*$/, "'").replaceAll("' + '", '').replaceAll("'", '');

@@ -1,0 +1,17 @@
+scenario: subagent
+tools: opencode
+expect: transcript not recognized
+undoes: this change. OpenCode's prompt with a subagent's report was an unrecognized record, so the summary of every job with a subagent said that its transcript was not recognized.
+
+diff --git a/lib/transcripts/opencode.mjs b/lib/transcripts/opencode.mjs
+--- a/lib/transcripts/opencode.mjs
++++ b/lib/transcripts/opencode.mjs
+@@ -45,8 +45,6 @@
+       return;
+     }
+   }
+-  // A subagent's report: OpenCode's own prompt to the parent, which works on.
+-  if (r.type === 'synthetic' && d.metadata?.source === 'subagent') { c.emit('preamble', { text: d.text }); return; }
+   if (r.type !== 'assistant') { c.unknown(r); return; }
+   for (const [index, part] of (r.parts?.map(p => JSON.parse(p)) ?? d.content ?? []).entries()) {
+     c.nativeType = `assistant/${part.type}`;

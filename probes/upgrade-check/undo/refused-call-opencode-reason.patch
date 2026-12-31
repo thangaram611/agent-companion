@@ -6,11 +6,11 @@ undoes: 667a287. A turn that OpenCode ended on a provider error reached the lead
 diff --git a/bridge-server/adapters/opencode.mjs b/bridge-server/adapters/opencode.mjs
 --- a/bridge-server/adapters/opencode.mjs
 +++ b/bridge-server/adapters/opencode.mjs
-@@ -399,7 +399,6 @@ class OpenCodeAdapter {
+@@ -409,7 +409,6 @@
      const texts = assistants.map(m => (m.content || []).filter(p => p.type === 'text').map(p => p.text).join(''));
      return {
        outcome, nativeTurnId: this.nativeTurnId, effectiveEffort: this.effectiveEffort, text: (outcome === 'failed' ? texts.find(Boolean) : texts[0]) || '',
 -      error: outcome === 'failed' ? [idle, ...assistants].map(m => m?.error?.message).find(m => typeof m === 'string' && m.trim()) : undefined,
-       usage: sumUsage(spent.map(m => usageFromOpenCodeInfo({ ...m, modelID: m.model?.id }, 'opencode-server'))),
+       usage: this._usage(sumUsage(spent.map(m => usageFromOpenCodeInfo({ ...m, modelID: m.model?.id }, 'opencode-server')))),
        nativeRefs: { sessionId: this.sessionId, messageId: assistants[0]?.id || this.messageId || this.nativeTurnId },
        cause: outcome === 'completed' ? 'native_complete' : 'companion_error',

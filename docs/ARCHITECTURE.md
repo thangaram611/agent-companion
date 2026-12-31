@@ -859,13 +859,16 @@ its turn names the turn of that thread that led to it (`root_turn_id`), which de
 A forked subagent's file starts with a copy of its parent's records, which the reader passes
 over (0.180.0, 2026-12-31).
 
-On Claude, Codex and Grok the reader adds a subagent's tool calls and errors to the session's by
+OpenCode saves a subagent as a session of its own in the same database, which names its parent
+(`parent_id`). The subagent's report is a `synthetic` message of the parent's session, and the
+reader treats it as preamble. A command that ended with OpenCode itself can be saved with the
+error `aborted` alone and reads as unfinished (2.5.1, 2026-12-31).
+
+On Claude, Codex, Grok and OpenCode the reader adds a subagent's tool calls and errors to the session's by
 time, and those of its own subagents too. Its prompt and text are left out and its error does
 not end the job. A subagent that the history names but whose own history is missing is an
 unrecognized record. Claude names only one that answered, Codex names one that the job started,
-continued or waited for, and Grok's list has every one.
-The summaries, digests and live views of OpenCode (2.5.1) leave out what a
-subagent did (2026-12-31).
+continued or waited for, OpenCode's call names the one it started, and Grok's list has every one.
 
 ### Live view
 
@@ -895,7 +898,7 @@ includes cache reads. A result without counters can omit `usage` or carry
 | Companion | Source and scope |
 | --- | --- |
 | Codex CLI | The difference from the thread's usage before the turn's first model call. A follow-up counts only its new work. A subagent's thread reports its own tokens on the same connection, and the adapter adds them. Usage is `partial` when a subagent is still at work as a turn ends: the job's end stops it without a report. If a queued message keeps the job going, the later turn counts the rest and the mark stays (0.180.0, 2026-12-31). |
-| OpenCode | Native turn events and messages supply tokens and cost when reported. OpenCode reports a step's tokens only as the step ends. A cancelled job counts the step that the cancel cut off when that end comes within 400 ms, and is marked `partial` when it does not or when the end names no tokens, as for an answer cut off in the middle. In a git repository OpenCode takes a snapshot first, so the end came 175 to 441 ms after the interrupt there and 5 to 8 ms elsewhere; a command that ignores TERM holds it for 500 ms (2.5.1, 2026-12-31). |
+| OpenCode | Native turn events and messages supply tokens and cost when reported. OpenCode reports a step's tokens only as the step ends. A cancelled job counts the step that the cancel cut off when that end comes within 400 ms, and is marked `partial` when it does not or when the end names no tokens, as for an answer cut off in the middle. In a git repository OpenCode takes a snapshot first, so the end came 175 to 441 ms after the interrupt there and 5 to 8 ms elsewhere; a command that ignores TERM holds it for 500 ms (2.5.1, 2026-12-31). The steps of a job's subagents count too, from their own events. A job that ends while one works is `partial`. |
 | GitHub Copilot CLI | Prompt counters take precedence over the prompt's OTEL span. They are totals of the process, so the adapter subtracts what the connection reported before (1.0.129, 2026-12-31). Streamed `usage_update` measures context occupancy. |
 | Google Antigravity | Sum the counters from the job's prompt responses. They leave out a subagent's tokens (1.6.2, 2026-12-23), and later streamed work can lack counters. Either marks usage `partial`. An upstream error can leave usage absent. |
 | Grok Build | Prompt counters come from `result._meta.usage`, or from a refused prompt's `error.data.promptUsage`, plus the counters each background wake carries in the `turn_completed` that ends it. The prompt counts a subagent its model waited for (2.0.25, 2026-12-24), but not one that another subagent started or one that was continued (2.0.31, 2026-12-31). Usage is `partial` after either of these, a background subagent, which Grok marks incomplete only while it runs, a refused call, which Grok marks, interrupted background work, or a wake that ended without counters. Grok's own side requests are in no counter and leave no mark. Whether input tokens include cache reads is unverified. |

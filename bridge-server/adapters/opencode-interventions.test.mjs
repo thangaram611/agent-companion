@@ -18,10 +18,10 @@ test('m3 steer admission joins the actual store turn id through controller, work
   const fixture = JSON.parse(readFileSync(new URL('../../test/fixtures/interventions/opencode.json', import.meta.url)));
   const dir = mkdtempSync(join(SANDBOX_HOME, 'opencode-m3-')), path = join(dir, 'opencode.db');
   const db = new DatabaseSync(path);
-  db.exec('CREATE TABLE migration(id TEXT); CREATE TABLE session_v2(id TEXT, directory TEXT);'
+  db.exec('CREATE TABLE migration(id TEXT); CREATE TABLE session_v2(id TEXT, directory TEXT, parent_id TEXT);'
     + 'CREATE TABLE session_message(id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT);');
   db.prepare('INSERT INTO migration VALUES (?)').run(fixture.version);
-  db.prepare('INSERT INTO session_v2 VALUES (?, ?)').run(fixture.sessionId, '/fixture/work');
+  db.prepare('INSERT INTO session_v2(id, directory) VALUES (?, ?)').run(fixture.sessionId, '/fixture/work');
   const insert = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)');
   for (const r of fixture.rows) insert.run(r.id, r.session_id, r.type, r.seq, r.time_created, JSON.stringify(r.data));
   db.close();

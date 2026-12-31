@@ -1,0 +1,24 @@
+scenario: subagent
+tools: opencode
+expect: The job's work summary must list that command once. It lists []
+undoes: this change. The work summary of an OpenCode job left out what a subagent did and did not say so.
+
+diff --git a/lib/transcripts/opencode.mjs b/lib/transcripts/opencode.mjs
+--- a/lib/transcripts/opencode.mjs
++++ b/lib/transcripts/opencode.mjs
+@@ -14,7 +14,6 @@
+   c.state.histories = new Set([sessionId]);
+   // Each subagent has a session of its own, which names its parent (2.5.1).
+   const children = db.prepare('SELECT id FROM session_v2 WHERE parent_id=?');
+-  for (const id of c.state.histories) for (const child of children.all(id)) c.state.histories.add(child.id);
+   return [...byTime([...c.state.histories].map(id => sessionRows(db, id).map(row => id === sessionId ? row : { ...row, child: true })), row => row.time_created)];
+ }
+ function sessionRows(db, sessionId) {
+@@ -54,7 +53,6 @@
+     if (part.type === 'text' || part.type === 'reasoning') c.emit(part.type === 'text' ? 'assistant' : 'reasoning', { ...base, text: part.text });
+     else if (part.type === 'tool') {
+       const s = part.state;
+-      if (part.name === 'subagent' && s.metadata?.sessionID && !c.state.histories.has(s.metadata.sessionID)) c.unknown(part, 'subagent_history', `:${index}:history`);
+       const fields = { ...base, status: status(s.status), name: part.name, input: s.input, ...output([...(s.content ?? []), ...(s.error ? [s.error.message] : [])], s.metadata?.truncated) };
+       // No exit (measured on 2.3.0): a command its timeout killed has the
+       // signal and failed; one a cancel or interrupt stopped is `interrupted`,

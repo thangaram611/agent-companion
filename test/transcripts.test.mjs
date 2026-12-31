@@ -831,6 +831,41 @@ test('opencode: 2.4.0 synthetic shell output updates the running command across 
   assert.equal(readTranscript(loc).counts.unrecognized, 1);
 });
 
+test("opencode: each job holds what its subagents did, once and in order, without what they were told, said or spent", async t => {
+  const { readTranscript } = await api(), { summarizeWork } = await import('../lib/work-summary.mjs');
+  const path = join(temp(t), 'opencode.db'), db = new DatabaseSync(path);
+  t.after(() => db.close());
+  db.exec(readFileSync(new URL('opencode/subagents.sql', root), 'utf8'));
+  const id = title => db.prepare('SELECT id FROM session_v2 WHERE title=?').get(title).id;
+  const locator = { companion: 'opencode', kind: 'sqlite', path, sessionId: id('fixture-done') };
+  const read = () => {
+    const transcript = readTranscript(locator), { items } = transcript;
+    const jobs = items.filter(i => i.kind === 'user').map(({ turnId }) => selectTurnItems(items, { companion: 'opencode', nativeTurnIds: [turnId] }));
+    return { transcript, jobs, work: jobs.map(items => summarizeWork({ locator, transcript, items, ended: true })) };
+  };
+  const { transcript: { items, format, cursor }, jobs, work: [one, two, three] } = read(), ok = command => ({ command, exitCode: 0, status: 'completed' });
+  assert.equal(format.recognized, true, format.detail);
+  assert.equal(new Set(items.map(i => i.id)).size, items.length);
+  assert.ok(items.every(i => !i.terminal), "a subagent's error must not end the job");
+  assert.deepEqual([one.commands, one.edits, one.errors], [[ok('echo parent-one'), ok('echo child-one'), ok('echo grand-ok'), { command: 'echo oops >&2; exit 3', exitCode: 3, status: 'completed' },
+    ok('echo refused-one'), ok('echo parent-two')], [{ path: 'child.txt', change: 'add' }], [{ type: 'provider.invalid-request', message: 'the fixture refuses the child' }]]);
+  assert.deepEqual([two.commands, two.edits, two.errors], [[ok('echo child-b')], [], []]);
+  assert.deepEqual([three.commands, three.edits, three.errors], [[{ command: 'echo started > marker; sleep 60', exitCode: null, status: 'unfinished' }], [], []]);
+  assert.deepEqual(jobs.map(items => items.filter(i => i.kind === 'assistant').map(i => i.text)),
+    [['started the worker', 'the worker waits', 'started the refused', 'job one done'], ['started the second', 'job two done'], ['started the cancelled']]);
+  // A subagent's report is OpenCode's own prompt to the companion, neither its answer nor the lead's words.
+  assert.deepEqual(jobs.map(items => items.filter(i => i.kind === 'preamble').length), [3, 1, 0]);
+  assert.ok(items.filter(i => i.kind !== 'preamble').every(i => !/You are a subagent|worker-said|second-said|nested-said/.test(i.text)));
+  assert.equal(items.filter(i => i.kind === 'usage').length, db.prepare("SELECT count(*) n FROM session_message WHERE session_id=? AND type='assistant' AND data LIKE '%tokens%'").get(id('fixture-done')).n);
+
+  db.prepare("UPDATE session_part SET data=json_set(data,'$.state.metadata.exit',4) WHERE session_id=? AND data LIKE '%grand-ok%'").run(id('nested'));
+  assert.deepEqual(readTranscript(locator, { after: cursor }).items.map(i => [i.command, i.exitCode]), [['echo grand-ok', 4]], "a changed row of a subagent's subagent is read again");
+  db.prepare('DELETE FROM session_message WHERE session_id=?').run(id('second'));
+  db.prepare('DELETE FROM session_v2 WHERE id=?').run(id('second'));
+  const { work: [first, missing] } = read();
+  assert.deepEqual([first.commands.length, missing.commands, missing.transcript.recognized, missing.transcript.unrecognized], [6, [], false, 1]);
+});
+
 // Codex 0.180.0, recorded 2026-12-31 with a scripted model: a command that could not start, one that ran on past its
 // call, one that Interrupt & Send stopped during its call, then the next turn. Codex writes a stopped command's record
 // after the turn's end, however the turn ended. A cancel often ends Codex first, so the test also drops those records.

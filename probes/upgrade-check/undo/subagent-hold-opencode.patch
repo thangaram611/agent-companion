@@ -1,0 +1,24 @@
+scenario: subagent
+tools: opencode
+expect: answer "interim-answer", expected "fixture-done"
+undoes: this change. A job ended with the companion's first answer while its subagent still worked, and stopped the subagent.
+
+diff --git a/bridge-server/adapters/opencode.mjs b/bridge-server/adapters/opencode.mjs
+--- a/bridge-server/adapters/opencode.mjs
++++ b/bridge-server/adapters/opencode.mjs
+@@ -303,7 +303,6 @@
+             progress.activeCommand = null;
+           } else if (event.type === 'session.execution.started') {
+             // A subagent works again, for a follow-up or because its own background work ended, and will report again.
+-            this.backgroundShells.set(data.sessionID, null);
+             this.shellResults.delete(data.sessionID);
+             if (this.drainBackground) await this._stop(data.sessionID);
+           } else if (event.type === 'session.inbox.delivered') {
+@@ -352,7 +351,6 @@
+     // The call names its subagent before that one's first event (2.5.1, 2026-12-31).
+     if (call?.name === 'subagent' && meta?.sessionID) {
+       if (!this.sessions.has(meta.sessionID)) this.sessions.set(meta.sessionID, createTurnAccumulator(meta.sessionID));
+-      if (type === 'session.tool.success' && meta.status === 'running') this.backgroundShells.set(meta.sessionID, null);
+     }
+     if (type === 'session.tool.success' && call?.name === 'shell' && meta?.status === 'running' && meta.shellID) {
+       // Optional in OpenCode's schema: a model that leaves it out waits for the command (2.5.1, 2026-12-31).

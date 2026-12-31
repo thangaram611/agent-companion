@@ -234,11 +234,15 @@ class OpenCodeAdapter {
       this.terminal = null; this.observation = null; this.native = null; this.steering = null;
       this.interrupted = new Promise(resolve => { this.resolveInterrupt = resolve; });
       this.nativeTurnId = null; this.messageId = null; this.steerIds = new Set();
-      this.backgroundShells = new Map(); // shellID -> command, until its continuation starts
-      this.shellResults = new Map(); // shellID -> inboxID, possibly enqueued before tool success
+      // Work that outlives the call which started it holds the job until its result reaches the model: a command by its
+      // shellID, a subagent by its session id and without a command.
+      this.backgroundShells = new Map();
+      this.shellResults = new Map(); // the same id -> inboxID, possibly enqueued before tool success
       this.drainBackground = false; this.cancelling = false;
       this.progress = { lastActivityAt: null, activeCommand: null, retry: null, partialText: '' };
-      this.acc = createTurnAccumulator(this.sessionId);
+      // This session and those of its subagents, whose events arrive on the same stream.
+      this.sessions = new Map([this.sessionId, ...this.sessions?.keys() ?? []].map(id => [id, createTurnAccumulator(id)]));
+      this.acc = this.sessions.get(this.sessionId);
       // Subscribe first; fast terminal events can precede the admission reply.
       this.stream = await this._request('/event', { stream: true });
       const ack = (await this._request(this.sessionPath + '/prompt', { method: 'POST', body: { text } })).data?.data;
@@ -272,7 +276,7 @@ class OpenCodeAdapter {
 
   async _observe() {
     let pending = '', execution = 0;
-    let shellsAtStart = new Set(), interruptSent = false;
+    let interruptSent = false;
     const progress = this.progress;
     try {
       this.stream.setEncoding('utf8');
@@ -285,47 +289,46 @@ class OpenCodeAdapter {
           const json = frame.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('\n');
           if (!json) continue;
           const event = JSON.parse(json);
-          const data = event.data;
-          if (data?.sessionID !== this.sessionId) continue;
+          const data = event.data, acc = this.sessions.get(data?.sessionID);
+          if (!acc) continue;
+          const own = acc === this.acc;
           if (event.type === 'session.inbox.enqueued' && data.item?.type === 'synthetic') {
-            const meta = data.item.payload?.metadata;
-            if (meta?.source === 'shell' && meta.shellID) this.shellResults.set(meta.shellID, data.inboxID);
+            const meta = data.item.payload?.metadata, id = { shell: meta?.shellID, subagent: meta?.childID }[meta?.source];
+            if (id) this.shellResults.set(id, data.inboxID);
           }
-          let resumedShell;
-          if (event.type === 'session.execution.started') {
-            shellsAtStart = new Set(this.backgroundShells.keys());
-            const ready = [...shellsAtStart].filter(id => this.shellResults.has(id));
-            // With several enqueued results only inbox.delivered identifies
-            // which ones this execution consumed before a native interrupt.
-            if (ready.length === 1) resumedShell = ready[0];
+          if (event.type === 'session.execution.started' && own) {
             interruptSent = false;
             this.messageId = null;
             progress.retry = null;
             progress.activeCommand = null;
-          } else if (event.type === 'session.inbox.delivered' && !this.acc.terminal) {
-            resumedShell = [...shellsAtStart].find(id => this.shellResults.get(id) === data.inboxID);
-          }
-          if (resumedShell) {
-            if (progress.activeCommand === this.backgroundShells.get(resumedShell)) progress.activeCommand = null;
-            this.backgroundShells.delete(resumedShell);
-            this.shellResults.delete(resumedShell);
-            shellsAtStart.delete(resumedShell);
-            if (this.drainBackground && !interruptSent) {
-              interruptSent = true;
-              await this._interruptExecution({ resume: this.backgroundShells.size > 0 });
+          } else if (event.type === 'session.execution.started') {
+            // A subagent works again, for a follow-up or because its own background work ended, and will report again.
+            this.backgroundShells.set(data.sessionID, null);
+            this.shellResults.delete(data.sessionID);
+            if (this.drainBackground) await this._stop(data.sessionID);
+          } else if (event.type === 'session.inbox.delivered') {
+            const resumed = [...this.backgroundShells.keys()].find(id => this.shellResults.get(id) === data.inboxID);
+            if (resumed) {
+              if (progress.activeCommand === this.backgroundShells.get(resumed)) progress.activeCommand = null;
+              this.backgroundShells.delete(resumed);
+              this.shellResults.delete(resumed);
+              if (own && this.drainBackground && !interruptSent) {
+                interruptSent = true;
+                await this._interruptExecution({ resume: this.backgroundShells.size > 0 });
+              }
             }
           }
           const priorTerminal = this.acc.terminal;
-          this.acc.push(`data: ${JSON.stringify(event)}\n\n`);
-          if (event.type === 'session.step.started') { this._model(data.model); this.messageId = data.assistantMessageID; progress.retry = null; }
-          if (event.type === 'session.retry.scheduled') progress.retry = { attempt: data.attempt, at: data.at, error: data.error };
+          acc.push(`data: ${JSON.stringify(event)}\n\n`);
+          if (own && event.type === 'session.step.started') { this._model(data.model); this.messageId = data.assistantMessageID; progress.retry = null; }
+          if (own && event.type === 'session.retry.scheduled') progress.retry = { attempt: data.attempt, at: data.at, error: data.error };
           if (event.type.startsWith('session.tool.') || event.type === 'session.shell.started' || event.type === 'session.shell.ended') {
-            await this._shellActivity(event.type, data);
+            await this._shellActivity(event.type, data, acc);
           }
-          progress.activeCommand ||= this.backgroundShells.values().next().value ?? null;
+          progress.activeCommand ||= [...this.backgroundShells.values()].find(Boolean) ?? null;
           Object.assign(progress, { lastActivityAt: this.clock.now(), partialText: this.acc.snapshot().message, effectiveEffort: this.effectiveEffort });
           this.onProgress?.({ ...progress });
-          if (event.type === 'session.idle' || (this.acc.terminal && this.acc.terminal !== priorTerminal)) {
+          if ((own && event.type === 'session.idle') || (this.acc.terminal && this.acc.terminal !== priorTerminal)) {
             const status = this.acc.terminal?.status;
             if (this.cancelling && status === 'cancelled') return this._cancelled();
             if (this.backgroundShells.size && (status === 'completed' || (this.drainBackground && status === 'cancelled'))) execution++;
@@ -341,11 +344,16 @@ class OpenCodeAdapter {
     }
   }
 
-  async _shellActivity(type, data) {
+  async _shellActivity(type, data, acc) {
     const meta = data.metadata;
     const shellID = data.shellID || meta?.shellID;
-    const call = this.acc.toolCall(data.assistantMessageID, data.id);
+    const call = acc.toolCall(data.assistantMessageID, data.id);
     let shell = data;
+    // The call names its subagent before that one's first event (2.5.1, 2026-12-31).
+    if (call?.name === 'subagent' && meta?.sessionID) {
+      if (!this.sessions.has(meta.sessionID)) this.sessions.set(meta.sessionID, createTurnAccumulator(meta.sessionID));
+      if (type === 'session.tool.success' && meta.status === 'running') this.backgroundShells.set(meta.sessionID, null);
+    }
     if (type === 'session.tool.success' && call?.name === 'shell' && meta?.status === 'running' && meta.shellID) {
       // Optional in OpenCode's schema: a model that leaves it out waits for the command (2.5.1, 2026-12-31).
       if (call.input.background !== true) this.backgroundShells.set(meta.shellID, call.input.command);
@@ -355,7 +363,7 @@ class OpenCodeAdapter {
       shell = (await this._request('/shell/' + encodeURIComponent(shellID) + this.locationQuery)).data?.data;
     }
     if (Number.isInteger(shell?.pid) && shell.pid > 1) await this.supervisor.recordDescendant(shell.pid);
-    this.progress.activeCommand = ['session.tool.success', 'session.tool.failed', 'session.shell.ended'].includes(type)
+    if (acc === this.acc) this.progress.activeCommand = ['session.tool.success', 'session.tool.failed', 'session.shell.ended'].includes(type)
       ? null : shell?.command || data.input?.command || data.command || this.progress.activeCommand;
   }
 
@@ -402,7 +410,7 @@ class OpenCodeAdapter {
     return {
       outcome, nativeTurnId: this.nativeTurnId, effectiveEffort: this.effectiveEffort, text: (outcome === 'failed' ? texts.find(Boolean) : texts[0]) || '',
       error: outcome === 'failed' ? [idle, ...assistants].map(m => m?.error?.message).find(m => typeof m === 'string' && m.trim()) : undefined,
-      usage: sumUsage(spent.map(m => usageFromOpenCodeInfo({ ...m, modelID: m.model?.id }, 'opencode-server'))),
+      usage: this._usage(sumUsage(spent.map(m => usageFromOpenCodeInfo({ ...m, modelID: m.model?.id }, 'opencode-server')))),
       nativeRefs: { sessionId: this.sessionId, messageId: assistants[0]?.id || this.messageId || this.nativeTurnId },
       cause: outcome === 'completed' ? 'native_complete' : 'companion_error',
     };
@@ -412,17 +420,30 @@ class OpenCodeAdapter {
   _cancelled() {
     const { message, usage } = this.acc.snapshot();
     return { outcome: 'interrupted', nativeTurnId: this.nativeTurnId, text: message, cause: 'companion_error',
-      usage: this.acc.terminal && !this.acc.uncounted ? usage : { source: 'opencode-server', ...usage, partial: true },
+      usage: this._usage(usage, !this.acc.terminal || this.acc.uncounted),
       nativeRefs: { sessionId: this.sessionId, messageId: this.messageId || this.nativeTurnId } };
   }
 
-  async _interruptExecution({ resume = false } = {}) {
+  // Adds what the subagents spent. Only the events say it here: the session's own messages do not name it.
+  _usage(own, partial) {
+    const subagents = [...this.sessions.values()].filter(acc => acc !== this.acc && acc.sawEvent);
+    const usage = subagents.length ? sumUsage([own, ...subagents.map(acc => acc.snapshot().usage)]) : own;
+    return partial || subagents.some(acc => !acc.terminal || acc.uncounted) ? { source: 'opencode-server', ...usage, partial: true } : usage;
+  }
+
+  async _interruptExecution({ resume = false, sessionId = this.sessionId } = {}) {
     // With more cancelled results coming, OpenCode must resume pending steering
     // after interrupt. Its default parks the next synthetic result in the inbox.
-    const path = this.sessionPath + '/interrupt' + (resume ? '?resume=true' : '');
+    const path = '/session/' + encodeURIComponent(sessionId) + '/interrupt' + (resume ? '?resume=true' : '');
     const ack = (await this._request(path, { method: 'POST' })).data;
     if (typeof ack?.interrupted !== 'boolean') throw failure('InterruptUnacknowledged');
     return ack.interrupted;
+  }
+
+  // A subagent that has reported once and works again has no job to cancel, only a session (2.5.1, 2026-12-31).
+  _stop(id) {
+    return this.sessions.has(id) ? this._interruptExecution({ sessionId: id })
+      : this._request('/experimental/job/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
   }
 
   // `drain`: interrupt & send waits for the turn's own terminal (its stored usage,
@@ -439,8 +460,7 @@ class OpenCodeAdapter {
       // result and wakes a turn. Observe interrupts that turn and drains its end.
       this.drainBackground = true;
       try {
-        await Promise.all([...this.backgroundShells.keys()].filter(id => !this.shellResults.has(id))
-          .map(id => this._request('/experimental/job/' + encodeURIComponent(id) + '/cancel', { method: 'POST' })));
+        await Promise.all([...this.backgroundShells.keys()].filter(id => !this.shellResults.has(id)).map(id => this._stop(id)));
       } catch (error) { this.drainBackground = false; throw error; }
     }
   }

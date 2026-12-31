@@ -60,7 +60,8 @@ if (process.argv[2] === 'tool') {
   if (mode === 'crash') process.exit(1);
   if (mode === 'automations') await claimAutomations(process.env.FAKE_OPENCODE_DATABASE);
   if (mode === 'node-build') spawnSync(process.execPath, [import.meta.filename, PROGRAM], { stdio: 'inherit' });
-  const capture = mode === 'background' && JSON.parse(readFileSync(new URL('../fixtures/opencode-background-2.4.0.json', import.meta.url)))[process.env.FAKE_OPENCODE_CAPTURE || 'timeout'];
+  const captured = name => JSON.parse(readFileSync(new URL(`../fixtures/opencode-${name}.json`, import.meta.url)));
+  const capture = mode === 'background' && { ...captured('background-2.4.0'), ...captured('subagent-2.5.1') }[process.env.FAKE_OPENCODE_CAPTURE || 'timeout'];
   let replaySession, replayRunning;
   const store = join(dir, 'history.json');
   let sessions = {};
@@ -85,13 +86,13 @@ if (process.argv[2] === 'tool') {
     rows.push(toolRow); saveRows();
   }
   function replay(events) {
-    for (const { type, data } of events) {
+    for (const { type, data } of events) if (capture.child && data.sessionID === capture.child) emit(type, withPid(data)); else {
       if (type === 'session.execution.started') replayRunning = true;
       if (['session.execution.succeeded', 'session.execution.interrupted', 'session.execution.failed'].includes(type)) replayRunning = false;
-      emit(type, { ...data, sessionID: replaySession.id,
-        ...(data.metadata?.pid && { metadata: { ...data.metadata, pid: tool.pid } }) });
+      emit(type, { ...withPid(data), sessionID: replaySession.id });
     }
   }
+  function withPid(data) { return { ...data, ...(data.metadata?.pid && { metadata: { ...data.metadata, pid: tool.pid } }) }; }
   const finish = (outcome) => {
     if (!active) return;
     const { session, assistant, user } = active;
@@ -170,6 +171,7 @@ if (process.argv[2] === 'tool') {
     }
     const [, id, operation] = path.match(/^\/api\/session\/([^/]+)(?:\/(.+))?$/) || [];
     const session = sessions[id];
+    if (id === capture.child && operation === 'interrupt') return reply(200, { interrupted: true });
     if (!session) return reply(404, {});
     if (!operation && selectionWritten) {
       if (mode === 'model-read-lost') { req.socket.destroy(); return; }

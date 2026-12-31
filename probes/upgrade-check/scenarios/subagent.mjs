@@ -15,6 +15,7 @@ const agents = {
   // Codex's call returns at once, and a second one waits. No background: nothing wakes a parent that has ended its turn.
   codex: { name: 'spawn_agent', namespace: 'multi_agent_v1', args: { message: childPrompt },
     wait: ({ result }) => ({ call: { name: 'wait_agent', namespace: 'multi_agent_v1', args: { targets: [JSON.parse(result.text).agent_id] } } }) },
+  opencode: { name: 'subagent', args: { ...child, agent: 'general' } },
 };
 // Codex's newest models have other agent tools, whose subagent can start one of its own. It begins with a copy of its
 // parent's history, in which the call that started it reads "aborted". What a request brings back says whose it is.
@@ -26,9 +27,9 @@ function nested() {
 }
 
 export default {
-  tools: ['claude', 'codex', 'copilot', 'grok'],
+  tools: ['claude', 'codex', 'copilot', 'grok', 'opencode'],
   async play({ tool, env, send, script, status, end, signal }) {
-    const model = { copilot: env.COPILOT_MODEL }[tool], { name, args, background, namespace, wait } = agents[tool];
+    const model = { copilot: env.COPILOT_MODEL, opencode: 'fixture/fixture' }[tool], { name, args, background, namespace, wait } = agents[tool];
     // The parent gives its replies in order, and the last one to every later request: a CLI can retry a refusal. One that is
     // a function depends on the request.
     const run = async (parent, expected, seen, more) => {
@@ -60,6 +61,14 @@ export default {
       return result;
     };
     const call = { name, namespace, args }, start = [{ call }, ...(wait ? [wait] : [])];
+    // OpenCode has no call that waits: each returns at once, the turn ends, and the subagent's report starts the next one.
+    if (tool === 'opencode') {
+      await run([{ call }, { text: interim }, { text: finalText }], { status: 'completed', text: finalText }, Promise.withResolvers());
+      const { content } = await run([{ call }, { text: interim }, { status: 400, message: reason }], { status: 'failed' }, Promise.withResolvers());
+      assert.ok(content.includes(reason), "the lead did not get the model's reason for the failure: " + JSON.stringify(content));
+      return;
+    }
+
     await run([...start, { text: finalText }], { status: 'completed', text: finalText });
 
     const refused = await run([...start, { status: 400, message: reason }], { status: 'failed' });

@@ -1,0 +1,20 @@
+scenario: subagent
+tools: opencode
+expect: and does not say that it is incomplete
+undoes: this change. A subagent's tokens were not counted, and nothing marked the usage.
+
+diff --git a/bridge-server/adapters/opencode.mjs b/bridge-server/adapters/opencode.mjs
+--- a/bridge-server/adapters/opencode.mjs
++++ b/bridge-server/adapters/opencode.mjs
+@@ -426,9 +426,8 @@
+ 
+   // Adds what the subagents spent. Only the events say it here: the session's own messages do not name it.
+   _usage(own, partial) {
+-    const subagents = [...this.sessions.values()].filter(acc => acc !== this.acc && acc.sawEvent);
+-    const usage = subagents.length ? sumUsage([own, ...subagents.map(acc => acc.snapshot().usage)]) : own;
+-    return partial || subagents.some(acc => !acc.terminal || acc.uncounted) ? { source: 'opencode-server', ...usage, partial: true } : usage;
++    const usage = own;
++    return partial ? { source: 'opencode-server', ...usage, partial: true } : usage;
+   }
+ 
+   async _interruptExecution({ resume = false, sessionId = this.sessionId } = {}) {

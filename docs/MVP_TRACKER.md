@@ -73,8 +73,10 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
   changes the delay (opt-in); Codex offers no way to tell whether a window
   still shows a conversation (openai/codex#58423).
 - A native subagent acting as lead gets no wake. Use `companion_wait`.
-- The work summary, digest and live view of an OpenCode job leave out what a
-  subagent did (measured 2026-12-31 on 2.5.1 with a scripted model).
+- Interrupt & Send on OpenCode stops the running turn, not a subagent it started. The
+  subagent works on, but no longer holds the job. If the job ends first, the usage is
+  `partial`. Sent while the job only waits for the subagent, it stops the subagent
+  (2.5.1, 2026-12-31).
 - On Codex a bridge that cannot start keeps Codex from opening, because the
   plugin marks it required so a first turn never runs without its tools.
   Rerun `setup.sh --host codex`, or disable the plugin in `config.toml`.

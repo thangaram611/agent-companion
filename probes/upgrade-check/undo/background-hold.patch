@@ -6,8 +6,8 @@ undoes: accc949. A foreground command that outlasted its timeout did not hold th
 diff --git a/bridge-server/adapters/opencode.mjs b/bridge-server/adapters/opencode.mjs
 --- a/bridge-server/adapters/opencode.mjs
 +++ b/bridge-server/adapters/opencode.mjs
-@@ -347,7 +347,7 @@ class OpenCodeAdapter {
-     let shell = data;
+@@ -356,7 +356,7 @@
+     }
      if (type === 'session.tool.success' && call?.name === 'shell' && meta?.status === 'running' && meta.shellID) {
        // Optional in OpenCode's schema: a model that leaves it out waits for the command (2.5.1, 2026-12-31).
 -      if (call.input.background !== true) this.backgroundShells.set(meta.shellID, call.input.command);
