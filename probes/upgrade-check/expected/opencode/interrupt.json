@@ -154,6 +154,18 @@
           "signals": "<count>",
           "survivors": 0
         },
+        "usage": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 0,
+          "cost": 0,
+          "cost_unit": "usd",
+          "input_tokens": 11,
+          "model": "fixture",
+          "output_tokens": 7,
+          "reasoning_output_tokens": 0,
+          "source": "opencode-server",
+          "total_tokens": 18
+        },
         "work_summary": {
           "commands": [
             {
@@ -229,6 +241,18 @@
         "kind": "sqlite",
         "path": "<root>/opencode/home/.local/share/opencode/opencode.db",
         "session_id": "<session 2>"
+      },
+      "usage": {
+        "cache_write_input_tokens": 0,
+        "cached_input_tokens": 0,
+        "cost": 0,
+        "cost_unit": "usd",
+        "input_tokens": 11,
+        "model": "fixture",
+        "output_tokens": 7,
+        "reasoning_output_tokens": 0,
+        "source": "opencode-server",
+        "total_tokens": 18
       }
     }
   }

@@ -10,6 +10,8 @@ export function parseOpenCodeModel(raw) {
 }
 
 // OpenCode 2.x session events identify their session in data.sessionID.
+// A continuation is a new execution of the same prompt: its text starts again, and its steps' usage adds
+// up with that of the executions before it.
 export function createTurnAccumulator(sessionId) {
   let pending = '';
   // Assistant messages keep their text and reasoning parts by ordinal.
@@ -41,6 +43,7 @@ export function createTurnAccumulator(sessionId) {
         if (data.error) messageError = data.error.message;
         terminal = { status };
       }
+      if (type === 'session.execution.started') terminal = latestMessage = messageError = null;
       return;
     }
     const id = data.assistantMessageID;
@@ -48,7 +51,7 @@ export function createTurnAccumulator(sessionId) {
     const message = ensureMessage(id);
     latestMessage = message;
     if (type === 'session.step.started') message.model = data.model?.id;
-    if (type === 'session.step.ended') {
+    if (type === 'session.step.ended' || type === 'session.step.failed') {
       const usage = usageFromOpenCodeInfo({ ...data, modelID: message.model }, 'opencode-server');
       if (usage) usageByMessage.set(id, usage);
       if (data.error) messageError = data.error.message;
@@ -85,6 +88,8 @@ export function createTurnAccumulator(sessionId) {
     toolCall(messageId, id) { return messages.get(messageId)?.tools.get(id); },
     get terminal() { return terminal; },
     get sawEvent() { return sawEvent; },
+    // The model has said something in a step that has not reported its tokens, or ended without them.
+    get uncounted() { return [...messages].some(([id, m]) => !usageByMessage.has(id) && m.textParts.size + m.reasoning.size + m.tools.size > 0); },
     snapshot() {
       const out = {
         message: truncateChars(partText(latestMessage?.textParts), MAX_SUMMARY_CHARS),

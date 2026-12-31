@@ -55,6 +55,23 @@ test('a tool-only answer keeps reasoning separate and usage arrives at step end'
   assert.equal(snapshot.usage.input_tokens, 7012);
 });
 
+test('usage adds up over executions and counts a step that an interrupt cut off; text starts again', () => {
+  const acc = createTurnAccumulator(V2.sessionId), at = type => V2.events.find(e => e.type === type);
+  feed(acc, V2.events.map(frame));
+  const { input_tokens } = acc.snapshot().usage;
+  const event = (type, data) => frame({ type: 'session.' + type, data: { sessionID: V2.sessionId, ...data } });
+  feed(acc, [event('execution.started')]);
+  assert.deepEqual([acc.terminal, acc.snapshot().message, acc.snapshot().usage.input_tokens], [null, '', input_tokens]);
+  feed(acc, [event('step.started', { assistantMessageID: 'cut' }), event('tool.input.started', { assistantMessageID: 'cut', id: 'call', name: 'shell' })]);
+  assert.equal(acc.uncounted, true, 'the model has said something, and its tokens are not known');
+  feed(acc, [event('step.failed', { assistantMessageID: 'cut', tokens: at('session.step.ended').data.tokens, error: { message: 'Step interrupted' } }), event('execution.interrupted')]);
+  assert.equal(acc.uncounted, false);
+  assert.equal(acc.snapshot().usage.input_tokens, input_tokens + 7012);
+  assert.equal(acc.terminal.status, 'cancelled');
+  feed(acc, [event('step.started', { assistantMessageID: 'silent' }), event('step.failed', { assistantMessageID: 'silent' })]);
+  assert.equal(acc.uncounted, false, 'a model that said nothing answered no call');
+});
+
 test('split SSE frames assemble text across ordinals', () => {
   const acc = createTurnAccumulator(V2.sessionId);
   const ended = V2.events.find(e => e.type === 'session.text.ended');

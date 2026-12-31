@@ -236,7 +236,7 @@ class OpenCodeAdapter {
       this.nativeTurnId = null; this.messageId = null; this.steerIds = new Set();
       this.backgroundShells = new Map(); // shellID -> command, until its continuation starts
       this.shellResults = new Map(); // shellID -> inboxID, possibly enqueued before tool success
-      this.drainBackground = false;
+      this.drainBackground = false; this.cancelling = false;
       this.progress = { lastActivityAt: null, activeCommand: null, retry: null, partialText: '' };
       this.acc = createTurnAccumulator(this.sessionId);
       // Subscribe first; fast terminal events can precede the admission reply.
@@ -299,7 +299,6 @@ class OpenCodeAdapter {
             // which ones this execution consumed before a native interrupt.
             if (ready.length === 1) resumedShell = ready[0];
             interruptSent = false;
-            this.acc = createTurnAccumulator(this.sessionId);
             this.messageId = null;
             progress.retry = null;
             progress.activeCommand = null;
@@ -326,8 +325,9 @@ class OpenCodeAdapter {
           progress.activeCommand ||= this.backgroundShells.values().next().value ?? null;
           Object.assign(progress, { lastActivityAt: this.clock.now(), partialText: this.acc.snapshot().message, effectiveEffort: this.effectiveEffort });
           this.onProgress?.({ ...progress });
-          if (event.type === 'session.idle' || this.acc.terminal !== priorTerminal) {
+          if (event.type === 'session.idle' || (this.acc.terminal && this.acc.terminal !== priorTerminal)) {
             const status = this.acc.terminal?.status;
+            if (this.cancelling && status === 'cancelled') return this._cancelled();
             if (this.backgroundShells.size && (status === 'completed' || (this.drainBackground && status === 'cancelled'))) execution++;
             else return await this._terminal(execution);
           }
@@ -335,6 +335,7 @@ class OpenCodeAdapter {
       }
       throw failure('ProviderLost');
     } catch (cause) {
+      if (this.cancelling) return this._cancelled();
       if (cause.code?.startsWith('ModelSelection')) throw cause;
       throw failure('ProviderLost', cause);
     }
@@ -407,6 +408,14 @@ class OpenCodeAdapter {
     };
   }
 
+  // What a cancelled job reports, from the events alone: the close that follows would tear down a read of the store.
+  _cancelled() {
+    const { message, usage } = this.acc.snapshot();
+    return { outcome: 'interrupted', nativeTurnId: this.nativeTurnId, text: message, cause: 'companion_error',
+      usage: this.acc.terminal && !this.acc.uncounted ? usage : { source: 'opencode-server', ...usage, partial: true },
+      nativeRefs: { sessionId: this.sessionId, messageId: this.messageId || this.nativeTurnId } };
+  }
+
   async _interruptExecution({ resume = false } = {}) {
     // With more cancelled results coming, OpenCode must resume pending steering
     // after interrupt. Its default parks the next synthetic result in the inbox.
@@ -417,14 +426,15 @@ class OpenCodeAdapter {
   }
 
   // `drain`: interrupt & send waits for the turn's own terminal (its stored usage,
-  // no stale events); stop publishes the acknowledgement at once.
+  // no stale events); a cancel gives it 400 ms.
   async interrupt({ drain = false } = {}) {
     if (!this.sessionId || this.terminal) return;
     if (this.channel.signal.aborted) throw failure('ProviderLost');
+    if (!drain) return this._cancel();
     // The server can already be idle while its execution end is still in flight.
-    const betweenTurns = drain && this.backgroundShells?.size && this.acc.terminal;
+    const betweenTurns = this.backgroundShells?.size && this.acc.terminal;
     const interrupted = betweenTurns ? false : await this._interruptExecution();
-    if (drain && !interrupted && this.backgroundShells?.size) {
+    if (!interrupted && this.backgroundShells?.size) {
       // Idle execution interrupts are no-ops. Cancelling a job enqueues its
       // result and wakes a turn. Observe interrupts that turn and drains its end.
       this.drainBackground = true;
@@ -432,15 +442,19 @@ class OpenCodeAdapter {
         await Promise.all([...this.backgroundShells.keys()].filter(id => !this.shellResults.has(id))
           .map(id => this._request('/experimental/job/' + encodeURIComponent(id) + '/cancel', { method: 'POST' })));
       } catch (error) { this.drainBackground = false; throw error; }
-      return;
     }
-    if (interrupted && !drain) {
-      // Native acknowledgement is also an abort outcome. Publish it before
-      // close can tear down a pending SSE/transcript read during owner stop.
-      const snapshot = this.acc?.snapshot();
-      this.resolveInterrupt?.({ outcome: 'interrupted', nativeTurnId: this.nativeTurnId, text: snapshot?.message || '', usage: snapshot?.usage,
-        nativeRefs: { sessionId: this.sessionId, messageId: this.messageId || this.nativeTurnId }, cause: 'companion_error' });
-    }
+  }
+
+  // OpenCode says what the cut-off step spent only as the turn ends. In a git repository it takes a snapshot first:
+  // 5 ms after the interrupt became 175 to 440 ms (2.5.1, 2026-12-31). The controller gives all of this 500 ms.
+  async _cancel() {
+    this.cancelling = true;
+    const publish = () => this.resolveInterrupt?.(this._cancelled());
+    const timer = this.clock.setTimeout(publish, 400);
+    try {
+      if (await this._interruptExecution()) await this.observation;
+      else publish(); // No turn runs that could still end, as while a held command does.
+    } finally { this.clock.clearTimeout(timer); }
   }
 
   async close() {

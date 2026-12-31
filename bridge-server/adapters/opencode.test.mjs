@@ -304,6 +304,49 @@ test('native interrupt records the tool PID and yields interrupted with the owne
   assert.ok(result.stopEvidence.protocol.every(p => p.acknowledged));
 });
 
+const cancel = (h, sent) => h.controller.cancel({ thread: 'child', jobId: sent.jobId });
+test('a cancelled job counts every step, the one that the cancel cut off too', async t => {
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'interventions' });
+  const sent = await h.send();
+  await intervene(h, sent, 'steer', 'second step');
+  const { usage, stopEvidence, cause } = await h.settle(cancel(h, sent));
+  assert.deepEqual([usage?.input_tokens, usage?.output_tokens, usage?.cost, usage?.partial], [7 + 11, 2 + 3, 0.03, undefined]);
+  assert.equal(cause, 'owner_stop');
+  assert.ok(stopEvidence.protocol.every(p => p.acknowledged));
+});
+
+for (const steered of [false, true]) test(`a cancelled job whose turn has not ended 400 ms later says that its usage is incomplete (a step before it: ${steered})`, async t => {
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'interventions', FAKE_OPENCODE_DEFER_INTERRUPT: '1' });
+  const sent = await h.send();
+  if (steered) await intervene(h, sent, 'steer', 'second step');
+  const cancelling = cancel(h, sent), closed = t.mock.method(h.adapters[0], 'close');
+  await until(() => h.requests().some(r => r.path?.endsWith('/interrupt')));
+  await h.clock.advance(399);
+  assert.equal(closed.mock.callCount(), 0);
+  await h.clock.advance(1);
+  const { usage, text, outcome, stopEvidence } = await h.settle(cancelling);
+  assert.deepEqual([outcome, text], ['interrupted', steered ? 'steered: second step' : 'answer: hello']);
+  assert.deepEqual([usage?.partial, usage?.input_tokens], [true, steered ? 7 : undefined]);
+  assert.ok(stopEvidence.protocol.every(p => p.acknowledged), 'the controller gives the interrupt 500 ms');
+});
+
+test('a job whose OpenCode dies while it is cancelled keeps what was reported and says that it is incomplete', async t => {
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'interventions', FAKE_OPENCODE_DEFER_INTERRUPT: '1' });
+  const sent = await h.send();
+  await intervene(h, sent, 'steer', 'second step');
+  const cancelling = cancel(h, sent);
+  await until(() => h.requests().some(r => r.path?.endsWith('/interrupt')));
+  process.kill(h.records.readJob(sent.jobId).processes.pid, 'SIGKILL');
+  const { usage, outcome } = await h.settle(cancelling);
+  assert.deepEqual([outcome, usage?.input_tokens, usage?.partial], ['interrupted', 7, true]);
+});
+
+test('a job cancelled in the middle of an answer says that its usage is incomplete, because OpenCode gives no tokens for it', async t => {
+  const h = setup(t, { FAKE_OPENCODE_MODE: 'interventions', FAKE_OPENCODE_CUT_ANSWER: '1' });
+  const { usage, text } = await h.settle(cancel(h, await h.send()));
+  assert.deepEqual([usage, text], [{ source: 'opencode-server', partial: true }, 'answer: hello']);
+});
+
 test('retry is progress and interrupting one private runtime leaves its sibling running', async t => {
   const h = setup(t, { FAKE_OPENCODE_MODE: 'retry' });
   const one = await h.send();
@@ -739,6 +782,21 @@ for (const stop of ['cancel', 'bridge loss']) test(`OpenCode ${stop} during a sh
   assert.equal(result.cause, stop === 'cancel' ? 'owner_stop' : 'bridge_loss');
   assert.equal(result.stopEvidence.gone, true);
   assert.ok(owned.every(p => !pidAlive(p.pid)));
+  // Every step of the ended turn has reported, and the lost bridge asks nobody.
+  if (stop === 'cancel') assert.deepEqual([result.usage?.input_tokens, result.usage?.partial], [518 + 316, undefined]);
+});
+
+test('a job cancelled in the continuation of a held command counts the turn before it', async t => {
+  const h = await backgroundJob(t);
+  const end = h.continuation.findIndex(e => e.type === 'session.step.ended');
+  await h.replay(h.continuation.slice(0, end));
+  await until(() => !h.adapter.acc.terminal);
+  const cancelling = cancel(h, h.sent);
+  await until(() => h.requests().some(r => r.path?.endsWith('/interrupt')));
+  const { data } = h.continuation[end];
+  await h.replay([{ type: 'session.step.failed', data }, { type: 'session.execution.interrupted', data: {} }]);
+  const { usage, outcome } = await h.settle(cancelling);
+  assert.deepEqual([outcome, usage?.input_tokens, usage?.partial], ['interrupted', 518 + 316 + 393, undefined]);
 });
 
 test('OpenCode waits for the last of two timeout shells and reports its continuation failure', async t => {

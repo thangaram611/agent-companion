@@ -7,4 +7,4 @@ export const usedOperations = [
   'GET /api/session/{sessionID}/message', 'POST /api/session/{sessionID}/interrupt',
   'POST /api/experimental/job/{id}/cancel',
 ];
-export const usedEvents = /^session\.(tool\.|execution\.|inbox\.(delivered|enqueued)$|step\.(started|ended)$|shell\.(started|ended)$|retry\.scheduled$|(text|reasoning)\.(delta|ended)$|idle$)/;
+export const usedEvents = /^session\.(tool\.|execution\.|inbox\.(delivered|enqueued)$|step\.(started|ended|failed)$|shell\.(started|ended)$|retry\.scheduled$|(text|reasoning)\.(delta|ended)$|idle$)/;

@@ -1,0 +1,19 @@
+scenario: interrupt
+tools: opencode
+expect: The cancelled job's usage does not count them and does not say that it is incomplete
+undoes: this change. A cancelled job's result was built as OpenCode acknowledged the interrupt, before it said what the cut-off step had spent, so the usage left that step out and nothing marked it.
+
+diff --git a/bridge-server/adapters/opencode.mjs b/bridge-server/adapters/opencode.mjs
+--- a/bridge-server/adapters/opencode.mjs
++++ b/bridge-server/adapters/opencode.mjs
+@@ -452,8 +452,8 @@
+     const publish = () => this.resolveInterrupt?.(this._cancelled());
+     const timer = this.clock.setTimeout(publish, 400);
+     try {
+-      if (await this._interruptExecution()) await this.observation;
+-      else publish(); // No turn runs that could still end, as while a held command does.
++      await this._interruptExecution();
++      this.resolveInterrupt?.({ ...this._cancelled(), usage: this.acc.snapshot().usage });
+     } finally { this.clock.clearTimeout(timer); }
+   }
+ 

@@ -109,7 +109,9 @@ if (process.argv[2] === 'tool') {
     session.messages.push(idle);
     session.outcome = outcome;
     save();
-    emit('session.step.ended', { sessionID: session.id, assistantMessageID: assistant.id, ...assistant, finish: 'stop' });
+    // A step that an interrupt cut off says its tokens as it fails, and none when the model was in the middle of its answer.
+    if (process.env.FAKE_OPENCODE_CUT_ANSWER === '1') delete assistant.tokens;
+    emit(outcome === 'interrupted' ? 'session.step.failed' : 'session.step.ended', { sessionID: session.id, assistantMessageID: assistant.id, ...assistant, finish: 'stop' });
     emit(`session.execution.${outcome}`, { sessionID: session.id, inputID: user.id });
     active = null;
   };
@@ -190,9 +192,10 @@ if (process.argv[2] === 'tool') {
     if (operation === 'interrupt' && capture && !active) return reply(200, { interrupted: replayRunning });
     if (operation === 'interrupt') {
       if (tool && tool.exitCode === null) { tool.kill(); await once(tool, 'exit'); }
-      const interrupted = Boolean(active);
-      if (interrupted && process.env.FAKE_OPENCODE_DEFER_INTERRUPT !== '1') finish('interrupted');
-      return reply(200, { interrupted });
+      reply(200, { interrupted: Boolean(active) });
+      // OpenCode 2.5.1 ends the turn a few milliseconds after it has acknowledged the interrupt.
+      if (process.env.FAKE_OPENCODE_DEFER_INTERRUPT !== '1') setTimeout(finish, 5, 'interrupted');
+      return;
     }
     if (operation !== 'prompt') return reply(404, {});
     if (capture && !replaySession) {
@@ -205,12 +208,14 @@ if (process.argv[2] === 'tool') {
       // A steer is a new stored user message between steps of the same run.
       active.assistant.tokens = { input: 7, output: 2 };
       active.assistant.cost = 0.02;
+      emit('session.step.ended', { sessionID: id, assistantMessageID: active.assistant.id, ...active.assistant });
       session.messages.push(user);
       const assistant = { id: 'msg_' + randomUUID(), type: 'assistant', model: { ...defaults },
         content: [{ type: 'text', text: 'steered: ' + body.text }] };
       session.messages.push(assistant); active.assistant = assistant; save();
       emit('session.inbox.delivered', { sessionID: id, inboxID: user.id });
       emit('session.step.started', { sessionID: id, assistantMessageID: assistant.id, model: assistant.model });
+      emit('session.text.delta', { sessionID: id, assistantMessageID: assistant.id, ordinal: 0, delta: assistant.content[0].text });
       if (process.env.FAKE_OPENCODE_FINISH_BEFORE_STEER_ACK === '1') finish('succeeded');
       return reply(200, { data: { ...user, sessionID: id,
         delivery: process.env.FAKE_OPENCODE_STEER_DELIVERY || 'steer' } });
