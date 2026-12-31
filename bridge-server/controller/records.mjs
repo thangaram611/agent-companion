@@ -152,12 +152,13 @@ export class Records {
       return { from, mode, text, at };
     });
   }
-  list(kind) {
+  ids(kind) {
     let files;
     try { files = readdirSync(join(this.dir, kind)); }
     catch (err) { if (err.code === 'ENOENT') return []; throw err; }
-    return files.filter(f => f.endsWith('.json')).map(f => this.read(kind, f.slice(0, -5)));
+    return files.filter(f => f.endsWith('.json')).map(f => f.slice(0, -5));
   }
+  list(kind) { return this.ids(kind).map(id => this.read(kind, id)); }
   listJobs() { return this.list('jobs'); }
   listThreads() { return this.list('threads'); }
   _write(kind, id, data) {

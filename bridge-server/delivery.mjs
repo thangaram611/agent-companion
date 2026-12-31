@@ -22,6 +22,7 @@ function mark(session) {
 }
 
 const receipt = (records, id) => records.path('results', id) + '.delivery';
+export const isDelivered = (records, id) => existsSync(receipt(records, id));
 
 export function needsStartupWake(records, job) {
   return !existsSync(receipt(records, job.jobId))

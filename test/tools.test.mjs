@@ -5,12 +5,14 @@ import { symlinkSync, realpathSync, readFileSync, writeFileSync, mkdirSync, exis
 import { join } from 'node:path';
 import { writeUiLauncher } from '../lib/ui-launcher.mjs';
 import { writeCompanionDefaults, writeCompanionChecks } from '../lib/state.mjs';
-import { hookAnswer, wakeNotice, toolName } from '../bridge-server/delivery.mjs';
+import { hookAnswer, toolAnswer, wakeNotice, toolName } from '../bridge-server/delivery.mjs';
+import { Records } from '../bridge-server/controller/records.mjs';
 import { decodeTool } from './tool-call.mjs';
 import { listCompanionIds } from '../lib/companion-registry.mjs';
 import { HOSTS } from '../lib/hosts/index.mjs';
 import { setupController, fakeAdapter, diskSnapshot, deferred } from './controller/helpers.mjs';
-import { tools, dispatch, createBridgeController, recoverController } from '../bridge-server/tools.mjs';
+import { tools, dispatch, createBridgeController, recoverController, readDigestResource } from '../bridge-server/tools.mjs';
+import { createJobSource } from '../bridge-server/ui/jobs.mjs';
 import { ProcessSupervisor } from '../bridge-server/controller/process-supervisor.mjs';
 
 import pkg from '../bridge-server/package.json' with { type: 'json' };
@@ -703,6 +705,59 @@ test('a start counts the saved results it leaves alone in one line, and a result
     { event: 'wake.ineligible', jobs: 10, host: 'opencode', transport: 'none', reason: 'other_directory' },
     { event: 'wake.transport', ...unread, reason: 'fixture_sent' },
   ]);
+});
+
+// Measured 2026-12-31 on a real state: 1,117 of 1,417 jobs were delivered, and each start parsed 63 MB of job records.
+test('a start reads the job record of a delivered result only when its processes were not proven gone', async t => {
+  const h = fixture({ createController: createBridgeController, createSupervisor: () => ({ verifyGone: async () => ({ gone: true, survivors: [] }) }) });
+  for (const [jobId, gone, delivered] of [['delivered', true, true], ['unproven', false, true], ['waiting', true, false]]) {
+    const job = h.records.begin({ thread: 'of-' + jobId, lead: { ...main, host: 'claude' }, companion: 'claude', cwd: h.dir, text: 'work', jobId, now: h.clock.now() }, 0);
+    h.records.writeResult({ ...job, outcome: 'completed', cause: 'native_complete', text: 'answer', stopEvidence: { gone }, finishedAt: h.clock.now() });
+    h.records.writeJob({ ...job, state: gone ? 'closed' : 'unknown', cleanup: { gone }, processes: { pid: 91001, processes: [] } });
+    if (delivered) await h.call('wait', { job_id: jobId });
+  }
+  const lines = newLines(), read = t.mock.method(h.records, 'read');
+  await recoverController(h.controller);
+  const parsed = read.mock.calls.filter(call => call.arguments[0] === 'jobs').map(call => call.arguments[1]);
+  assert.deepEqual([...new Set(parsed)].sort(), ['unproven', 'waiting']);
+  assert.equal(h.records.readJob('unproven').state, 'closed', 'the start still checks its processes again');
+  assert.deepEqual(lines(), [{ event: 'startup.results', found: 2, skipped: { claude: { no_startup_wake: 2 } } }]);
+});
+
+test('a delivered result that a start passed over still answers every reader and takes a follow-up', async () => {
+  const before = fixture({ createController: createBridgeController });
+  const { thread, job_id } = await before.send();
+  await before.finish(job_id);
+  await before.call('wait', { job_id });
+  const h = fixture({ createController: createBridgeController, dir: before.dir });
+  await recoverController(h.controller);
+  assert.deepEqual((await h.call('status')).threads.map(row => [row.thread, row.job_id, row.state]), [[thread, job_id, 'completed']]);
+  for (const ref of [{ job_id }, { thread }]) assert.equal((await h.call('status', ref)).status, 'completed');
+  assert.match((await h.raw('read', { thread, after: '' })).content[0].text, /answer/);
+  assert.equal((await h.call('wait', { job_id })).content, 'answer');
+  assert.match(readDigestResource('job-digest://' + job_id, h.controller).contents[0].text, new RegExp(job_id));
+  assert.deepEqual(createJobSource({ dirs: [{ host: 'claude', dir: h.dir }] }).list().map(job => [job.record.jobId, job.status]), [[job_id, 'completed']]);
+  assert.equal((await h.call('send', { thread, task: 'next' })).status, 'still_running');
+});
+
+for (const host of ['claude', 'opencode']) test(`a ${host} result that another bridge delivers while this one starts is neither announced nor woken for`, async t => {
+  const h = fixture({ createController: createBridgeController });
+  t.mock.method(HOSTS[host], 'wakeStatus', async () => ({ wake: 'fixture', reason: null }));
+  const wake = t.mock.method(HOSTS[host], 'wake', async () => {});
+  const lead = { host, session: 'raced-' + host, agent: null }, news = join(process.env.AGENT_RUNTIME_DIR, 'news', lead.session);
+  const job = h.records.begin({ thread: 'raced', lead, companion: 'claude', cwd: h.dir, text: 'work', jobId: 'raced', now: h.clock.now() }, 0);
+  h.records.writeResult({ ...job, outcome: 'completed', cause: 'native_complete', text: 'answer', stopEvidence: { gone: true }, finishedAt: h.clock.now() });
+  const other = new Records({ dir: h.dir });
+  // This bridge has found no receipt when it reads the job.
+  t.mock.method(h.records, 'read', (kind, id) => {
+    if (kind === 'jobs' && !existsSync(other.path('results', id) + '.delivery')) toolAnswer(other, other.readResult(id));
+    return other.read(kind, id);
+  });
+  await recoverController(h.controller);
+  await h.clock.flush();
+  assert.equal(existsSync(other.path('results', 'raced') + '.delivery'), true);
+  assert.equal(existsSync(news), false);
+  assert.equal(wake.mock.callCount(), 0);
 });
 
 for (const [name, writer, act, cause] of [

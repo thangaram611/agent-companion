@@ -7,9 +7,9 @@ import { lastCompanionChecks, currentCompanionChecks, readyLabel, probePermissio
 import { defaultCompanionInfo, getCompanion, COMPANIONS, modelHint, listCompanionIds } from '../lib/companion-registry.mjs';
 import { lastRuns, lastVerifiedTimes, verificationSummary } from './last-runs.mjs';
 import { getCodexContractStatus } from './adapters/codex.mjs';
-import { jobStatus, publish, needsStartupWake, toolAnswer, wakeNotice, readCall, postHeader, threadPosts, toolName } from './delivery.mjs';
+import { jobStatus, isDelivered, publish, needsStartupWake, toolAnswer, wakeNotice, readCall, postHeader, threadPosts, toolName } from './delivery.mjs';
 import { Controller } from './controller/controller.mjs';
-import { Records, firstLine, isCompanionSession } from './controller/records.mjs';
+import { Records, firstLine, isClosed, isCompanionSession } from './controller/records.mjs';
 import { createProviders } from './providers.mjs';
 import { log, logJob } from './validation.mjs';
 import { renderDigest } from '../lib/digest.mjs';
@@ -653,7 +653,11 @@ function followHandoff(active, job, looks = 60) {
 export async function recoverController(active) {
   const notices = new Map(), skipped = {};
   let found = 0;
-  for (const job of active.records.listJobs()) {
+  for (const id of active.records.ids('jobs')) {
+    // A lead has had this result and its processes are gone: there is nothing to recover, publish or wake for.
+    // The job's own record is not read, because it can hold megabytes and most jobs of a state are such jobs.
+    if (isDelivered(active.records, id) && isClosed(null, active.records.readResult(id))) continue;
+    const job = active.records.readJob(id);
     const threadRecord = active.records.readThread(job.thread);
     if (threadRecord?.jobId === job.jobId && job.state !== 'closed') {
       await active.recover({ thread: job.thread });
@@ -674,7 +678,7 @@ export async function recoverController(active) {
     if (!notices.has(lead.session)) notices.set(lead.session, { lead, jobs: [] });
     notices.get(lead.session).jobs.push(job);
   }
-  // Every start finds every saved result again. A line for each pushed the real events out of the log within a few starts.
+  // A start finds the results without a receipt again each time. A line for each pushed the real events out of the log within a few starts.
   log('INFO', { event: 'startup.results', found, skipped });
   for (const { lead, jobs } of notices.values()) void wakeJobs(active.records, jobs, lead, active.env, true);
 }
