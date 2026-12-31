@@ -1,7 +1,7 @@
 scenario: bridge-lost
 tools: claude
-expect: the message that waited when the bridge closed reached the model
-undoes: this change. The bridge handed a queued message to Claude's own queue at once, and Claude started it after its bridge had closed.
+expect: what the new bridge says of the messages that waited
+undoes: b3b737f. The bridge handed a queued message to Claude's own queue at once, so a lost job could not say that the model never had it.
 
 diff --git a/bridge-server/adapters/claude.mjs b/bridge-server/adapters/claude.mjs
 --- a/bridge-server/adapters/claude.mjs

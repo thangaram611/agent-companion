@@ -316,9 +316,15 @@ Claude starts it within about 1 ms as a turn of its own and saves it like any pr
 The request only cuts that turn off: on 2.1.358 its model call still went out in 3 of 76 runs, and none ran a command.
 The thread's next job has the steer in its history (25 of 25 runs), also when the bridge waits for Claude's `cancelled`
 report before it closes Claude (18 of 18). A steer that Claude started during the stop reads
-`unanswered`, because the model may have had it. After a bridge loss nobody withdraws it, so it always reads
-`unanswered`: Claude still gives it to the model if the running command or answer ends before the cleanup stops Claude
-(78 of 78 runs on 2.1.358).
+`unanswered`, because the model may have had it.
+
+A closing bridge withdraws it too, before the handoff and without waiting for Claude's answer, so it reads `unanswered`.
+Until 2026-12-31 it did not, and Claude gave the steer to the model in 78 of 78 runs on 2.1.358 if the running command or
+answer ended before the cleanup stopped Claude. Since then the model got it in 0 of 54 runs with the turn still running at
+the close. A turn that ends in the last milliseconds before the close can still start it. A killed bridge withdraws
+nothing: Claude gave the steer to the model, and ran its command, in 9 of 9 runs. Codex, OpenCode and Copilot also hold a
+steer themselves, and there a closing bridge leaves it. Their models still got it after the close in
+7 of 24, 22 of 24 and 5 of 16 runs, and its command ran in 0, 11 and 5 (0.180.0, 2.5.1, 1.0.129).
 
 The result lists each turn's answer once, labelled with the message(s) it answers,
 and sums per-turn usage. The terminal envelope's optional `meta.interventions`

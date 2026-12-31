@@ -311,6 +311,29 @@ test('a steer that waits in the companion when the bridge goes is unanswered, be
   assert.deepEqual(h.records.readJob(jobId).interventions.map(i => i.state), ['unanswered', 'not_delivered']);
 });
 
+// The companion's report comes after the handoff, if at all, so the result cannot say `not_delivered`.
+for (const answer of ['never comes', 'is a refusal']) test(`a closed bridge takes back the message that the companion holds before the handoff, and the answer ${answer}`, async t => {
+  const h = setup(t, undefined, true), { jobId } = await h.send(), writers = [];
+  await h.input(jobId, 'steer');
+  h.adapter.holdsInput = () => true;
+  h.adapter.interrupt = async (...args) => {
+    writers.push([args, h.records.readJob(jobId).writer]);
+    if (answer === 'is a refusal') throw new Error('interrupt_failed');
+    return new Promise(() => {});
+  };
+  const [handoff] = await h.controller.bridgeLost();
+  assert.deepEqual([handoff.state, writers], ['cleanup_pending', [[[], 'controller']]]);
+  assert.equal(h.records.readJob(jobId).interventions[0].state, 'unanswered');
+});
+
+test('a closed bridge sends nothing to a companion that holds no message', async t => {
+  const h = setup(t, undefined, true), { jobId } = await h.send();
+  await h.input(jobId, 'queue');
+  h.adapter.holdsInput = () => false;
+  await h.controller.bridgeLost();
+  assert.deepEqual(h.calls.filter(([name]) => name === 'interrupt'), []);
+});
+
 test('failed steered turn appears once and its steer is unanswered', async t => {
   const h = setup(t), { jobId } = await h.send();
   await h.input(jobId, 'steer'); await h.finish('failed', 'provider failed');

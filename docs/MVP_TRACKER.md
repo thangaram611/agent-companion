@@ -132,6 +132,9 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
 - In-flight survival across bridge replacement is deliberately given up.
   SIGINT/SIGTERM/EOF trigger watcher handoff; uncatchable bridge SIGKILL cannot
   execute that handoff. Startup never adopts a live/unverified tree.
+- A steer that still waits in the companion when the bridge is lost can reach the model afterwards, and its
+  commands can run until the cleanup stops the companion. On Claude a closing bridge withdraws it first and only a killed
+  one cannot. On Codex, OpenCode and Copilot nothing withdraws it (2026-12-31).
 - After a reconnect an idle Claude, Codex or Copilot lead is not woken for a job lost with the old
   bridge. It learns of the job at its next prompt or tool call (2026-12-24).
 - A job is not followed if its old bridge was still alive when the new one looked and handed the

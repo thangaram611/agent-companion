@@ -217,6 +217,28 @@ for (const [scenario, modes] of [['holds', ['steer', 'queue']], ['holds-refused'
     assert.deepEqual(result.interventions.map(input => input.state), modes.map(() => 'not_delivered'));
   });
 
+for (const mode of ['steer', 'interrupt']) test(`Claude starts no ${mode} message that it still holds when the bridge closes`, async t => {
+  const h = setup(t, { scenario: 'holds' });
+  const controller = new Controller({ env: h.env, records: new Records({ dir: join(h.dir, 'records') }), createSupervisor: h.createSupervisor,
+    launchWatcher: async () => ({ pid: 123 }), providers: { claude: { enabled: true, ready: true, create: () => h.create() } } });
+  const { jobId } = await controller.send({ thread: 'child', companion: 'claude', cwd: h.dir, text: 'long work' });
+  const [adapter] = h.adapters;
+  await until(() => adapter.progress.activeCommand, 'the running command');
+  // An interrupt message waits only until Claude has read the request that starts it, which this one never sends.
+  const lost = Promise.withResolvers();
+  if (mode === 'interrupt') adapter.interrupt = ({ messageId } = {}) => messageId ? lost.promise : ClaudeAdapter.prototype.interrupt.call(adapter);
+  const sending = controller.intervene({ jobId, from: 'user', mode, text: mode }).catch(() => {});
+  if (mode === 'steer') await sending;
+  else await until(() => h.trace().filter(frame => frame.type === 'user').length === 2, 'the message in Claude');
+  await controller.bridgeLost();
+  lost.resolve(); await sending;
+  await adapter.close(); // The fake starts what it holds at the end of its input.
+  await until(() => adapter.runtime.exitCode !== null, 'the exit of Claude');
+  assert.deepEqual(h.trace().filter(frame => frame.type === 'started'), []);
+  assert.deepEqual(h.trace().filter(frame => frame.type === 'control_request').map(frame => frame.request), [{ subtype: 'interrupt', cancel_queued: true }]);
+  assert.equal(controller.records.readJob(jobId).interventions[0].state, 'unanswered');
+});
+
 test('wrong init fails delivery with history_mismatch, without a second write', async (t) => {
   const h = setup(t, { scenario: 'mismatch' }), { adapter } = await h.launch();
   await adapter.openHistory({ historyId: null });

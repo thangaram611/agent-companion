@@ -559,6 +559,9 @@ export class Controller {
     const handoffs = [];
     const active = [...this.live.values()].filter((a) => !a.closed && !a.handedOff);
     for (const a of active) {
+      // Claude starts a message that it still holds as soon as its turn is over, which can be before the watcher stops it.
+      // The handoff does not wait for the answer.
+      if (a.adapter.holdsInput?.()) a.adapter.interrupt().catch(() => {});
       this._pendingTurn(a);
       if (a.turn && a.record.interventions.length) this._recordTurn(a, { outcome: 'interrupted' });
       discardInterventions(a.record); a.held.length = 0;

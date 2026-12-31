@@ -58,7 +58,7 @@ export const isClosed = (job, result) => Boolean(result && (result.stopEvidence?
 // or may have had. `not_delivered` says that its model never had it.
 // `running` is for a bridge that ends the job itself: the messages of the turn that it stops. Any other message that the
 // companion has waits in its own queue. The stop takes that one back, and the bridge hears of one that started anyway.
-// Nobody does that for a lost bridge, and such a message can still start.
+// A closing bridge takes it back too, without waiting to hear. A killed one cannot, and there such a message can still start.
 export function discardInterventions(job, { running } = {}) {
   for (const input of job.interventions ?? []) {
     if (['answered', 'not_delivered'].includes(input.state)) continue;

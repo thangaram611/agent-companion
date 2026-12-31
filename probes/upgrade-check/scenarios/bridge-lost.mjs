@@ -1,21 +1,21 @@
 // The lead's session ends while two of its jobs run, and a new bridge starts on the same state. The lead must get the
 // true end of both and hear of each once. One thread goes on. The other lost its first job, so its follow-up must have
-// that first task, or be refused. On Claude, which has a queue of its own, a queued message waits behind the job of the
-// thread that goes on, and must never reach the model.
+// that first task, or be refused. On Claude, which has a queue of its own, a steer waits there behind the job of the thread
+// that goes on, and a queued message in the bridge. Neither may reach the model.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { finalText, firstPrompt, followUp } from '../provider.mjs';
 
-const waiting = 'Then mind the queue.';
+const waiting = { steer: 'Mind the steer.', queue: 'Then mind the queue.' };
 // The CLIs whose saved session can lack the first task: they save it only after the owner's hook for prompts has run
 // (Claude, Copilot 1.0.129, Grok 2.0.31). Here that hook hangs, and the stop signal does not end it, or Copilot would
 // still save the task. The others are lost under a silent model and have saved it. On Claude the hook lets the
-// waiting message through, or it would keep that one from the model by itself.
+// waiting messages through, or it would keep them from the model by itself.
 const hanging = {
   claude: (env, command) => [join(env.CLAUDE_CONFIG_DIR, 'settings.json'),
-    { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: `grep -q '${waiting}' && exit; ${command}`, timeout: 80 }] }] } }],
+    { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: `grep -q '${waiting.steer}\\|${waiting.queue}' && exit; ${command}`, timeout: 80 }] }] } }],
   copilot: (env, command) => [join(env.COPILOT_HOME, 'hooks/hang.json'),
     { version: 1, hooks: { userPromptSubmitted: [{ type: 'command', bash: command, timeoutSec: 80 }] } }],
   grok: (env, command) => [join(env.GROK_HOME, 'hooks/hang.json'),
@@ -40,7 +40,7 @@ export default {
     await until(() => turns().length > before);
     if (tool === 'claude') {
       script(hold);
-      assert.ok((await send({ task: waiting, thread: first.thread, mode: 'queue' })).ok, 'the running job did not take a queued message');
+      for (const [mode, task] of Object.entries(waiting)) assert.ok((await send({ task, thread: first.thread, mode })).ok, `the running job did not take a ${mode} message`);
     }
 
     const hangs = join(root, 'hook-hangs'), [file, hook] = hanging[tool]?.(env, `trap '' TERM; touch '${hangs}'; exec sleep 600`) ?? [];
@@ -69,15 +69,15 @@ export default {
     assert.equal(await prompt(), '', 'the lead heard of the lost jobs again at the prompt after that');
     const { result: cut } = await next.end(held, { status: 'cancelled', notices: 0 });
     await next.end(unsaid, { status: 'cancelled', notices: 0 });
-    if (tool === 'claude') {
-      assert.ok(!requests.some(request => request.text.includes(waiting)), 'the message that waited when the bridge closed reached the model');
-      assert.equal(cut.meta.interventions?.[0].state, 'not_delivered', 'what the new bridge says of the message that waited');
-    }
+    // Claude had the steer, and its report that it dropped it comes after the bridge has gone.
+    if (tool === 'claude') assert.deepEqual(cut.meta.interventions?.map(message => message.state), ['unanswered', 'not_delivered'], 'what the new bridge says of the messages that waited');
 
     before = turns().length;
     script([{ run: 'echo third-ok' }, { text: finalText }]);
     const { result } = await next.end(await next.send({ task: 'Finish the upgrade fixture.', thread: first.thread }), { status: 'completed', text: finalText });
     assert.ok(turns()[before].began.includes(firstPrompt), "the job after the lost one lacks the thread's first prompt");
+    assert.deepEqual(Object.values(waiting).filter(text => requests.some(request => (request.began + request.text).includes(text))), [],
+      'a message that waited when the bridge closed reached the model');
     // Codex lists a command as the arguments of its shell.
     const commands = result.meta.work_summary.commands?.map(({ command }) => [command].flat().at(-1));
     assert.deepEqual(commands, ['echo third-ok'], "the summary of the job after the lost one must list its own command alone");
