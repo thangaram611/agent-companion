@@ -1,0 +1,19 @@
+scenario: interrupt
+tools: codex
+expect: the lead got 1 notices of job
+undoes: 9c255ec. A lead that cancelled a job got its result in the answer and then a notice of the same job, which costs a turn.
+
+diff --git a/bridge-server/tools.mjs b/bridge-server/tools.mjs
+index bf9b4fb..e34af6b 100644
+--- a/bridge-server/tools.mjs
++++ b/bridge-server/tools.mjs
+@@ -114,8 +114,7 @@ async function handleWait(args, active, request) {
+ }
+ 
+ async function handleCancel(args, active, request) {
+-  await holdOpen('cancel', active, request, job => job.jobId === args.job_id, () =>
+-    active.cancel({ thread: args.thread, jobId: args.job_id, ...request }));
++  await active.cancel({ thread: args.thread, jobId: args.job_id, ...request });
+   const view = active.status({ jobId: args.job_id });
+   if (!view.result) return asJson(runningEnvelope(view, 'cancel', active.clock.now(), args.lead.host));
+   return terminalResponse(active.records, view.job, view.result, 'cancel', request);

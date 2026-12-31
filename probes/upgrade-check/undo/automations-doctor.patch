@@ -1,0 +1,18 @@
+scenario: automations
+tools: opencode
+expect: the doctor ran a saved automation: status done, run count 1
+undoes: 2485159. The server behind the doctor's OpenCode sign-in check took the owner's automations lease and ran an overdue automation.
+
+diff --git a/lib/opencode-cli.mjs b/lib/opencode-cli.mjs
+index 212bc47..20bd78a 100644
+--- a/lib/opencode-cli.mjs
++++ b/lib/opencode-cli.mjs
+@@ -22,7 +22,7 @@ export function probeOpenCodeAuth({ run, install }) {
+   // connection metadata instead, without exposing provider secrets. The command
+   // starts a server of its own, and the guard knows both by their arguments:
+   // change them in both files.
+-  const result = run(install.binary, ['auth', 'list', '--standalone', '--format', 'json'], { env: automationsGuard() });
++  const result = run(install.binary, ['auth', 'list', '--standalone', '--format', 'json']);
+   if (!result.ok) return { authenticated: 'unknown', detail: 'native credential check failed' };
+   let integrations;
+   try { integrations = JSON.parse(result.output); }

@@ -95,20 +95,21 @@ export async function run(selected, accept, live = probe, pins = join(import.met
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const usage = 'Usage: run.mjs [' + tools.join('|') + ' ...] [--accept], or --live [tool ...] [--only <scenario>] [--accept]. No live pass for antigravity.';
+  const usage = 'Usage: run.mjs [' + tools.join('|') + ' ...] [--accept], or --live [tool ...] [--only <scenario>] [--accept], or --undo [name ...]. No live pass for antigravity.';
   let args;
-  try { args = parseArgs({ allowPositionals: true, options: { live: { type: 'boolean' }, only: { type: 'string' }, accept: { type: 'boolean', default: false } } }); }
+  try { args = parseArgs({ allowPositionals: true, options: { live: { type: 'boolean' }, only: { type: 'string' }, accept: { type: 'boolean', default: false }, undo: { type: 'boolean' } } }); }
   catch (cause) { throw new Error(usage, { cause }); }
-  const { values: { live, only, accept }, positionals } = args;
+  const { values: { live, only, accept, undo }, positionals } = args;
   const available = live ? ['claude', 'codex', 'copilot', 'opencode', 'grok'] : tools;
   const selected = [...new Set(positionals)];
-  if (selected.some(x => !available.includes(x)) || (only !== undefined && !live)) throw new Error(usage);
+  if (undo ? live || accept || only !== undefined : selected.some(x => !available.includes(x)) || (only !== undefined && !live)) throw new Error(usage);
   const stop = new AbortController();
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
     stop.abort();
     for (const pid of groups) kill(pid);
   });
   const names = selected.length ? selected : available;
-  process.exitCode = live ? await (await import('./live.mjs')).runLive(names, inHome, stop.signal, { only, accept })
+  process.exitCode = undo ? await (await import('./undo.mjs')).runUndo(selected, stop.signal)
+    : live ? await (await import('./live.mjs')).runLive(names, inHome, stop.signal, { only, accept })
     : await run(names, accept) || Number(stop.signal.aborted);
 }

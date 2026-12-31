@@ -53,6 +53,7 @@ five. From the repository root:
 node probes/upgrade-check/run.mjs --live
 node probes/upgrade-check/run.mjs --live codex
 node probes/upgrade-check/run.mjs --live codex --only interrupt
+node probes/upgrade-check/run.mjs --undo
 ```
 
 The default order is Claude, Codex, Copilot, OpenCode and Grok. Tool names select a
@@ -156,12 +157,20 @@ still waited for a notice, names the job. Find the cause of a red row before you
    `live.mjs` is the interface. The file plays the lead and imports nothing from
    `bridge-server/` or `lib/`; `live.test.mjs` checks the imports.
 2. Record it with `--accept` for each CLI it names, and read each new file in full.
-3. Show that it can fail. Copy the checkout with its `bridge-server/node_modules`, undo
-   the fix the scenario guards in the copy, and run it against that bridge:
+3. Show that it can fail. Write `upgrade-check/undo/<name>.patch`, a diff that undoes the
+   fix the scenario guards, or breaks the code it checks. The comment at the top of
+   `undo.mjs` gives the four lines above the diff. Then run it:
 
 ```sh
-AGENT_COMPANION_REPO=<copy> node probes/upgrade-check/run.mjs --live codex --only interrupt
+node probes/upgrade-check/run.mjs --undo interrupt-notice
 ```
+
+`--undo` applies the patch in a throwaway copy of the checkout and plays the scenario
+against the bridge of that copy. A `red` line is the proof: the scenario failed there for
+the reason the file names. A `fail` line says why there is none, for example that the
+scenario stayed green and so does not notice the break. A patch that no longer applies must
+be refreshed and proven again. Without a name the command runs every undo file, and a
+scenario that has none fails it.
 
 #### Requirements and limits
 

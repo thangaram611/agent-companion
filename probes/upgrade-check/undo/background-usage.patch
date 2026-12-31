@@ -1,0 +1,22 @@
+scenario: background
+tools: grok
+expect: the wake is missing from the usage
+undoes: 1bb2dc7. A Grok job reported its own prompt's tokens and left out those of the background wake.
+
+diff --git a/bridge-server/adapters/acp.mjs b/bridge-server/adapters/acp.mjs
+index fc76e6a..9bc060f 100644
+--- a/bridge-server/adapters/acp.mjs
++++ b/bridge-server/adapters/acp.mjs
+@@ -377,12 +377,6 @@ export class AcpAdapter {
+     }).then(() => {
+       // A superseded prompt can answer last. Drain its usage before publishing the newest outcome.
+       if (--turn.pending > 0 || !turn.outcome) return;
+-      if (acp.wakeUsage) {
+-        // An interrupted wake reports only after the turn has ended.
+-        const spent = [turn.usage, ...turn.wakes.map(update => acp.wakeUsage(update, turn.usage?.model))];
+-        turn.usage = sumUsage(spent);
+-        turn.wakesCounted = turn.outcome !== 'interrupted' && spent.every(Boolean);
+-      }
+       if (turn.outcome !== 'completed' || !turn.wakeError) return turn.done.resolve({ outcome: turn.outcome });
+       const failed = refused(acp, turn.wakeError);
+       turn.done.resolve({ ...failed, usage: turn.usage, unsavedError: { type: turn.wakeError.message, message: failed.detail } });

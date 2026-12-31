@@ -1,0 +1,18 @@
+scenario: interrupt
+tools: grok
+expect: companion_status still shows a command as active on the ended job: sleep 15
+undoes: 0a30467. The status of an ended job returned the last active command on its record, so a cancelled job read as running it.
+
+diff --git a/bridge-server/tools.mjs b/bridge-server/tools.mjs
+index bf9b4fb..d3f8fd6 100644
+--- a/bridge-server/tools.mjs
++++ b/bridge-server/tools.mjs
+@@ -194,7 +194,7 @@ function handleStatus({ job_id, diagnostics, lead }, active) {
+     return { ok: true, action: 'status', job_id: e.jobId, thread: e.thread, companion: e.companion, cwd: e.cwd,
+       status: r ? jobStatus(r) : state, native_turn_state: e.terminal?.outcome ?? e.state,
+       started_at: iso(e.startedAt), terminal_at: iso(r?.finishedAt),
+-      last_native_activity: e.progress?.lastActivityAt ?? null, active_command: doing?.activeCommand ?? null,
++      last_native_activity: e.progress?.lastActivityAt ?? null, active_command: e.progress?.activeCommand ?? null,
+       activity: doing?.activity !== undefined ? doing.activity
+         : doing?.activeCommand ? `running ${doing.activeCommand}` : doing?.partialText ? 'responding' : null,
+       retry: doing?.retry ?? null,

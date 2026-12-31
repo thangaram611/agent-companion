@@ -1,0 +1,18 @@
+scenario: automations
+tools: opencode
+expect: the job's server ran a saved automation: status done, run count 1
+undoes: affe0d5. A job's OpenCode server took the owner's automations lease, ran an overdue automation and was stopped with it midway.
+
+diff --git a/bridge-server/adapters/opencode.mjs b/bridge-server/adapters/opencode.mjs
+index 136f3df..ef13cbe 100644
+--- a/bridge-server/adapters/opencode.mjs
++++ b/bridge-server/adapters/opencode.mjs
+@@ -62,7 +62,7 @@ class OpenCodeAdapter {
+       const bin = String(this.env[this.companion.binaryEnv] || this.companion.binaryNames[0]).trim();
+       // The guard knows its server by these arguments: change them in both files.
+       this.child = await supervisor.spawn([bin, 'serve', '--hostname', '127.0.0.1', '--port', '0'], {
+-        cwd, env: { ...this.env, PWD: cwd, ...guard }, stdio: ['ignore', 'pipe', 'pipe'],
++        cwd, env: { ...this.env, PWD: cwd }, stdio: ['ignore', 'pipe', 'pipe'],
+       });
+       this.child.once('exit', () => this.channel.abort(failure('ProviderLost')));
+       this.child.once('error', () => this.channel.abort(failure('ProviderLost')));

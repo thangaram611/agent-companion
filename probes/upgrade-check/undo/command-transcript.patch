@@ -1,0 +1,30 @@
+scenario: command
+tools: claude copilot
+expect: transcript not recognized
+undoes: 9141cca. Records that Claude 2.1.353 and Copilot 1.0.129 write in every session read as an unknown transcript format.
+
+diff --git a/lib/transcripts/claude.mjs b/lib/transcripts/claude.mjs
+index f023482..14093da 100644
+--- a/lib/transcripts/claude.mjs
++++ b/lib/transcripts/claude.mjs
+@@ -18,7 +18,7 @@ export function locate({ historyId, env }) {
+ }
+ 
+ // call-started (2.1.357) repeats an edit, or a command that can write, as it starts.
+-const BOOKKEEPING = new Set(['api-request-route', 'api-request-shape', 'api-request-blob', 'api-request', 'queue-operation', 'last-prompt', 'tools-used', 'mode', 'atis-latch',
++const BOOKKEEPING = new Set(['api-request-shape', 'api-request-blob', 'api-request', 'queue-operation', 'last-prompt', 'tools-used', 'mode', 'atis-latch',
+   'permission-mode', 'session-owner', 'call-started', 'ai-title', 'file-history-delta', 'file-history-snapshot', 'custom-title', 'agent-name', 'pr-link']);
+ // turn_duration: timing only. away_summary: an interactive recap shown to the person, not model work.
+ const SYSTEM_BOOKKEEPING = new Set(['turn_duration', 'away_summary']);
+diff --git a/lib/transcripts/copilot.mjs b/lib/transcripts/copilot.mjs
+index 05a8edb..4433e18 100644
+--- a/lib/transcripts/copilot.mjs
++++ b/lib/transcripts/copilot.mjs
+@@ -8,7 +8,6 @@ export function locate({ historyId, env }) {
+ }
+ 
+ const BOOKKEEPING = new Set(['session.model_change', 'assistant.turn_start', 'session.permissions_changed', 'session.auto_mode_resolved',
+-  'session.permission_grants_recorded', 'session.tool_baseline',
+   'hook.start', 'hook.end', 'session.usage_checkpoint', 'permission.requested', 'permission.completed',
+   'subagent.configured', 'subagent.selected', 'session.resume',
+   // A skill's text and an image's bytes; the tool call that loaded them is the work record.
