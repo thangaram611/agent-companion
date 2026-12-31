@@ -684,8 +684,10 @@ result includes cleanup evidence. Startup reconciliation reads watcher results
 or verifies process absence. It never adopts old live work; until absence is
 proven, an observing bridge reports `job_not_controlled` and directs the caller to the owning session. Status does not
 reconcile or publish a completion. The bridge log records `job.start`, `job.end` and wake decisions. Each entry carries
-`event`, `job`, `thread`, `host`, `transport` and `reason`. A pending wait for that job
-suppresses its completion wake and logs `wake.skipped` with `covered_by_wait`. Successful transport events report the socket write,
+`event`, `job`, `thread`, `host`, `transport` and `reason`. An open `companion_wait`,
+`companion_cancel` or `companion_send` whose answer will carry that job's result suppresses its completion wake
+and logs `wake.skipped` with `covered_by_wait`, `covered_by_cancel` or `covered_by_send`. A call the host
+abandoned does not count, nor does a send once the companion has taken the task: its answer is the acknowledgement. Successful transport events report the socket write,
 queue exit, prompt API return or extension acknowledgement. A watcher failure records a bounded code. On successful cleanup the watcher writes its fenced result. The startup scan restores pending news from stored results. OpenCode can also wake an eligible lead for results beyond its read cursor that have no delivery receipt.
 
 The watcher tells no one about its result. A bridge that starts after it has finished finds the

@@ -18,7 +18,7 @@
       "status": "still_running",
       "thread": "<thread 1>"
     },
-    "notice": "agent-companion: copilot finished thread <thread 1> · Run the upgrade fixture. (cancelled), job <job 1>. mcp__plugin_agent-companion_agent-bridge__companion_read({ thread: \"<thread 1>\", after: \"\" }) reads it.",
+    "notice": null,
     "result": {
       "action": "cancel",
       "companion": "copilot",

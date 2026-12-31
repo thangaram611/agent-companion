@@ -134,6 +134,7 @@ const command = { tools: ['claude'], async play({ send, end }) { await end(await
 
 // The runner with a bridge that saves the records and sends the notices a real one does. `change` edits a
 // job's end, `rows` is what ps lists on its nth call, `told` how often the lead hears of a job.
+// A task that starts with `open ` ends inside the call that returns its result, so no notice follows.
 async function simulate(t, { scenarios = { command }, tools = ['claude'], change = () => {}, rows = () => people, told = 1, atStop, dir, ...options } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'live-test-')), lines = [], calls = [], stopped = [];
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -163,7 +164,7 @@ async function simulate(t, { scenarios = { command }, tools = ['claude'], change
         change(end, n);
         jobs.set(id, end);
         save(id);
-        if (args.task !== 'open wait') for (let i = 0; i < told; i++) await tell(id, last);
+        if (!args.task.startsWith('open ')) for (let i = 0; i < told; i++) await tell(id, last);
         last = id;
         return { ok: true, status: 'still_running', thread, job_id: id };
       }
@@ -193,6 +194,10 @@ for (const [rule, reason, fault] of [
   ['no notice', /not finished after 0.3 s and no notice of job id-1-1/, { told: 0, deadlineMs: 300 }],
   ['two notices', /the lead got 2 notices of job id-1-1, expected 1/, { told: 2 }],
   ['a second notice as the bridge stops', /the lead got 2 notices of job id-1-1, expected 1/, { atStop: ({ tell }) => tell() }],
+  ['a notice of an end that a cancel returned', /the lead got 1 notices of job id-1-1, expected 0/, { scenarios: { command: { tools: ['claude'], async play({ send, end, cancel }) {
+    const sent = await send({ task: firstPrompt });
+    await end(sent, { status: 'completed', text: finalText, answer: await cancel({ job_id: sent.job_id }) });
+  } } } }],
   ['a line Claude would not read', /no notice of a job: \["plain text"\]/, { async atStop({ env }) {
     await once(createConnection(env.CLAUDE_CODE_MESSAGING_SOCKET).end('plain text'), 'close');
   } }],
@@ -256,10 +261,11 @@ test('a follow-up, an open wait and a cancel each end with the notices the bridg
   const play = async ({ send, end, wait, cancel }) => {
     const first = await send({ task: firstPrompt });
     await end(first, { status: 'completed', text: finalText });
-    const next = await send({ task: followUp, thread: first.thread });
-    await end(next, { status: 'completed', text: finalText, answer: await cancel({ job_id: next.job_id }) });
-    const waited = await send({ task: 'open wait' });
-    assert.equal((await end(waited, { status: 'completed', text: finalText, answer: await wait({ job_id: waited.job_id }) })).notice, null);
+    await end(await send({ task: followUp, thread: first.thread }), { status: 'completed', text: finalText });
+    for (const [task, call] of [['open wait', wait], ['open cancel', cancel]]) {
+      const sent = await send({ task });
+      assert.equal((await end(sent, { status: 'completed', text: finalText, answer: await call({ job_id: sent.job_id }) })).notice, null);
+    }
   };
   const { code, text, calls } = await simulate(t, { accept: true, scenarios: { three: { tools: ['claude'], play } } });
   assert.equal(code, 0, text);

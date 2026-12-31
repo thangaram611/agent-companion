@@ -36,8 +36,7 @@
 //                           { acknowledgement, notice, result, status }.
 //                           Pass `answer` when a tool call already returned the job's end: what cancel() returned,
 //                           a send that came back finished (it has `meta`), or a wait() that was open when the job
-//                           ended. The bridge sends no notice for a job that an open wait covers, and still sends
-//                           one after a cancel or a finished send (measured 2026-12-31), so end() expects that.
+//                           ended. The bridge sends no notice of such a job, so end() expects none.
 //                           A wait() called after the end is not covered: leave its answer out.
 //                           One job at a time: a second one still running counts as left under the bridge.
 //   tool, bin, env, repo, root, cwd, url, signal
@@ -255,7 +254,7 @@ async function playOnce({ tool, scenario, inHome, signal, start = startBridge, c
             return inbox.about(id)[0].text;
           },
           async end(sent, { status, text, answer }) {
-            const { job_id } = sent, told = answer?.action === 'wait' ? 0 : 1;
+            const { job_id } = sent, told = answer ? 0 : 1;
             if (!job_id) throw new Error('no job was started: ' + JSON.stringify(sent));
             const notice = told ? await lead.notice(job_id) : null;
             const result = answer ?? await lead.wait({ job_id });

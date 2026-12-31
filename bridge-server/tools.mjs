@@ -91,19 +91,20 @@ function notControlled(action, job, host) {
     hint: `Use the owning session, or check ${toolName(host, 'status')}({ job_id: ${JSON.stringify(job.jobId)} }) later.` });
 }
 
-// Observe only MCP waits on this bridge. Controller requests also include
-// sends, cancels and interventions, and are detached before onResult fires.
-const pendingWaits = new WeakMap();
+// The open waits, cancels and sends on this bridge. onResult starts no wake for a job whose
+// result one of them will return: `covers` says which job that is.
+const openCalls = new WeakMap();
+async function holdOpen(by, active, { signal }, covers, run) {
+  const calls = openCalls.get(active) ?? new Set();
+  openCalls.set(active, calls);
+  const call = { by, signal, covers };
+  calls.add(call);
+  try { return await run(); } finally { calls.delete(call); }
+}
+
 async function handleWait(args, active, request) {
-  const waits = pendingWaits.get(active) ?? new Set();
-  pendingWaits.set(active, waits);
-  const waiter = { id: args.job_id, signal: request.signal };
-  waits.add(waiter);
-  let response;
-  try {
-    response = await active.wait({ thread: args.thread, jobId: args.job_id,
-      timeoutMs: clampWaitSec(args.max_wait_sec) * 1000, ...request });
-  } finally { waits.delete(waiter); }
+  const response = await holdOpen('wait', active, request, job => job.jobId === args.job_id, () =>
+    active.wait({ thread: args.thread, jobId: args.job_id, timeoutMs: clampWaitSec(args.max_wait_sec) * 1000, ...request }));
   if (response?.status === 'user_intervened') return asJson({ ok: true, action: 'wait', status: response.status,
     thread: args.thread, job_id: args.job_id, intervention: response.intervention });
   const view = active.status({ jobId: args.job_id });
@@ -113,7 +114,8 @@ async function handleWait(args, active, request) {
 }
 
 async function handleCancel(args, active, request) {
-  await active.cancel({ thread: args.thread, jobId: args.job_id, ...request });
+  await holdOpen('cancel', active, request, job => job.jobId === args.job_id, () =>
+    active.cancel({ thread: args.thread, jobId: args.job_id, ...request }));
   const view = active.status({ jobId: args.job_id });
   if (!view.result) return asJson(runningEnvelope(view, 'cancel', active.clock.now(), args.lead.host));
   return terminalResponse(active.records, view.job, view.result, 'cancel', request);
@@ -335,8 +337,12 @@ async function handleSend(args, active, request, threadRecord) {
   if (!thread) {
     do { thread = 'th-' + randomBytes(5).toString('hex'); } while (active.records.readThread(thread));
   }
-  const sent = await active.send({ thread, lead, title: args.title, text: task, companion, cwd,
-    model: model ?? undefined, effort: effort ?? undefined, savedEffortHint, hostSessionId: lead.session, ...request });
+  // The controller names the job only in its answer, so its thread ties it to this send. The answer is the result
+  // only when the job ends before the companion took the task. A lost earlier job of the thread, which
+  // the controller announces during this call, is not live here.
+  const sent = await holdOpen('send', active, request, job => job.thread === thread && job.deliveredAt == null && active.live.has(job.jobId), () =>
+    active.send({ thread, lead, title: args.title, text: task, companion, cwd,
+      model: model ?? undefined, effort: effort ?? undefined, savedEffortHint, hostSessionId: lead.session, ...request }));
   if (!sent.outcome && !sent.acknowledged) {
     return refuse('send', sent.error ?? 'bridge_loss', { thread, job_id: sent.jobId, status: sent.state,
       hint: `Check ${toolName(lead.host, 'status')}({ job_id: ${JSON.stringify(sent.jobId)} }) before retrying.` });
@@ -606,9 +612,8 @@ export function createBridgeController({ env = process.env, records = new Record
       try {
         const lead = publish(records, job, result);
         told.add(job.jobId);
-        const waits = pendingWaits.get(controller) ?? [];
-        const waiting = [...waits].some(w => w.id === job.jobId && !w.signal?.aborted);
-        if (waiting) logJob('wake.skipped', job, lead?.host, null, 'covered_by_wait');
+        const open = [...openCalls.get(controller) ?? []].find(call => call.covers(job) && !call.signal?.aborted);
+        if (open) logJob('wake.skipped', job, lead?.host, null, 'covered_by_' + open.by);
         else if (!lead) logJob('wake.ineligible', job, null, null, 'missing_lead');
         else void wakeJobs(records, [job], lead, env);
       } catch { logJob('wake.failed', job, null, null, 'publication_failed'); }

@@ -9,7 +9,7 @@ import { hookAnswer, wakeNotice, toolName } from '../bridge-server/delivery.mjs'
 import { decodeTool } from './tool-call.mjs';
 import { listCompanionIds } from '../lib/companion-registry.mjs';
 import { HOSTS } from '../lib/hosts/index.mjs';
-import { setupController, diskSnapshot, deferred } from './controller/helpers.mjs';
+import { setupController, fakeAdapter, diskSnapshot, deferred } from './controller/helpers.mjs';
 import { tools, dispatch, createBridgeController, recoverController } from '../bridge-server/tools.mjs';
 import { ProcessSupervisor } from '../bridge-server/controller/process-supervisor.mjs';
 
@@ -844,6 +844,71 @@ test('lifecycle log records wake decisions and transport evidence without messag
   }
   assert.equal(rows.find(row => row.event === 'wake.failed').reason, 'socket_write_unconfirmed');
   assert.equal(rows.find(row => row.event === 'wake.skipped').reason, 'covered_by_wait');
+});
+
+// A bridge whose lead can be woken. `told` holds its wakes, and `skipped` gives the reasons logged for the ones left out.
+function wakeable(t, options) {
+  const h = fixture({ createController: createBridgeController, ...options }), told = [];
+  t.mock.method(HOSTS.claude, 'wakeStatus', () => ({ wake: 'fixture', reason: null }));
+  t.mock.method(HOSTS.claude, 'wake', async (lead, notice) => { told.push(notice); });
+  const skipped = id => readFileSync(join(process.env.AGENT_RUNTIME_DIR, 'agent-bridge.log'), 'utf8').split('\n')
+    .filter(line => line.includes('"wake.skipped"') && line.includes(id)).map(line => JSON.parse(line.slice(line.indexOf('{'))).reason);
+  return { ...h, told, skipped };
+}
+
+test('a cancel that returns the result leaves nothing to wake the lead for', async t => {
+  const h = wakeable(t), { job_id } = await h.send();
+  const answer = await h.call('cancel', { job_id });
+  assert.deepEqual([answer.status, answer.meta.cause], ['cancelled', 'owner_stop']);
+  await h.clock.flush();
+  assert.deepEqual([h.told, h.skipped(job_id)], [[], ['covered_by_cancel']]);
+});
+
+test('a send that comes back finished leaves nothing to wake the lead for', async t => {
+  const h = wakeable(t, { startCrash: true }), answer = await h.send();
+  assert.deepEqual([answer.action, answer.status], ['send', 'failed']);
+  await h.clock.flush();
+  assert.deepEqual([h.told, h.skipped(answer.job_id)], [[], ['covered_by_send']]);
+});
+
+test('a send that acknowledges a running job leaves its wake, even when the job ends before the answer is out', async t => {
+  const h = wakeable(t), send = h.controller.send.bind(h.controller);
+  t.mock.method(h.controller, 'send', async args => {
+    const acknowledged = await send(args);
+    await h.finish(acknowledged.jobId);
+    return acknowledged;
+  });
+  const { status, job_id } = await h.send();
+  assert.equal(status, 'still_running');
+  await h.clock.flush();
+  assert.deepEqual([h.told.length, h.skipped(job_id)], [1, []]);
+});
+
+// The controller's cancel lasts until the job's end, unless another process takes the job over.
+test('a cancel that answers without the result leaves the wake for the end', async t => {
+  const h = wakeable(t), { job_id } = await h.send();
+  t.mock.method(h.controller, 'cancel', async () => {});
+  assert.equal((await h.call('cancel', { job_id })).status, 'still_running');
+  await h.finish(job_id);
+  assert.deepEqual([h.told.length, h.skipped(job_id)], [1, []]);
+});
+
+test('a cancel or a send that the host abandoned does not hold the wake back', async t => {
+  const started = deferred(), h = wakeable(t, { start: () => started.promise });
+  const sent = new AbortController(), cancelled = new AbortController();
+  const sending = h.raw('send', { task, companion: 'claude', cwd: h.dir }, main, { signal: sent.signal });
+  sent.abort();
+  started.reject(new Error('startup crash'));
+  await sending;
+  await h.clock.flush();
+  assert.equal(h.told.length, 1);
+  h.controller.providers.claude.create = () => fakeAdapter();
+  const { job_id } = await h.send();
+  const cancelling = h.raw('cancel', { job_id }, main, { signal: cancelled.signal });
+  cancelled.abort();
+  await cancelling;
+  await h.clock.flush();
+  assert.deepEqual([h.told.length, h.skipped(job_id)], [2, []]);
 });
 
 test('identity, routing and history refusals tell the lead how to recover', async () => {
