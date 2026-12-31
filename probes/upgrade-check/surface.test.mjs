@@ -34,6 +34,28 @@ test('Claude pins observed key sets per event and stable result fields', () => {
   assert.throws(() => claudeSurface([init], []));
 });
 
+// Claude reports the course of a message only when the message has a uuid, and the adapter's queue and steer rely on it.
+test('the Claude probe sends its prompt with a uuid, and the pin has the fields that Claude then adds and the adapter reads', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'claude-static-')), bin = join(dir, 'fake.mjs');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(bin, `#!${process.execPath}
+import { once } from 'node:events';
+const { uuid } = JSON.parse(String(await once(process.stdin, 'data')));
+const frames = [{ type: 'system', subtype: 'init', claude_code_version: '1', capabilities: [] },
+  uuid && { type: 'command_lifecycle', command_uuid: uuid, state: 'started', session_id: 'fixture' },
+  { type: 'result', subtype: 'success', is_error: false, usage: {}, ...(uuid && { user_message_uuids: [uuid] }) }];
+for (const frame of frames.filter(Boolean)) console.log(JSON.stringify(frame));
+`, { mode: 0o700 });
+  const env = process.env;
+  process.env = { ...env, CLAUDE_BIN: bin };
+  try {
+    for (const { events } of [(await probe('claude')).surface, JSON.parse(read('./pins/claude.json')).surface]) {
+      const lacks = (event, ...fields) => fields.filter(field => !events[event]?.includes(field));
+      assert.deepEqual([lacks('command_lifecycle', 'command_uuid', 'session_id', 'state'), lacks('result/success', 'user_message_uuids')], [[], []]);
+    }
+  } finally { process.env = env; }
+});
+
 test('operation and event digests follow nested and cyclic refs, ignore prose and split by use', () => {
   const ref = name => ({ $ref: '#/components/schemas/' + name });
   const child = { properties: { title: { type: 'string' }, parent: ref('Parent') } };

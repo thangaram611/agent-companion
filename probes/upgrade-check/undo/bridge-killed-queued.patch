@@ -1,0 +1,17 @@
+scenario: bridge-killed
+tools: claude
+expect: what the new bridge says of the message that Claude still held
+undoes: 5671f6e. A message in Claude's own queue when the bridge was lost read not_delivered, and Claude could still start it.
+
+diff --git a/bridge-server/controller/records.mjs b/bridge-server/controller/records.mjs
+--- a/bridge-server/controller/records.mjs
++++ b/bridge-server/controller/records.mjs
+@@ -62,7 +62,7 @@ export function discardInterventions(job, { withdrawn = false } = {}) {
+   for (const input of job.interventions ?? []) {
+     if (['answered', 'not_delivered'].includes(input.state)) continue;
+     // Delivered means waiting in the companion's own queue there, and the start of a turn elsewhere.
+-    const waiting = input.state === 'accepted' || (withdrawn && input.state === 'delivered' && job.interventionModes?.queue === 'native');
++    const waiting = input.state === 'accepted' || (input.state === 'delivered' && job.interventionModes?.queue === 'native');
+     input.state = waiting ? 'not_delivered' : 'unanswered';
+   }
+ }

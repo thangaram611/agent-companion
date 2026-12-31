@@ -2,18 +2,10 @@
 // when it is lost itself. Nobody may take the finished job for a lost one, the lead must hear of each once, and the
 // thread must go on.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { finalText, firstPrompt, followUp } from '../provider.mjs';
-
-// What the lead's next prompt brings it: the bridge's own hook, run as Claude runs it.
-const prompted = ({ env, repo, cwd, signal }) => new Promise((resolve, reject) => {
-  const child = execFile('bash', [join(repo, 'hooks/hook.sh'), 'prompt'], { cwd, env, signal },
-    (error, stdout) => error ? reject(error) : resolve(stdout && JSON.parse(stdout).hookSpecificOutput.additionalContext));
-  child.stdin.end(JSON.stringify({ session_id: 'live-lead', hook_event_name: 'UserPromptSubmit', prompt: 'Go on.' }));
-});
 
 export default {
   tools: ['claude', 'codex', 'copilot', 'opencode', 'grok'],
@@ -49,7 +41,12 @@ ${real} ps "$@"
       rmSync(held, { force: true });
       writeFileSync(hold, ''); // Not before: a job's start takes a snapshot too.
       ready.resolve();
-      await until(() => existsSync(held));
+      await until(async () => {
+        if (existsSync(held)) return true;
+        // A bridge that could not verify the job's processes gone takes no snapshot, so nothing holds it.
+        const { job_id } = sent, { terminal_at } = await on.status({ job_id });
+        if (terminal_at) throw new Error('the job ended and its bridge was never held: ' + JSON.stringify((await on.wait({ job_id })).meta));
+      });
       return sent;
     };
 
@@ -61,6 +58,7 @@ ${real} ps "$@"
     }
     const early = await second.send(follow);
     assert.equal(early.code, 'previous_job_unverified', 'a follow-up while the first bridge still saves the job got ' + JSON.stringify(early));
+    assert.ok(!(await lead.status({ job_id: first.job_id })).terminal_at, 'the second bridge needed more than the 5 s for which the first can be held, so this run shows nothing: run the row again');
     rmSync(hold);
     await second.end(first, { status: 'completed', text: finalText });
 
@@ -71,10 +69,10 @@ ${real} ps "$@"
     const third = await bridge();
     await until(async () => (await third.status(watched)).status !== 'job_not_controlled');
     await until(() => existsSync(join(root, 'runtime/news/live-lead')));
-    const told = await prompted(lead);
+    const told = await lead.prompt();
     assert.equal(told.split(watched.job_id).length - 1, 1, "the lead's next prompt must name the finished job once: " + JSON.stringify(told));
     assert.ok(told.includes(finalText), "the lead's next prompt lacks the answer of the finished job: " + JSON.stringify(told));
-    assert.equal(await prompted(lead), '', 'the lead heard of the finished job again at the prompt after that');
+    assert.equal(await lead.prompt(), '', 'the lead heard of the finished job again at the prompt after that');
     const { content } = await third.wait({ job_id: watched.job_id });
     await third.end(watched, { status: 'completed', text: content, notices: 0 });
 

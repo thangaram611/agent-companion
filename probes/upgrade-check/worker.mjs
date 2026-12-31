@@ -62,7 +62,8 @@ async function claude() {
   await once(server, 'listening');
   const childEnv = claudeEnv({ ...env, ANTHROPIC_BASE_URL: 'http://127.0.0.1:' + server.address().port }, cwd);
   const child = start(claudeArgs({ env: childEnv, historyId: randomUUID() }), childEnv);
-  child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: 'run the fixture' } }) + '\n');
+  // As the adapter sends it. Claude reports a message's course (command_lifecycle, user_message_uuids) only by its uuid.
+  child.stdin.write(JSON.stringify({ type: 'user', uuid: randomUUID(), message: { role: 'user', content: 'run the fixture' } }) + '\n');
   const frames = [];
   for await (const line of createInterface({ input: child.stdout })) {
     const f = JSON.parse(line);

@@ -1,0 +1,17 @@
+scenario: after-failure
+tools: claude
+expect: transcript not recognized
+undoes: 45dd908, its half in the transcript's reader. After a refused call Claude saves that it went on with another model, and that record made every later transcript of the thread unrecognized.
+
+diff --git a/lib/transcripts/claude.mjs b/lib/transcripts/claude.mjs
+--- a/lib/transcripts/claude.mjs
++++ b/lib/transcripts/claude.mjs
+@@ -30,7 +30,7 @@ export function parse(r, c) {
+     c.nativeType = `system/${r.subtype}`;
+     if (r.subtype === 'compact_boundary') c.emit('preamble', { text: r.content, compactMetadata: r.compactMetadata });
+     // model_fallback (seen on 2.1.358): Claude went on with another model, and its text says why.
+-    else if (['informational', 'model_fallback'].includes(r.subtype)) c.emit('preamble', { text: r.content, level: r.level });
++    else if (r.subtype === 'informational') c.emit('preamble', { text: r.content, level: r.level });
+     // api_error (seen on 2.1.358): a refused call that Claude then asked again. A refusal that ends the turn is a message of its own.
+     else if (r.subtype === 'api_error') c.emit('preamble', { text: `Retry ${r.retryAttempt} of ${r.maxRetries}: ${r.error.formatted}`, level: r.level });
+     // A local UI command is not evidence of a shell process or an exit code.

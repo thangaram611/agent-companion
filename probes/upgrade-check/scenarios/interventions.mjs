@@ -63,10 +63,13 @@ export default {
     assert.deepEqual(brought(steer), modes.steer ? [1] : [], 'the steer must reach the model once, in the call after its command, and a refused one never');
 
     if (receipt) {
+      // The model says nothing until the send has returned. A send that waits for its first word gets that after 12 s.
+      const returned = Promise.withResolvers();
       let spoke = false;
-      script(request => request.turn ? { text: finalText, after: slow().then(() => { spoke = true; }) } : undefined);
+      script(request => request.turn ? { text: finalText, after: Promise.race([returned.promise, slow()]).then(() => { spoke = true; }) } : undefined);
       const sent = await send({ task: firstPrompt, model });
       assert.equal(spoke, false, 'companion_send came back only after the first word of the model, so the receipt did not tell that the prompt was read');
+      returned.resolve();
       await end(sent, { status: 'completed', text: finalText });
     }
 

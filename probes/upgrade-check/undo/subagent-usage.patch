@@ -1,0 +1,17 @@
+scenario: subagent
+tools: claude
+expect: the model answered 4 calls, 72 tokens. The usage counts 36
+undoes: 7fbe4b1. The usage of a Claude job left out its subagent's calls.
+
+diff --git a/lib/usage.mjs b/lib/usage.mjs
+--- a/lib/usage.mjs
++++ b/lib/usage.mjs
+@@ -92,7 +92,7 @@ export function sumUsage(list) {
+ // Per turn. `usage` leaves out a subagent's calls. model_usage_since_last_result has them, by model (2.1.358);
+ // it is empty when the model answered no call. modelUsage and cost include restored history.
+ export function usageFromClaudeResult(result, { includeCost = false, model = null } = {}) {
+-  const calls = Object.values(result?.model_usage_since_last_result ?? {}), sum = key => calls.reduce((total, call) => total + call[key], 0);
++  const calls = [], sum = key => calls.reduce((total, call) => total + call[key], 0);
+   const usage = calls.length ? { input_tokens: sum('inputTokens'), output_tokens: sum('outputTokens'), cache_read_input_tokens: sum('cacheReadInputTokens'),
+     cache_creation_input_tokens: sum('cacheCreationInputTokens'), output_tokens_details: { thinking_tokens: sum('thinkingTokens') } } : result?.usage || {};
+   const components = [usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens].map(count);

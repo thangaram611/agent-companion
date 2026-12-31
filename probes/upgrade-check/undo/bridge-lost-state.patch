@@ -1,0 +1,17 @@
+scenario: bridge-lost
+tools: codex
+expect: 1.status.native_turn_state: expected "closed", got "cleanup_pending"
+undoes: 92c4be9, its half in the status. A job that the cleanup watcher had ended read cleanup_pending for good. The other half is the wording of a hint.
+
+diff --git a/bridge-server/tools.mjs b/bridge-server/tools.mjs
+--- a/bridge-server/tools.mjs
++++ b/bridge-server/tools.mjs
+@@ -193,7 +193,7 @@ function handleStatus({ job_id, diagnostics, lead }, active) {
+     const doing = r || e.terminal ? null : e.progress; // The record keeps the last progress of an ended job.
+     return { ok: true, action: 'status', job_id: e.jobId, thread: e.thread, companion: e.companion, cwd: e.cwd,
+       // Not the record's own state, which stays cleanup_pending when the cleanup watcher ended the job.
+-      status: r ? jobStatus(r) : state, native_turn_state: e.terminal?.outcome ?? state,
++      status: r ? jobStatus(r) : state, native_turn_state: e.terminal?.outcome ?? e.state,
+       started_at: iso(e.startedAt), terminal_at: iso(r?.finishedAt),
+       last_native_activity: e.progress?.lastActivityAt ?? null, active_command: doing?.activeCommand ?? null,
+       activity: doing?.activity !== undefined ? doing.activity

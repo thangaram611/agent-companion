@@ -80,7 +80,7 @@ scenario requires, the fixed rules and the expected file.
 | `cold-follow-up` | all five | A second job on the same thread, in a new process. The first request of its turn holds the first prompt and its answer before the new prompt. It runs `echo second-ok`, a command the first job did not run, and its summary lists that command alone. |
 | `interrupt` | all five | The lead cancels two jobs. In the first the model's answer stays empty, so there is nothing a CLI could count. In the second a command has written its marker file and still runs. Each cancel returns the job as `cancelled`, its status then shows no active command, and the summary lists the stopped command as `unfinished`. |
 | `after-failure` | all five | The model refuses the first job with HTTP 400. That job ends as `failed` with the model's reason. The second job on the thread has the first task in its history, completes with its own answer, lists its own command alone and carries none of the first job's error. |
-| `interventions` | all five | The lead sends new text to a running job, whose command runs until the lead removes its marker file. A steer reaches the model in the call after the command and reads `answered`; Grok refuses it and names what it offers. A queued message gets a turn of its own after the first answer, and the usage equals the calls the model answered. On Copilot and Grok the model's first word takes 12 seconds, and the send returns before it. A message the model read before a cancel reads `unanswered`, and the one waiting behind it `not_delivered`. |
+| `interventions` | all five | The lead sends new text to a running job, whose command runs until the lead removes its marker file. A steer reaches the model in the call after the command and reads `answered`; Grok refuses it and names what it offers. A queued message gets a turn of its own after the first answer, and the usage equals the calls the model answered. On Copilot and Grok the send returns before the model's first word, and a queued message whose first word takes 12 seconds is still delivered. A message the model read before a cancel reads `unanswered`, and the one waiting behind it `not_delivered`. |
 | `subagent` | Claude, Copilot, Grok | The model starts a subagent, which runs a command and answers. The lead hears the parent alone: its answer, its refusal after the subagent's answer, and on Copilot and Grok the answer it gives once a background subagent has reported. The usage equals the calls answered or says that it is incomplete. |
 | `edits` | all five | An edit whose text is not in the file fails, then the model creates one file and changes another. The summary lists exactly the files that changed, its worktree equals what Git sees, and each failed call shows once with the CLI's reason in the job's transcript. On Codex and Copilot a patch also stops partway, and only the file it wrote is listed. |
 | `bridge-lost` | all five | The lead's session ends while two jobs run, and a new bridge starts on the same state. It returns both as `cancelled` by `bridge_loss`, and the lead's next prompt names each once, through the bridge's own hook. The thread that had a finished job goes on with its first prompt in history. The thread that lost its first job runs its follow-up with that task, or, where a hanging prompt hook kept the task from being saved (Claude, Copilot, Grok), is refused with the advice to start a new thread. |
@@ -159,6 +159,9 @@ The lines under a row are, in this order:
 The throwaway root is already deleted, so these lines are the evidence. A scenario has 90
 seconds without its cleanup. After that the row says `not finished after 90 s` and, if it
 still waited for a notice, names the job. Find the cause of a red row before you run it again.
+One row names its cause itself: `the worktree snapshot timed out after 5 s`. Git
+got too little time on a busy machine, so run that row again. If it repeats on a quiet machine it is
+a defect.
 
 #### A new scenario
 
@@ -190,7 +193,8 @@ scenario that has none fails it.
 The model speaks Anthropic Messages to Claude, OpenAI Responses to Codex,
 and OpenAI Chat Completions to Grok's loopback model, Copilot's offline BYOK and OpenCode's isolated
 OpenAI-compatible provider. OpenCode's servers take an ephemeral port. None of these
-scripted wires needs Ollama, a model download or sign-in.
+scripted wires needs Ollama, a model download or sign-in. Codex runs with its plugins off, because with
+them every start asks github.com for the curated ones.
 
 Run the **Codex live pass outside a sandboxed agent**. On macOS the CLI applies
 its own Seatbelt profile when it executes the shell command. Nesting it inside

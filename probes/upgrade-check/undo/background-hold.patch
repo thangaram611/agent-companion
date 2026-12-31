@@ -1,0 +1,17 @@
+scenario: background
+tools: opencode
+expect: answer "interim-answer", expected "fixture-done"
+undoes: accc949. A foreground command that outlasted its timeout did not hold the job when the model had left out the background argument, so the job ended with the interim answer and the command was cut off.
+
+diff --git a/bridge-server/adapters/opencode.mjs b/bridge-server/adapters/opencode.mjs
+--- a/bridge-server/adapters/opencode.mjs
++++ b/bridge-server/adapters/opencode.mjs
+@@ -347,7 +347,7 @@ class OpenCodeAdapter {
+     let shell = data;
+     if (type === 'session.tool.success' && call?.name === 'shell' && meta?.status === 'running' && meta.shellID) {
+       // Optional in OpenCode's schema: a model that leaves it out waits for the command (2.5.1, 2026-12-31).
+-      if (call.input.background !== true) this.backgroundShells.set(meta.shellID, call.input.command);
++      if (call.input.background === false) this.backgroundShells.set(meta.shellID, call.input.command);
+       shell = meta;
+     }
+     if (shellID && !Number.isInteger(shell.pid) && type !== 'session.shell.ended') {

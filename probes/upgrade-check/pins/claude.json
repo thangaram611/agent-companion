@@ -44,7 +44,17 @@
         "session_id",
         "timestamp",
         "type",
+        "user_message_uuid",
+        "user_message_uuids",
         "uuid"
+      ],
+      "command_lifecycle": [
+        "command_uuid",
+        "session_id",
+        "state",
+        "type",
+        "uuid",
+        "written_at"
       ],
       "result/success": [
         "api_error_status",
@@ -54,12 +64,15 @@
         "fast_mode_disabled_reason",
         "fast_mode_state",
         "first_content_frame_ms",
+        "first_request_cache_read_input_tokens",
+        "first_request_input_tokens",
         "is_error",
         "modelUsage",
         "model_usage_since_last_result",
         "num_turns",
         "permission_denials",
         "queued_turn_count",
+        "request_sent_wall_ms",
         "result",
         "result_index",
         "safety_stops",
@@ -74,6 +87,8 @@
         "ttft_stream_ms",
         "type",
         "usage",
+        "user_message_uuid",
+        "user_message_uuids",
         "uuid",
         "written_at"
       ],
@@ -112,11 +127,14 @@
       "stream_event/message_start": [
         "api_message_id",
         "event",
+        "owed_rows",
         "parent_tool_use_id",
         "session_id",
         "thinking_display",
         "ttft_ms",
         "type",
+        "user_message_uuid",
+        "user_message_uuids",
         "uuid"
       ],
       "stream_event/message_stop": [
@@ -158,6 +176,7 @@
         "type",
         "ultrathink_available",
         "ultrathink_typed_raises",
+        "user_message_uuids",
         "uuid",
         "view_mode",
         "written_at"
@@ -167,6 +186,7 @@
         "status",
         "subtype",
         "type",
+        "user_message_uuids",
         "uuid",
         "written_at"
       ],

@@ -1,0 +1,17 @@
+scenario: interrupt
+tools: claude
+expect: 1.result.meta.work_summary.commands.0.status: expected "unfinished", got "failed"
+undoes: 31daa43, its half for Claude, which listed a command that a cancel had stopped as failed. The half for Codex changed the command's form only when Codex still saved its own record of it, which is a race.
+
+diff --git a/lib/transcripts/claude.mjs b/lib/transcripts/claude.mjs
+--- a/lib/transcripts/claude.mjs
++++ b/lib/transcripts/claude.mjs
+@@ -70,7 +70,7 @@ export function parse(r, c) {
+       const previous = calls.get(b.tool_use_id);
+       if (!previous) { c.unknown(b, c.nativeType, `:${index}`); continue; }
+       // A call that a cancel stopped is saved as one the person refused. Only toolCallEnded (seen on 2.1.358) tells them apart.
+-      const status = !b.is_error ? 'completed' : r.toolCallEnded === 'stopped_during_run' ? 'unfinished' : 'failed';
++      const status = b.is_error ? 'failed' : 'completed';
+       const fields = { ...previous, nativeType: c.nativeType, status, ...output(b.content) };
+       if (previous.kind === 'command') {
+         const match = /^Exit code (\d+)\b/.exec(text(b.content));

@@ -1,0 +1,17 @@
+scenario: bridge-lost
+tools: claude
+expect: the refused follow-up does not tell the lead what to do
+undoes: 55077bd. Claude's refusal said "history not found" and nothing about a new thread.
+
+diff --git a/bridge-server/adapters/claude.mjs b/bridge-server/adapters/claude.mjs
+--- a/bridge-server/adapters/claude.mjs
++++ b/bridge-server/adapters/claude.mjs
+@@ -70,7 +70,7 @@ export class ClaudeAdapter {
+   async openHistory({ historyId }) {
+     try {
+       if (this.closed || this.lost || this.earlyError) throw new Error('history unavailable');
+-      if (this.resume && (historyId !== this.historyId || !await this.transcriptExists(historyId, this.env))) throw new Error(firstTaskMissing);
++      if (this.resume && (historyId !== this.historyId || !await this.transcriptExists(historyId, this.env))) throw new Error('history not found');
+       if (this.lost || this.earlyError || this.runtime.exitCode !== null || this.runtime.signalCode !== null) throw new Error('history unavailable');
+       return { historyId: this.historyId };
+     } catch (err) { throw failure('HistoryUnavailable', this.earlyError ? new Error(claudeTerminal(this.earlyError).text) : this.lost || err); }

@@ -30,6 +30,9 @@
 //                           text the lead reads in `content`, and the details in `meta`.
 //   read({ thread })        companion_read. Resolves to the page's text, or to the refusal's fields.
 //   notice(job_id)          Waits until the bridge has told the lead about this job. Resolves to the notice's text.
+//   prompt()                What the lead's next prompt brings it: runs the hook of `repo` for the lead's session, as
+//                           Claude runs it. Resolves to the text, which has every job's end that the lead has not had
+//                           from a hook, a wait or a cancel. Without one it is ''.
 //   script(next)            Sets what the model does from now on, until the next script(). Without one it runs
 //                           `echo fixture-ok` and then answers `fixture-done`. `next` is one of two:
 //                           [reply, ...]      One reply for each of the turns' own requests, in order. A retry, a
@@ -102,14 +105,14 @@
 //                           After 'close' and 'SIGTERM' the cleanup watcher stops the job's CLI and saves the end,
 //                           within about 3 s: `notices: 0`. Do not send on the thread before that.
 //                           After 'SIGKILL' nobody stops the CLI. Under a silent model Claude and OpenCode live on.
-//                           The others leave within 3 s, but a helper can stay longer (Codex's git). If all are gone
+//                           The others leave within 3 s, but a helper can stay longer. If all are gone
 //                           when the next bridge starts, that bridge saves the end: `notices: 0`. If not, the job
 //                           stays job_not_controlled, and a send on its thread gets previous_job_unverified until
 //                           one finds them gone. That send saves the end, tells the inbox (`notices: 1`) and
 //                           starts its own job.
-//                           When the inbox hears nothing, the lead's next prompt tells it: the next bridge makes the
-//                           file runtime/news/live-lead in `root`, within about 1 s of the saved end. It is there
-//                           until hooks/hook.sh of `repo`, a wait or a cancel has returned the end.
+//                           When the inbox hears nothing, prompt() tells it: the next bridge makes the file
+//                           runtime/news/live-lead in `root`, within about 1 s of the saved end. It is there until
+//                           prompt(), a wait or a cancel has returned the end.
 //                           `orphans: true` says that what a SIGKILL leaves running is left on purpose. The runner
 //                           stops it after `play`, also when that throws. Whatever else is left fails the scenario
 //                           and is not stopped.
@@ -131,7 +134,8 @@
 // The fixed rules, for every job, whatever the expected file says: the named status and the exact answer; its
 // processes gone, by its own evidence and by an outside ps, and no child of the bridge left; the bystander
 // (a process that belongs to no job) alive; the lead told exactly once; and for a completed job usage above
-// zero and a saved transcript with nothing unrecognized. A job that lost its bridge has the evidence of the cleanup
+// zero and a saved transcript with nothing unrecognized. A worktree snapshot that timed out fails the job too, because
+// no expected file can match it. A job that lost its bridge has the evidence of the cleanup
 // watcher or of the bridge that saved its end, `notices` in place of once, and no work summary, so no transcript
 // rule. What ran under a lost bridge must be gone, also when the job's record does not name it. Then the record of
 // all jobs, in the order they went through end(), must equal expected/<tool>/<scenario>.json outside the fields in
@@ -155,8 +159,9 @@ function configure(tool, env, url) {
   if (tool === 'grok') configureGrokFixture(env, url);
   if (tool === 'codex') {
     mkdirSync(env.CODEX_HOME, { recursive: true });
+    // With plugins on, every start of Codex 0.180.0 asks github.com for its curated ones, and that git outlives a killed bridge.
     writeFileSync(join(env.CODEX_HOME, 'config.toml'),
-      `model = "fixture"\nmodel_provider = "fixture"\n[model_providers.fixture]\nname = "Fixture"\nbase_url = "${url}/v1"\nwire_api = "responses"\n`);
+      `model = "fixture"\nmodel_provider = "fixture"\n[features]\nplugins = false\n[model_providers.fixture]\nname = "Fixture"\nbase_url = "${url}/v1"\nwire_api = "responses"\n`);
   }
   if (tool === 'opencode') {
     mkdirSync(dirname(env.OPENCODE_DB), { recursive: true });
@@ -388,6 +393,7 @@ async function playOnce({ tool, scenario, inHome, signal, start = startBridge, c
               // Only the job's own bridge writes a work summary.
               [notices !== undefined || work?.transcript?.recognized === true && work.transcript.unrecognized === 0, 'transcript not recognized: ' + JSON.stringify(work?.transcript)],
             ] : []),
+            [work?.worktree?.reason !== 'timeout', 'the worktree snapshot timed out after 5 s, so this result is not comparable: run the row again, and if it repeats on a quiet machine it is a defect'],
           ].filter(([ok]) => !ok).map(([, message]) => message);
           if (broken.length) throw new Error(broken.join('; '));
           ended.set(job_id, told);
@@ -410,6 +416,12 @@ async function playOnce({ tool, scenario, inHome, signal, start = startBridge, c
         };
         const lead = { ...await connect(), tool, bin, env, repo, root, cwd, url, signal: deadline, requests, notice, bridge: connect,
           reap: () => reap(lost, census, kill),
+          async prompt() {
+            const hook = promisify(execFile)('bash', [join(repo, 'hooks/hook.sh'), 'prompt'], { cwd, env, signal: deadline });
+            hook.child.stdin.end(JSON.stringify({ session_id: session, hook_event_name: 'UserPromptSubmit', prompt: 'Go on.' }));
+            const { stdout } = await hook;
+            return stdout && JSON.parse(stdout).hookSpecificOutput.additionalContext;
+          },
           script(next) {
             if (!Array.isArray(next)) { respond = next; return; }
             const replies = [...next];

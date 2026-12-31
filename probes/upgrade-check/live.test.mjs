@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { HOSTS } from '../../lib/hosts/index.mjs';
 import { startBridge } from '../smoke/bridge-client.mjs';
@@ -353,6 +353,7 @@ async function simulate(t, { scenarios = { command }, tools = ['claude'], change
   return { code, lines, text: lines.join('\n'), calls, expected, lost, bridges };
 }
 
+const late = { available: false, reason: 'timeout', files: [] };
 for (const [rule, reason, fault] of [
   ['another status', /status failed \(failed in companion_status\), expected completed/, { change: end => { end.status = 'failed'; } }],
   ['another text', /answer "Info: x\\nfixture-done", expected "fixture-done"/, { change: end => { end.content = 'Info: x\nfixture-done'; } }],
@@ -376,6 +377,7 @@ for (const [rule, reason, fault] of [
   ['no usage', /no usage: .*"total_tokens":0/, { change: end => { end.meta.usage.total_tokens = 0; } }],
   ['an unknown transcript', /transcript not recognized/, { change: end => { end.meta.work_summary.transcript.recognized = false; } }],
   ['an unknown transcript row', /transcript not recognized/, { change: end => { end.meta.work_summary.transcript.unrecognized = 1; } }],
+  ['a snapshot that timed out', /ms the worktree snapshot timed out after 5 s, so this result is not comparable: run the row again, /, { change: end => { end.meta.work_summary.worktree = late; } }],
   ['a job without the standard ending', /no standard ending for job id-1-1$/m, { scenarios: { command: { tools: ['claude'], play: ({ send }) => send({ task: firstPrompt }) } } }],
   ['a caught failure', /no standard ending for job id-1-1$/m, { change: end => { end.status = 'failed'; },
     scenarios: { command: { tools: ['claude'], play: lead => command.play(lead).catch(() => {}) } } }],
@@ -409,6 +411,8 @@ test('a result is recorded after three equal runs and compared from then on', as
   assert.equal(edited.code, 1);
   assert.match(edited.lines[0], /the result is not the expected one$/);
   assert.match(edited.lines[1], /^  0\.result\.meta\.work_summary\.edits: expected undefined, got \[\{"path":"a"\}\]$/);
+  const timedOut = await simulate(t, { dir: recorded.expected, change: end => { end.meta.work_summary.worktree = late; } });
+  assert.match(timedOut.text, /^claude command fail \d+ms the worktree snapshot timed out [^\n]*$/, 'the late snapshot must be the reason, with no difference under it');
 });
 
 test('--accept writes nothing when the three runs differ', async t => {
@@ -503,6 +507,26 @@ test('after a loss the next bridge ends the job once its end is saved, and goes 
   const answered = await simulate(t, { accept: true, change: end => { end.meta.cause = 'bridge_loss'; delete end.meta.work_summary; }, scenarios: { command: { tools: ['claude'],
     play: async ({ send, end }) => end(await send({ task: firstPrompt }), { status: 'completed', text: finalText, notices: 1 }) } } });
   assert.equal(answered.code, 0, answered.text);
+});
+
+test("`prompt` gives what the bridge's own hook tells the lead's session at its next prompt, and nothing without news", async t => {
+  const play = async lead => {
+    const sent = await lead.send({ task: firstPrompt }), { thread, job_id: jobId } = sent;
+    assert.equal(await lead.prompt(), '');
+    const files = { ['state/threads/' + thread]: { thread, companion: 'claude', title: 'fixture', lead: { host: 'claude', session: 'live-lead', agent: null } },
+      ['state/jobs/' + jobId]: { thread, jobId, generation: 1, cleanup: { gone: true } }, ['state/results/' + jobId]: { thread, jobId, outcome: 'completed', text: finalText } };
+    for (const [name, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(lead.root, name)), { recursive: true });
+      writeFileSync(join(lead.root, name + '.json'), JSON.stringify(content));
+    }
+    mkdirSync(join(lead.root, 'runtime/news'), { recursive: true });
+    writeFileSync(join(lead.root, 'runtime/news/live-lead'), '');
+    assert.match(await lead.prompt(), new RegExp(`^## ${jobId} · completed · claude · fixture · .*\n${finalText}$`));
+    assert.equal(await lead.prompt(), '');
+    await lead.end(sent, { status: 'completed', text: finalText });
+  };
+  const { code, text } = await simulate(t, { accept: true, scenarios: { news: { tools: ['claude'], play } } });
+  assert.equal(code, 0, text);
 });
 
 test('an end that nobody saves after a loss fails the scenario with that reason', async t => {

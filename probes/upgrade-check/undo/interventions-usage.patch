@@ -1,0 +1,16 @@
+scenario: interventions
+tools: copilot
+expect: calls of 18 tokens each, and the job's usage is
+undoes: c07346c. Copilot's counters are totals of the process, and a job with a queued message counted its first prompt twice.
+
+diff --git a/bridge-server/adapters/acp.mjs b/bridge-server/adapters/acp.mjs
+--- a/bridge-server/adapters/acp.mjs
++++ b/bridge-server/adapters/acp.mjs
+@@ -362,7 +362,6 @@ export class AcpAdapter {
+     response.then(async result => {
+       acknowledge();
+       const usage = acp.usage({ result, earlier: conn.counted, sessionId, sinceMs: turn.sinceMs, paths: this.paths, readFile });
+-      if (result?.usage) conn.counted = result.usage;
+       turn.usage = turn.usage ? sumUsage([turn.usage, usage]) : usage;
+       if (turn.promptId !== promptId) return;
+       const outcome = turn.followOn ? await turn.followOn.promise

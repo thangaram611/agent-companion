@@ -1,7 +1,6 @@
 // The bridge is killed while the first job of a thread runs, so nobody stops its CLI. A new bridge must not take that
 // job over while the CLI lives, must end it once the CLI is gone, tell the lead once and go on with the thread.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -15,17 +14,9 @@ const livesOn = ['claude', 'opencode'];
 const groups = (root, job_id) => new Set(JSON.parse(readFileSync(join(root, 'state/jobs', job_id + '.json'), 'utf8')).processes.processes.map(row => row.pgid));
 const empty = group => { try { process.kill(-group, 0); return false; } catch (error) { return error.code === 'ESRCH'; } };
 
-// What the lead's next prompt brings it: the bridge's own hook, run as Claude runs it.
-const prompted = ({ env, repo, cwd, signal }) => new Promise((resolve, reject) => {
-  const child = execFile('bash', [join(repo, 'hooks/hook.sh'), 'prompt'], { cwd, env, signal },
-    (error, stdout) => error ? reject(error) : resolve(stdout && JSON.parse(stdout).hookSpecificOutput.additionalContext));
-  child.stdin.end(JSON.stringify({ session_id: 'live-lead', hook_event_name: 'UserPromptSubmit', prompt: 'Go on.' }));
-});
-
 export default {
   tools: ['claude', 'codex', 'copilot', 'opencode', 'grok'],
-  async play(lead) {
-    const { tool, env, root, send, script, lose, reap, bridge, requests, signal } = lead;
+  async play({ tool, env, root, send, script, lose, reap, bridge, prompt, requests, signal }) {
     const model = { copilot: env.COPILOT_MODEL, opencode: 'fixture/fixture' }[tool];
     const turns = () => requests.filter(request => request.turn);
 
@@ -53,9 +44,9 @@ export default {
     } else {
       const { status } = await next.status({ job_id });
       assert.equal(status, 'cancelled', 'the lost job was gone when the new bridge started, and its status there is ' + status);
-      const told = await prompted(lead);
+      const told = await prompt();
       assert.equal(told.split(job_id).length - 1, 1, "the lead's next prompt must name the lost job once: " + JSON.stringify(told));
-      assert.equal(await prompted(lead), '', 'the lead heard of the lost job again at the prompt after that');
+      assert.equal(await prompt(), '', 'the lead heard of the lost job again at the prompt after that');
       await next.end(lost, { status: 'cancelled', notices: 0 });
     }
 

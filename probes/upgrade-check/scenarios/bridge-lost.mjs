@@ -2,7 +2,6 @@
 // true end of both and hear of each once. One thread goes on. The other lost its first job, so its follow-up must have
 // that first task, or be refused.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -20,17 +19,9 @@ const hanging = {
     { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command, timeout: 80 }] }] } }],
 };
 
-// What the lead's next prompt brings it: the bridge's own hook, run as Claude runs it.
-const prompted = ({ env, repo, cwd, signal }) => new Promise((resolve, reject) => {
-  const child = execFile('bash', [join(repo, 'hooks/hook.sh'), 'prompt'], { cwd, env, signal },
-    (error, stdout) => error ? reject(error) : resolve(stdout && JSON.parse(stdout).hookSpecificOutput.additionalContext));
-  child.stdin.end(JSON.stringify({ session_id: 'live-lead', hook_event_name: 'UserPromptSubmit', prompt: 'Go on.' }));
-});
-
 export default {
   tools: ['claude', 'codex', 'copilot', 'opencode', 'grok'],
-  async play(lead) {
-    const { tool, env, root, send, status, script, end, lose, bridge, requests, signal } = lead;
+  async play({ tool, env, root, send, status, script, end, lose, bridge, prompt, requests, signal }) {
     const model = { copilot: env.COPILOT_MODEL, opencode: 'fixture/fixture' }[tool];
     const until = async check => { while (!await check()) await delay(20, undefined, { signal }); };
     const turns = () => requests.filter(request => request.turn);
@@ -63,9 +54,9 @@ export default {
       assert.ok(Date.now() < limit, 'the ends of the lost jobs are saved, and 15 s later the new bridge had not announced them');
       await delay(20, undefined, { signal });
     }
-    const told = await prompted(lead);
+    const told = await prompt();
     for (const { job_id } of lost) assert.equal(told.split(job_id).length - 1, 1, `the lead's next prompt must name each lost job once: ${job_id} in ${JSON.stringify(told)}`);
-    assert.equal(await prompted(lead), '', 'the lead heard of the lost jobs again at the prompt after that');
+    assert.equal(await prompt(), '', 'the lead heard of the lost jobs again at the prompt after that');
     for (const sent of lost) await next.end(sent, { status: 'cancelled', notices: 0 });
 
     before = turns().length;
