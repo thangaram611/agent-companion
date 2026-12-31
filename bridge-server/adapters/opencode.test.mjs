@@ -619,7 +619,7 @@ test('OpenCode interrupt waits for native idle before sending only the replaceme
 });
 
 const background = JSON.parse(readFileSync(new URL('../../test/fixtures/opencode-background-2.4.0.json', import.meta.url)));
-async function backgroundJob(t, mode = 'timeout', { early = false, secondShell = false } = {}) {
+async function backgroundJob(t, mode = 'timeout', { early = false, secondShell = false, omitted = false } = {}) {
   const h = setup(t, { FAKE_OPENCODE_MODE: 'background', FAKE_OPENCODE_CAPTURE: mode });
   const sent = await h.send(), adapter = h.adapters[0];
   const { events, messages } = background[mode];
@@ -627,6 +627,11 @@ async function backgroundJob(t, mode = 'timeout', { early = false, secondShell =
   const synthetic = events[firstEnd + 1];
   const first = events.slice(0, firstEnd + 1);
   const tool = first.findIndex(e => e.type === 'session.tool.success');
+  if (omitted) {
+    // The argument is optional (2.5.1), and OpenCode passes on what the model wrote. The captured call was told to name it.
+    const called = first.findIndex(e => e.type === 'session.tool.called'), { background, ...input } = first[called].data.input;
+    first[called] = { ...first[called], data: { ...first[called].data, input } };
+  }
   if (secondShell) {
     const calls = structuredClone(first.slice(tool - 2, tool + 1));
     for (const e of calls) e.data.id += '-second';
@@ -642,8 +647,8 @@ async function backgroundJob(t, mode = 'timeout', { early = false, secondShell =
     shellID: synthetic.data.item.payload.metadata.shellID, command: events.find(e => e.type === 'session.tool.called').data.input.command };
 }
 
-for (const early of [false, true]) test(`OpenCode timeout holds through the synthetic result, answers from the continuation and counts usage from both executions (early result: ${early})`, async t => {
-  const h = await backgroundJob(t, 'timeout', { early });
+for (const variant of [{}, { early: true }, { omitted: true }]) test(`OpenCode timeout holds through the synthetic result, answers from the continuation and counts usage from both executions (${Object.keys(variant)[0] ?? 'as captured'})`, async t => {
+  const h = await backgroundJob(t, 'timeout', variant);
   const status = await callTool({ action: 'status', job_id: h.sent.jobId }, { controller: h.controller });
   assert.equal(status.activity, 'running ' + h.command);
   assert.equal(h.records.readResult(h.sent.jobId), null);

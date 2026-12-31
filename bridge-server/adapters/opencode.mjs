@@ -346,7 +346,8 @@ class OpenCodeAdapter {
     const call = this.acc.toolCall(data.assistantMessageID, data.id);
     let shell = data;
     if (type === 'session.tool.success' && call?.name === 'shell' && meta?.status === 'running' && meta.shellID) {
-      if (call.input.background === false) this.backgroundShells.set(meta.shellID, call.input.command);
+      // Optional in OpenCode's schema: a model that leaves it out waits for the command (2.5.1, 2026-12-31).
+      if (call.input.background !== true) this.backgroundShells.set(meta.shellID, call.input.command);
       shell = meta;
     }
     if (shellID && !Number.isInteger(shell.pid) && type !== 'session.shell.ended') {
