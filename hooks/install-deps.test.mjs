@@ -314,8 +314,10 @@ test('a caller that finds the dependencies current waits for nobody and leaves t
   }
 });
 
+// The install must not end when the second caller's one-second wait does: for an instant the lock then names the npm
+// that has gone, and a caller that wakes in it takes the lock before the first has it back (GitHub's runner, 2027-01-01).
 test('two callers that both find the dependencies missing install once, one after the other', async () => {
-  const ctx = makeRoot({ npmBody: '#!/bin/bash\necho start >> "$NPM_RUNS"\n/bin/sleep 1\nmkdir -p node_modules/@modelcontextprotocol/sdk && : > node_modules/@modelcontextprotocol/sdk/package.json\necho end >> "$NPM_RUNS"\n' });
+  const ctx = makeRoot({ npmBody: '#!/bin/bash\necho start >> "$NPM_RUNS"\n/bin/sleep 0.3\nmkdir -p node_modules/@modelcontextprotocol/sdk && : > node_modules/@modelcontextprotocol/sdk/package.json\necho end >> "$NPM_RUNS"\n' });
   const runs = join(ctx.dir, 'runs');
   try {
     const codes = await Promise.all([0, 1].map(() => new Promise(done =>

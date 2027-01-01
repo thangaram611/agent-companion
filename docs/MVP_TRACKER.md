@@ -135,6 +135,9 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
 - A bridge killed inside a write of a thread's records leaves that thread's lock. Every later send on the thread is
   refused with `RECORD_BUSY`, and its last job stays `job_not_controlled`. Start a new thread, or delete
   `locks/<thread>.lock` in the state folder. Seen once, in a live pass under load (2026-12-31).
+- When the dependency install ends in the instant in which a second caller's one-second wait ends, that caller can
+  take the install lock before the first has taken it back. It then reports the install as still held, and the
+  launcher asks again, or it runs `npm ci` a second time. Seen once, on GitHub's runner (2027-01-01).
 - A steer that still waits in the companion when the bridge is lost can reach the model afterwards, and its
   commands can run until the cleanup stops the companion. On Claude a closing bridge withdraws it first and only a killed
   one cannot. On Codex, OpenCode and Copilot nothing withdraws it (2026-12-31).
