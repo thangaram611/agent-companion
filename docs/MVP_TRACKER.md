@@ -141,6 +141,14 @@ tracked in [Release Readiness](RELEASE_READINESS.md).
 - A steer that still waits in the companion when the bridge is lost can reach the model afterwards, and its
   commands can run until the cleanup stops the companion. On Claude a closing bridge withdraws it first and only a killed
   one cannot. On Codex, OpenCode and Copilot nothing withdraws it (2026-12-31).
+- A Codex subagent that nobody waits for is stopped when its job ends, and so is an agent that Claude Code's `Workflow`
+  tool runs in the background. The job reads `completed`. On Codex the summary lists the command that was cut off as
+  `unfinished` and the usage is `partial`. On Claude nothing in the result says so. OpenCode, Copilot, Grok Build and
+  Antigravity hold the job until the subagent has reported (scripted model, Codex 0.180.0 and Claude Code 2.1.358, 2026-12-31).
+- A steer sent to Claude Code just before its turn fails reads `unanswered` in the failed job, and the thread's next job
+  has it in its history (18 of 18 runs on 2.1.358, 2026-12-31).
+- A job lost with its bridge while its CLI asked a refused call again names no error. `companion_status` showed the
+  retry until the loss.
 - After a reconnect an idle Claude, Codex or Copilot lead is not woken for a job lost with the old
   bridge. It learns of the job at its next prompt or tool call (2026-12-24).
 - A job is not followed if its old bridge was still alive when the new one looked and handed the
@@ -383,7 +391,7 @@ On that date `x.ai/legal` redirected to `spacexsi.com/legal`.
    `--permission-prompts` needs at least 2.1.259; that flag minimum does not
    qualify older versions of the complete integration.
 
-10. The plugin manifests and private bridge package declare `1.4.2`.
+10. The plugin manifests and private bridge package declare `1.5.0`.
     Build release artifacts from the reviewed commit; version metadata alone
     does not establish that the release gates pass.
 

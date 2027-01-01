@@ -1,8 +1,8 @@
 # Release Readiness
 
-Last updated: 2026-12-31
+Last updated: 2027-01-01
 
-Release metadata is `1.4.2` in the plugin manifests and the private bridge
+Release metadata is `1.5.0` in the plugin manifests and the private bridge
 package. Readiness requires the gates below on the reviewed candidate commit;
 installed versions and a matching wire fixture do not establish live transport
 qualification. Product vocabulary and supported capabilities belong in
@@ -165,8 +165,8 @@ changes. The live pass takes about 17 minutes and the undo proofs about 13, so l
 
 CI runs `node scripts/release.mjs --verify <tag>` on a pushed tag. It fails for a tag without a
 record and for a record of another commit, of another version, of a dry run, or with a required
-gate that did not pass. The tags up to 1.4.2 have no record. **Unproven:** no tag has been pushed
-since this check exists, so its step in `ci.yml` has not run on GitHub.
+gate that did not pass. The tags up to 1.4.2 have no record. 1.5.0 is the first tag that this step
+checks on GitHub.
 
 ### Required gates
 
@@ -290,10 +290,42 @@ Records of what was qualified once, on the versions they name. The command does 
 | Live Claude companion smoke from Claude Code | Done 2026-11-09 | Same report: nested Claude parent → Claude child, configured default model applied, follow-up relayed, TaskStop interrupt verified gone. |
 | Older Claude Code versions | UNVERIFIED | 2.1.319 measured; the 2.1.259 flag minimum is not full compatibility proof. |
 
+## 1.5.0 record (2027-01-01)
+
+- Candidate: `ba0f2df` (1.4.2) plus the 71 commits of the verification run and this version
+  commit. CI must be green on that exact commit before main moves and again on the tag. The gates
+  and the versions of the six CLIs are in the tag's message.
+- What it is: the first release made by `scripts/release.mjs`. Its live pass sends scripted jobs
+  through a real bridge, 15 scenarios on five CLIs in 71 rows, each compared with a reviewed file,
+  and 62 undo files each show a row failing when a fix is taken out.
+- The defects: 34 fixes. The new scenarios and their probes found all but three, which answer
+  two things seen in use: a log that filled with skip lines and a slow start. By the age of the lines each fix
+  changed, 21 repaired code more than 30 days old. By kind: 13 where a CLI does something by itself
+  that the bridge had not modelled (Claude's own queue, subagents on five CLIs, retries), 11 in
+  reading the CLIs' saved histories and protocols, 6 in the bridge's own handling of a cancel, a
+  crash and load, and 4 in speed and logs.
+- Two of them showed once each, in the last full live pass under load, and were not reproduced on
+  demand. Codex ends a failed turn 1 to 2 ms after its last error (9 of 9 runs), and the bridge had
+  closed Codex before that: one failed job's summary then had no error. A bridge killed inside a
+  write leaves the thread's lock, and a lock left by hand then ended every later bridge at its
+  start, in 1.4.2 and earlier too.
+- The limits that stay are in the [tracker](MVP_TRACKER.md): a thread locked by a killed bridge,
+  a steer that a CLI still holds when the bridge is lost, a background subagent on Codex and an
+  agent of Claude's `Workflow` tool that the job's end stops, a steer sent to Claude just before
+  its turn fails, and a lost job that names no refusal. The owner decided on 2027-01-01 to
+  document them and not to build their fixes.
+- The bar from this release on: a defect is fixed when a lead meets it in ordinary use, when it
+  loses work or leaves processes running, or when it turns a required gate red. One that needs a
+  kill, a crash or a race of milliseconds becomes a line in the tracker's limits.
+- CI failed once on the first version commit, on a test of the install lock that raced its own
+  stand-in on the Linux runner. The test is fixed and the race it showed is in the tracker's limits.
+- Not run: the optional gates, which need a sign-in or spend model tokens. The tag says so for each.
+
 ## 1.4.2 record (2026-12-30)
 
-- Candidate: `4dd7daa` (1.4.1) plus the sign-in fix and this version commit. CI must
-  be green on that exact commit before main moves and again on the tag.
+- Published 2026-12-30 from `ba0f2df`, with CI green on main (52721164789) and on the tag
+  (52721950603). A thread's lock left by a killed bridge ends each later bridge at its start
+  there, which 1.5.0 fixes.
 - The defect: a new sign-in on agy 1.6.5 removes the keychain item `antigravity`
   and saves `antigravity-unified`. The sign-in check knew only the first name, so
   the doctor saved "not ready" and the bridge refused each new Antigravity job with
